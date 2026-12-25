@@ -1,7 +1,8 @@
 
 /* ========================================
    RAVDIC CORPORATION
-   Official Website — v0.1
+   Official Website — v1.2
+   International Language System
    ======================================== */
 
 "use strict";
@@ -13,9 +14,85 @@ document.addEventListener("DOMContentLoaded", () => {
     const currentYear = document.getElementById("currentYear");
     const header = document.querySelector(".header");
 
+    const languageButtons =
+        document.querySelectorAll(".language-button");
+
+    const translations =
+        window.RAVDIC_TRANSLATIONS || {};
+
+    const STORAGE_KEY = "ravdic_language";
+
+    let currentLanguage = "ru";
+
     /* ========================================
-       Мобильное меню
+       ОПРЕДЕЛЕНИЕ ЯЗЫКА
        ======================================== */
+
+    function detectLanguage() {
+
+        try {
+
+            const savedLanguage =
+                localStorage.getItem(STORAGE_KEY);
+
+            if (
+                savedLanguage === "ru" ||
+                savedLanguage === "en"
+            ) {
+                return savedLanguage;
+            }
+
+        } catch (error) {
+
+            console.warn(
+                "RAVDIC: Language storage unavailable."
+            );
+
+        }
+
+        const browserLanguage =
+            (navigator.language || "ru").toLowerCase();
+
+        return browserLanguage.startsWith("ru")
+            ? "ru"
+            : "en";
+    }
+
+    /* ========================================
+       ПОЛУЧЕНИЕ ПЕРЕВОДА
+       ======================================== */
+
+    function translate(key) {
+
+        return translations[currentLanguage]?.[key]
+            ?? translations.ru?.[key]
+            ?? null;
+    }
+
+    /* ========================================
+       МОБИЛЬНОЕ МЕНЮ
+       ======================================== */
+
+    function updateMenuLabel() {
+
+        if (!menuToggle || !navigation) return;
+
+        const isOpen =
+            navigation.classList.contains("active");
+
+        const key = isOpen
+            ? "menu.close"
+            : "menu.open";
+
+        const fallback = currentLanguage === "en"
+            ? (isOpen ? "Close menu" : "Open menu")
+            : (isOpen ? "Закрыть меню" : "Открыть меню");
+
+        menuToggle.setAttribute(
+            "aria-label",
+            translate(key) || fallback
+        );
+    }
 
     function setMenuState(isOpen) {
 
@@ -28,12 +105,9 @@ document.addEventListener("DOMContentLoaded", () => {
             String(isOpen)
         );
 
-        menuToggle.setAttribute(
-            "aria-label",
-            isOpen ? "Закрыть меню" : "Открыть меню"
-        );
-
         menuToggle.textContent = isOpen ? "✕" : "☰";
+
+        updateMenuLabel();
     }
 
     if (menuToggle && navigation) {
@@ -49,9 +123,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 navigation.classList.contains("active");
 
             setMenuState(!isOpen);
-        });
 
-        /* Закрытие меню после выбора раздела */
+        });
 
         navigation.querySelectorAll("a").forEach(link => {
 
@@ -60,8 +133,6 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
         });
-
-        /* Закрытие при нажатии вне меню */
 
         document.addEventListener("click", event => {
 
@@ -74,8 +145,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
         });
 
-        /* Закрытие клавишей Escape */
-
         document.addEventListener("keydown", event => {
 
             if (
@@ -87,8 +156,6 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
         });
-
-        /* Сброс при переходе на компьютерную версию */
 
         const desktopQuery =
             window.matchMedia("(min-width: 1101px)");
@@ -104,16 +171,192 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     /* ========================================
-       Автоматическое обновление года
+       ПЕРЕКЛЮЧЕНИЕ ЯЗЫКА
+       ======================================== */
+
+    function applyLanguage(language, save = true) {
+
+        if (language !== "ru" && language !== "en") {
+            return;
+        }
+
+        if (!translations[language]) {
+
+            console.warn(
+                "RAVDIC: Translation dictionary unavailable."
+            );
+
+            return;
+        }
+
+        currentLanguage = language;
+
+        /* Язык документа */
+
+        document.documentElement.lang = language;
+
+        /* Перевод всех элементов */
+
+        document.querySelectorAll("[data-i18n]")
+            .forEach(element => {
+
+                const key = element.dataset.i18n;
+                const translatedText = translate(key);
+
+                if (typeof translatedText === "string") {
+
+                    element.textContent = translatedText;
+
+                }
+
+            });
+
+        /* Обновление метаданных */
+
+        const metaDescription =
+            document.querySelector(
+                'meta[name="description"]'
+            );
+
+        const description =
+            translate("meta.description");
+
+        if (metaDescription && description) {
+
+            metaDescription.setAttribute(
+                "content",
+                description
+            );
+
+        }
+
+        /* Подсветка выбранного языка */
+
+        languageButtons.forEach(button => {
+
+            const isActive =
+                button.dataset.lang === language;
+
+            button.classList.toggle(
+                "active",
+                isActive
+            );
+
+            button.setAttribute(
+                "aria-pressed",
+                String(isActive)
+            );
+
+        });
+
+        /* Перевод подписи мобильного меню */
+
+        updateMenuLabel();
+
+        /* Сохранение выбора пользователя */
+
+        if (save) {
+
+            try {
+
+                localStorage.setItem(
+                    STORAGE_KEY,
+                    language
+                );
+
+            } catch (error) {
+
+                console.warn(
+                    "RAVDIC: Unable to save language."
+                );
+
+            }
+
+        }
+
+        /* Событие для будущих модулей сайта */
+
+        document.dispatchEvent(
+            new CustomEvent(
+                "ravdic:languageChanged",
+                {
+                    detail: {
+                        language: currentLanguage
+                    }
+                }
+            )
+        );
+
+        console.info(
+            "RAVDIC: Language set to " +
+            language.toUpperCase()
+        );
+    }
+
+    /* Обработка кнопок RU / EN */
+
+    languageButtons.forEach(button => {
+
+        button.addEventListener("click", () => {
+
+            applyLanguage(button.dataset.lang);
+
+        });
+
+    });
+
+    /* Синхронизация между вкладками */
+
+    window.addEventListener("storage", event => {
+
+        if (
+            event.key === STORAGE_KEY &&
+            (
+                event.newValue === "ru" ||
+                event.newValue === "en"
+            )
+        ) {
+
+            applyLanguage(event.newValue, false);
+
+        }
+
+    });
+
+    /* ========================================
+       ОБЩИЙ ЯЗЫКОВОЙ API
+       Для будущих страниц RAVDIC
+       ======================================== */
+
+    window.RAVDIC_I18N = {
+
+        getLanguage() {
+            return currentLanguage;
+        },
+
+        setLanguage(language) {
+            applyLanguage(language);
+        },
+
+        translate(key) {
+            return translate(key) ?? key;
+        }
+
+    };
+
+    /* ========================================
+       АВТОМАТИЧЕСКОЕ ОБНОВЛЕНИЕ ГОДА
        ======================================== */
 
     if (currentYear) {
+
         currentYear.textContent =
             new Date().getFullYear();
+
     }
 
     /* ========================================
-       Подсветка активного раздела
+       ПОДСВЕТКА АКТИВНОГО РАЗДЕЛА
        ======================================== */
 
     const sections =
@@ -134,7 +377,9 @@ document.addEventListener("DOMContentLoaded", () => {
             if (
                 section.getBoundingClientRect().top <= offset
             ) {
+
                 activeId = section.id;
+
             }
 
         });
@@ -144,7 +389,10 @@ document.addEventListener("DOMContentLoaded", () => {
             document.documentElement.scrollHeight - 5;
 
         if (pageBottom && sections.length) {
-            activeId = sections[sections.length - 1].id;
+
+            activeId =
+                sections[sections.length - 1].id;
+
         }
 
         navLinks.forEach(link => {
@@ -156,9 +404,16 @@ document.addEventListener("DOMContentLoaded", () => {
                 isActive ? "#BC65FF" : "";
 
             if (isActive) {
-                link.setAttribute("aria-current", "location");
+
+                link.setAttribute(
+                    "aria-current",
+                    "location"
+                );
+
             } else {
+
                 link.removeAttribute("aria-current");
+
             }
 
         });
@@ -166,23 +421,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     /* ========================================
-       Эффекты при прокрутке
+       ЭФФЕКТЫ ПРИ ПРОКРУТКЕ
        ======================================== */
 
     function updateHeader() {
 
         if (!header) return;
 
-        if (window.scrollY > 30) {
-
-            header.style.boxShadow =
-                "0 5px 30px rgba(124, 34, 232, 0.12)";
-
-        } else {
-
-            header.style.boxShadow = "none";
-
-        }
+        header.style.boxShadow =
+            window.scrollY > 30
+                ? "0 5px 30px rgba(124, 34, 232, 0.12)"
+                : "none";
 
     }
 
@@ -205,8 +454,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     }, { passive: true });
 
+    window.addEventListener(
+        "resize",
+        updateActiveSection
+    );
+
     /* ========================================
-       Плавное появление элементов
+       ПЛАВНОЕ ПОЯВЛЕНИЕ ЭЛЕМЕНТОВ
        ======================================== */
 
     const reducedMotion = window.matchMedia(
@@ -224,11 +478,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 ".section h2, " +
                 ".section-description, " +
                 ".product-card, " +
+                ".support-card, " +
                 ".empty-state"
             );
 
         const observer = new IntersectionObserver(
-            (entries) => {
+            entries => {
 
                 entries.forEach(entry => {
 
@@ -262,14 +517,18 @@ document.addEventListener("DOMContentLoaded", () => {
         );
 
         animatedElements.forEach(element => {
+
             observer.observe(element);
+
         });
 
     }
 
     /* ========================================
-       Инициализация
+       ИНИЦИАЛИЗАЦИЯ СИСТЕМЫ
        ======================================== */
+
+    applyLanguage(detectLanguage(), false);
 
     updateHeader();
     updateActiveSection();
@@ -288,7 +547,7 @@ document.addEventListener("DOMContentLoaded", () => {
     );
 
     console.info(
-        "Official Website — v0.1"
+        "Official Website — v1.2"
     );
 
     console.info(
