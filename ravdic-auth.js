@@ -2,7 +2,7 @@
     'use strict';
     const root = new URL('./', document.currentScript.src);
     let button, menu, avatar, api, actor = null, permissions = new Set(), revision = 0;
-    let pending = false;
+    let pending = false, pageHidden = false;
     const label = (ru, en) => document.documentElement.lang === 'en' ? en : ru;
     const route = path => new URL(path, root).href;
     const adminPermissions = new Set(['audit.read','users.read','roles.manage','products.access_manage','products.manage','news.publish','support.manage','developer.tools','diagnostics.read','finance.adjustments_manage','finance.currencies_manage','finance.ledger_read','finance.payments_read','finance.pricing_manage','finance.refunds_manage','finance.reports_read','finance.wallets_read']);
@@ -13,8 +13,16 @@
             localStorage.setItem('ravdic-ui-lang', document.documentElement.lang === 'en' ? 'en' : 'ru');
         } catch {}
         const login = new URL('auth/login/', root);
-        const destination = api?.safeReturnUrl(window.location.href, root.href);
-        if (typeof destination === 'string') login.searchParams.set('return', destination);
+        let destination = root.href;
+        try {
+            const here = new URL(window.location.href);
+            const allowed = new Set(['','games/','robotics/','apps/','web/'].map(path => new URL(path, root).pathname));
+            if (here.origin === root.origin && allowed.has(here.pathname) && !here.username && !here.password) {
+                here.search = ''; here.hash = ''; destination = here.href;
+            }
+            if (api) destination = api.safeReturnUrl(destination, root.href);
+        } catch { destination = root.href; }
+        login.searchParams.set('return', destination);
         window.location.assign(login.href);
     }
 
@@ -58,6 +66,7 @@
             button.setAttribute('aria-label', button.title);
             if (button.dataset.ravdicCustom === '1') button.innerHTML = button.dataset.ravdicIcon;
             else button.textContent = label('Войти','Sign in');
+            menu?.replaceChildren();
             closeMenu();
             return;
         }
@@ -69,7 +78,8 @@
         if (src) {
             avatar = document.createElement('img'); avatar.alt = ''; avatar.src = src;
             Object.assign(avatar.style,{width:'26px',height:'26px',borderRadius:'50%',objectFit:'cover'});
-            avatar.addEventListener('error', () => { if (avatar) { avatar.remove(); avatar = null; button.textContent = text; } }, {once:true});
+            const renderedAvatar = avatar;
+            avatar.addEventListener('error', () => { if (avatar === renderedAvatar) { renderedAvatar.remove(); avatar = null; button.textContent = text; } }, {once:true});
             button.append(avatar);
         } else button.textContent = text;
         rebuildMenu();
@@ -91,9 +101,12 @@
         logout.addEventListener('click', async () => {
             if (pending) return;
             pending = true; logout.disabled = true;
-            const own = ++revision;
+            const own = ++revision, expected = actor?.id;
             try {
-                await api.signOut();
+                const binding = await api.captureSessionBinding();
+                const verified = await api.assertSessionBinding(binding);
+                if (!expected || own !== revision || verified?.id !== expected) return;
+                await api.signOut(binding);
                 if (own === revision) { actor = null; permissions.clear(); lastProfile = null; updateView(null); }
             } catch {
                 if (own === revision) {
@@ -107,6 +120,7 @@
     }
     let lastProfile = null;
     async function refresh() {
+        if (pageHidden || !api) return;
         const own = ++revision;
         try {
             const user = await api.getVerifiedUser();
@@ -135,6 +149,15 @@
         const client = window.RAVDICCloud;
         if (!client || typeof client.init !== 'function') return;
         await client.init(); api = client;
+        if (api.config?.liveEnabled && window.RAVDIC_CMS_PUBLIC_CONFIG?.reviewed === true) {
+            void (async () => {
+                if (!window.RAVDICNews) await new Promise((resolve,reject) => {
+                    const s=document.createElement('script'); s.src=route('shared/ravdic-cms-public.js');
+                    s.addEventListener('load',resolve,{once:true}); s.addEventListener('error',reject,{once:true}); document.head.append(s);
+                });
+                await window.RAVDICNews?.mountPublicNews(api,root.href);
+            })().catch(()=>{});
+        }
         await api.onAuthStateChange(() => {
             ++revision; actor=null; permissions.clear(); lastProfile=null; updateView(null);
             void refresh();
@@ -165,6 +188,12 @@
         document.addEventListener('keydown', e => { if (e.key==='Escape' && !menu.hidden) {closeMenu(); button.focus();} });
         window.addEventListener('resize',positionMenu);
         window.addEventListener('scroll',positionMenu,{passive:true});
+        window.addEventListener('pagehide', () => {
+            pageHidden = true; ++revision; actor = null; permissions.clear(); lastProfile = null; updateView(null);
+        });
+        window.addEventListener('pageshow', event => {
+            pageHidden = false; if (event.persisted) void refresh();
+        });
         new MutationObserver(() => updateView(lastProfile)).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
         updateView(null);
         void loadApi().catch(()=>{});
