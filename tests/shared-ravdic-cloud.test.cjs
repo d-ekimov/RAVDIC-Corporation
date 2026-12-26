@@ -57,3 +57,11 @@ test('CMS exact POST requires live one-use owner binding and rejects stale or al
  });await assert.rejects(f.api.withVerifiedSession(granted,()=>fetch(path,req)));
  const stale=await f.api.captureSessionBinding();f.setOwner(B);await assert.rejects(f.api.withVerifiedSession(stale,()=>fetch(path,req)));assert.equal(f.sent.length,1);
 });
+
+test('support create and staff update exact POST require bound owner, staff authority remains server-side',async()=>{const f=fixture();await f.api.init({createClient:f.make});const a=f.opts.auth,fetch=f.opts.global.fetch;const origin='https://zzjfceazpjpavnyyigek.supabase.co', prefix=origin+'/rest/v1/rpc/', paths=['ravdic_create_support_ticket','ravdic_update_support_ticket'].map(name=>prefix+name),req={method:'POST',headers:{Authorization:'Bearer synthetic'}};
+ a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));
+ for(const path of paths){
+  await assert.rejects(fetch(path,req));const granted=await f.api.captureSessionBinding();await f.api.withVerifiedSession(granted,async()=>{await assert.rejects(fetch(path+'?x=1',req));await assert.rejects(fetch(path.replace('ravdic_','ravdic%5f'),req));await assert.rejects(fetch(path,{...req,method:'GET'}));await assert.rejects(fetch(path,{...req,headers:{Authorization:'Bearer mismatch'}}));await fetch(path,req);});await assert.rejects(f.api.withVerifiedSession(granted,()=>fetch(path,req)));
+ }
+ const stale=await f.api.captureSessionBinding();f.setOwner(B);for(const path of paths)await assert.rejects(f.api.withVerifiedSession(stale,()=>fetch(path,req)));assert.equal(f.sent.length,2);
+});

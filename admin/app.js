@@ -4,6 +4,9 @@ let access={state:'checking',user:null,keys:new Set()}, authController=null, gen
 // Enable only in a reviewed candidate after backend migration and behavioral tests.
 const VERIFIED_BACKEND=false;
 const CMS_BACKEND_VERIFIED=false;
+const SUPPORT_BACKEND_VERIFIED=false;
+const ROLE_BACKEND_VERIFIED=false;
+const OVERVIEW_BACKEND_VERIFIED=false;
 const copy={
  checking:['Проверяем сессию…','Checking session…'],
  'signed-out':['Войдите в аккаунт RAVDIC.','Sign in to your RAVDIC account.'],
@@ -100,19 +103,171 @@ async function changeCms(action){
  cms.form.article_id=r.article_id;cms.form.revision=r.revision;cms.published=r.publish_at;cms.dirty=false;cms.preview=false;cms.page=0;cms.message='ok';render();await loadCms(false,null,r.article_id);
 }
 
+const supportInitial=()=>({rows:[],selected:null,filter:null,page:0,next:false,busy:false,uncertain:false,message:'',reply:'',newStatus:'in_progress'});
+let support=supportInitial();
+function supportCanUse(){return !suspended&&access.state==='authorized'&&access.keys.has('support.manage')}
+function supportLive(){return supportCanUse()&&SUPPORT_BACKEND_VERIFIED&&Boolean(authController)}
+function supportMsg(code){
+ const labels={off:['Сервер поддержки ещё не проверен; обращения и операции отключены.','Support backend not verified; tickets and updates disabled.'],denied:['Нет разрешения support.manage.','Missing support.manage permission.'],ok:['Данные обновлены.','Data refreshed.'],saved:['Изменение сохранено в кабинете.','Update saved in the account.'],noop:['Изменений нет.','No changes.'],invalid:['Проверьте статус и ответ. Для решения требуется ответ.','Check status and reply. Resolving requires a reply.'],conflict:['Обращение изменилось или закрыто. Обновите список.','Ticket changed or closed. Reload the list.'],uncertain:['Результат не подтверждён. Не повторяйте: обновите список.','Result not confirmed. Do not retry; reload the list.'],unavailable:['Данные недоступны.','Data unavailable.'],busy:['Запрос выполняется…','Request in progress…']};
+ return t(...(labels[code]||labels.unavailable));
+}
+function selectSupport(row){support.selected=row||null;support.reply='';support.newStatus='in_progress';support.uncertain=false}
+function bindSupport(){
+ const status=$('support-status');if(!status)return;
+ status.textContent=supportMsg(!supportCanUse()?'denied':support.busy?'busy':support.message||(!SUPPORT_BACKEND_VERIFIED?'off':'ok'));
+ const live=supportLive()&&!support.busy, editable=live&&!support.uncertain&&support.selected?.status!=='resolved'&&Boolean(support.selected);
+ const filter=$('support-filter');filter.value=support.filter||'';filter.disabled=!live;filter.onchange=()=>{support.filter=filter.value||null;support.page=0;selectSupport(null);return loadSupport()};
+ $('support-reload').disabled=!live;$('support-reload').onclick=()=>loadSupport();
+ $('support-prev').disabled=!live||support.page===0;$('support-prev').onclick=()=>{support.page--;return loadSupport()};
+ $('support-next').disabled=!live||!support.next;$('support-next').onclick=()=>{support.page++;return loadSupport()};
+ const list=$('support-tickets');list.replaceChildren();const blank=document.createElement('option');blank.value='';blank.textContent=t('Выберите обращение','Select ticket');list.append(blank);
+ for(const row of support.rows){const opt=document.createElement('option');opt.value=row.ticket_id;opt.textContent=(typeof row.subject==='string'?row.subject:row.ticket_id)+' · '+row.status;list.append(opt)}
+ list.value=support.selected?.ticket_id||'';list.disabled=!live||support.uncertain;list.onchange=()=>{selectSupport(support.rows.find(row=>row.ticket_id===list.value));support.message='';render()};
+ const row=support.selected;
+ $('support-ticket').hidden=!row;
+ $('support-subject').textContent=row?.subject||'';
+ $('support-body').textContent=row?.body||'';
+ $('support-meta').textContent=row?`${row.ticket_id} · ${row.status} · ${row.updated_at}`:'';
+ $('support-existing').textContent=row?.staff_reply||'—';
+ $('support-new-status').value=support.newStatus;$('support-new-status').disabled=!editable;$('support-new-status').onchange=e=>{support.newStatus=e.target.value};
+ $('support-reply').value=support.reply;$('support-reply').disabled=!editable;$('support-reply').oninput=e=>{support.reply=e.target.value};
+ $('support-save').disabled=!editable;$('support-save').onclick=()=>updateSupport();
+}
+async function loadSupport(preserveMessage=''){
+ if(!supportLive()||support.busy||route()!=='support')return;
+ const mark=++generation, who=access.user.id, selected=support.selected?.ticket_id;
+ support.busy=true;support.message='';render();
+ const r=await authController.supportRead(support.filter,support.page,who);
+ if(suspended||mark!==generation||route()!=='support'||access.user?.id!==who)return;
+ support.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){support.message=r.state;support.rows=[];selectSupport(null);render();return}
+ support.rows=r.rows;support.next=r.hasNext;selectSupport(r.rows.find(row=>row.ticket_id===selected));support.message=preserveMessage||'ok';render();
+}
+async function updateSupport(){
+ const row=support.selected;if(!supportLive()||support.busy||support.uncertain||route()!=='support'||!row||row.status==='resolved')return;
+ const reply=support.reply.trim()||null;
+ if(!['in_progress','resolved'].includes(support.newStatus)||support.reply.length>4000||support.newStatus==='resolved'&&!reply&&!row.staff_reply){support.message='invalid';render();return}
+ const input={ticket_id:row.ticket_id,expected_status:row.status,expected_updated_at:row.updated_at,new_status:support.newStatus,staff_reply:reply};
+ const mark=++generation,who=access.user.id;support.busy=true;support.message='';render();
+ const r=await authController.supportUpdate(input,who);
+ if(suspended||mark!==generation||route()!=='support'||access.user?.id!==who)return;
+ support.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){support.message=r.state;support.uncertain=['conflict','uncertain'].includes(r.state);render();return}
+ support.reply='';render();await loadSupport(r.changed?'saved':'noop');
+}
+
+const verifiedRoleKeys=['admin','developer','support','user'];
+// ravdic_account is catalogued but deliberately excluded here: core-account access is not managed by this control.
+const verifiedProductKeys=['ai_studio','evo_robotics','evoai','ravdic_games','ravdic_labs'];
+const roleInitial=()=>({rows:[],target:null,page:0,next:false,busy:false,uncertain:false,message:'',action:null,key:'',status:'suspended',confirmed:null,confirmText:''});
+let roles=roleInitial();
+const roleRoute=id=>id==='roles'||id==='products';
+function roleCanUse(){const id=route();return !suspended&&access.state==='authorized'&&roleRoute(id)&&access.keys.has('users.read')&&access.keys.has(id==='roles'?'roles.manage':'products.access_manage')}
+function roleLive(){return roleCanUse()&&ROLE_BACKEND_VERIFIED&&Boolean(authController)}
+function roleMsg(code){
+ const labels={off:['Сервер управления ролями и продуктами ещё не проверен; изменения отключены.','Role/product backend not verified; changes disabled.'],denied:['Недостаточно разрешений для списка пользователей и изменений.','Insufficient permissions to list users and make changes.'],ok:['Список обновлён.','List refreshed.'],saved:['Сервер подтвердил изменение.','Server confirmed the change.'],noop:['Изменений нет.','No changes.'],invalid:['Выберите допустимое действие и пользователя.','Choose an allowed action and target.'],conflict:['Пользователь или его роли изменились. Обновите список.','User or roles changed. Reload the list.'],uncertain:['Результат не подтверждён. Не повторяйте: обновите список.','Result not confirmed. Do not retry; reload the list.'],unavailable:['Данные недоступны.','Data unavailable.'],busy:['Запрос выполняется…','Request in progress…']};
+ return t(...(labels[code]||labels.unavailable));
+}
+function forgetRoleConfirmation(){roles.confirmed=null;roles.confirmText=''}
+function bindRoles(){
+ const status=$('role-status');if(!status)return;
+ status.textContent=roleMsg(!roleCanUse()?'denied':roles.busy?'busy':roles.message||(!ROLE_BACKEND_VERIFIED?'off':'ok'));
+ const live=roleLive()&&!roles.busy, blocked=roles.uncertain||Boolean(roles.confirmed), id=route();
+ if(!roles.action)roles.action=id==='roles'?'assign':'restrict';
+ $('role-reload').disabled=!live||Boolean(roles.confirmed);$('role-reload').onclick=()=>loadRoleTargets();
+ $('role-prev').disabled=!live||blocked||roles.page===0;$('role-prev').onclick=()=>{roles.page--;return loadRoleTargets()};
+ $('role-next').disabled=!live||blocked||!roles.next;$('role-next').onclick=()=>{roles.page++;return loadRoleTargets()};
+ const list=$('role-target');list.replaceChildren();let opt=document.createElement('option');opt.value='';opt.textContent=t('Выберите пользователя','Select user');list.append(opt);
+ for(const row of roles.rows){opt=document.createElement('option');opt.value=row.user_id;opt.textContent=(row.display_name||row.user_id);list.append(opt)}
+ list.value=roles.target?.user_id||'';list.disabled=!live||blocked;list.onchange=()=>{roles.target=roles.rows.find(row=>row.user_id===list.value)||null;roles.key='';forgetRoleConfirmation();render()};
+ $('role-current').textContent=roles.target?t('Текущие роли: ','Current roles: ')+roles.target.assigned_roles.join(', '):'';
+ $('role-action').value=roles.action;$('role-action').disabled=!live||blocked;$('role-action').onchange=e=>{roles.action=e.target.value;roles.key='';forgetRoleConfirmation();render()};
+ const key=$('role-key');key.replaceChildren();opt=document.createElement('option');opt.value='';opt.textContent='—';key.append(opt);
+ const keys=id==='roles'?verifiedRoleKeys.filter(k=>roles.action==='revoke'?k!=='user'&&roles.target?.assigned_roles.includes(k):!roles.target?.assigned_roles.includes(k)):verifiedProductKeys;
+ for(const k of keys){opt=document.createElement('option');opt.textContent=k;opt.value=k;key.append(opt)}
+ key.value=keys.includes(roles.key)?roles.key:'';key.disabled=!live||blocked;key.onchange=()=>{roles.key=key.value;forgetRoleConfirmation();render()};
+ const accessSelect=$('role-access');if(accessSelect&&id==='products'){accessSelect.value=roles.status;accessSelect.disabled=!live||blocked;accessSelect.onchange=e=>{roles.status=e.target.value;forgetRoleConfirmation();render()}}
+ $('role-prepare').disabled=!live||blocked||!roles.target||!roles.key||roles.action==='grant';$('role-prepare').onclick=()=>{
+  if(!roleLive()||roles.busy||roles.uncertain||!roles.target||roles.confirmed||roles.action==='grant')return;
+  const input={action:roles.action,user_id:roles.target.user_id,role_key:roles.key,product_key:roles.key,access_status:roles.status};
+  const handle=authController.prepareRoleAction(input,access.user.id);
+  if(!handle){roles.message='invalid';render();return}
+  roles.confirmed=handle;roles.confirmText=`${t('Подтвердите','Confirm')}: ${roles.action} · ${roles.key} · ${roles.target.display_name||roles.target.user_id} (${roles.target.user_id})${id==='products'?' · '+roles.status:''}`;render()
+ };
+ $('role-confirm-panel').hidden=!roles.confirmed;$('role-confirm-text').textContent=roles.confirmText;
+ $('role-confirm').disabled=!live||!roles.confirmed;$('role-confirm').onclick=()=>confirmRole();
+ $('role-cancel').disabled=!roles.confirmed||roles.busy;$('role-cancel').onclick=()=>{forgetRoleConfirmation();render()};
+}
+async function loadRoleTargets(keep=''){
+ if(!roleLive()||roles.busy||!roleRoute(route()))return;
+ const mark=++generation,who=access.user.id,id=route(),selected=roles.target?.user_id;
+ forgetRoleConfirmation();roles.busy=true;roles.message='';render();
+ const r=await authController.roleRead(roles.page,id,who);
+ if(suspended||mark!==generation||route()!==id||access.user?.id!==who)return;
+ roles.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){roles.message=r.state;roles.rows=[];roles.target=null;render();return}
+ roles.rows=r.rows;roles.next=r.hasNext;roles.target=r.rows.find(row=>row.user_id===selected)||null;roles.uncertain=false;roles.message=keep||'ok';roles.key='';render()
+}
+async function confirmRole(){
+ if(!roleLive()||roles.busy||roles.uncertain||!roles.confirmed)return;
+ const handle=roles.confirmed,mark=++generation,who=access.user.id,id=route();forgetRoleConfirmation();roles.busy=true;roles.message='';render();
+ const r=await authController.confirmRoleAction(handle,who);
+ if(suspended||mark!==generation||route()!==id||access.user?.id!==who)return;
+ roles.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){roles.uncertain=['conflict','uncertain'].includes(r.state);roles.message=r.state;render();return}
+ await loadRoleTargets(r.changed?'saved':'noop');
+}
+
+const overviewInitial=()=>({users:null,products:null,busy:false,page:0,next:false});
+let overview=overviewInitial();
+const overviewRoute=id=>['home','analytics','products'].includes(id);
+function overviewPermissions(){return access.state==='authorized'&&(['users.read','products.access_manage'].some(k=>access.keys.has(k)))}
+function bindOverview(){
+ const status=$('overview-status');if(!status)return;
+ const enabled=OVERVIEW_BACKEND_VERIFIED&&overviewPermissions()&&!suspended;
+ const labels={off:['Серверные показатели ещё не проверены.','Overview backend not verified.'],denied:['Недостаточно разрешений.','Insufficient permissions.'],loading:['Проверяем показатели…','Loading overview…'],ready:['Показаны только разрешённые подтверждённые агрегаты.','Only permitted, verified aggregates displayed.']};
+ status.textContent=t(...labels[!overviewPermissions()?'denied':!enabled?'off':overview.busy?'loading':'ready']);
+ const row=overview.users?.state==='ok'?overview.users.rows[0]:null;
+ $('overview-total').textContent=row?.total_accounts??'—';$('overview-new').textContent=row?.new_registrations??'—';$('overview-window').textContent=row?`${row.window_start||'—'} – ${row.window_end||'—'}`:'';
+ const list=$('overview-products');list.replaceChildren();if(overview.products?.state==='ok')for(const r of overview.products.rows){const tr=document.createElement('tr');for(const v of [r.product_name||r.product_key,r.product_status,r.eligible_assigned_accounts,r.as_of]){const td=document.createElement('td');td.textContent=v??'—';tr.append(td)}list.append(tr)}
+ $('overview-reload').disabled=!enabled||overview.busy;$('overview-reload').onclick=()=>loadOverview();
+ $('overview-prev').disabled=!enabled||overview.busy||overview.page===0;$('overview-prev').onclick=()=>{overview.page--;return loadOverview()};
+ $('overview-next').disabled=!enabled||overview.busy||!overview.next;$('overview-next').onclick=()=>{overview.page++;return loadOverview()};
+}
+async function loadOverview(){
+ if(!OVERVIEW_BACKEND_VERIFIED||!overviewPermissions()||overview.busy||suspended||!overviewRoute(route())||!authController)return;
+ const id=route(),who=access.user.id,view=overview;overview.busy=true;overview.users=null;overview.products=null;render();
+ const still=()=>!suspended&&view===overview&&route()===id&&access.user?.id===who;
+ for(const [kind,key] of [['users','users.read'],['products','products.access_manage']]){
+  if(!access.keys.has(key))continue;
+  const r=await authController.overviewRead(kind,overview.page,who);
+  if(!still())return;
+  if(r.state==='stale'||r.state==='forbidden'){await refresh(false);return}
+  overview[kind]=r;if(kind==='products')overview.next=Boolean(r.hasNext);
+ }
+ overview.busy=false;render();
+}
+
 function render(){
  document.documentElement.lang=lang;
  const id=route(), section=sections.find(s=>s[0]===id);
  $('sidebar').innerHTML=`<a class="brand" href="#home"><img src="assets/logo.png" alt=""><div><b>RAVDIC</b><small>ADMINISTRATION</small></div></a><p class="tagline">${t('Центр управления корпорацией','Corporate control center')}</p><nav>${sections.map(s=>`<a href="#${s[0]}" ${id===s[0]?'class="active" aria-current="page"':''}><span>${s[1]}</span>${t(s[2],s[3])}</a>`).join('')}</nav><section class="panel ecosystem"><h2>${t('Экосистема RAVDIC','RAVDIC ecosystem')}</h2>${[['RAVDIC Corporation','../'],...products.map(p=>[p[0],p[3]])].map(p=>`<a href="${p[1]}"><span>◇ ${p[0]}</span><small>↗</small></a>`).join('')}</section>`;
  $('header').innerHTML=`<div class="welcome"><img src="assets/logo.png" alt=""><div><h1>${id==='home'?t('Центр управления RAVDIC','RAVDIC control center'):t(section[2],section[3])}</h1><small>${t('Единый центр управления экосистемой','Unified ecosystem management')}</small></div></div><div class="tools"><a href="#notifications" aria-label="${t('Уведомления','Notifications')}">♧</a><a href="#support" aria-label="${t('Поддержка','Support')}">ⓘ</a><button id="language">◎ ${lang.toUpperCase()} ▾</button><a class="profile" id="admin-profile" href="../auth/login/"><span class="avatar">♙</span><div>${access.state==='authorized'?t('Сессия подтверждена','Session verified'):t('Войти','Sign in')}<small>${access.state==='authorized'?'AAL2':t('Доступ не проверен','Access not verified')}</small></div></a></div>`;
  $('admin-profile').href=loginUrl();
- $('view').innerHTML=statusNotice()+(access.state==='authorized'?(id==='home'?home():detail(id)):`<section class="panel"><a id="admin-signin" href="../auth/login/">${t('Перейти ко входу','Go to sign in')}</a> <button id="admin-retry">${t('Повторить проверку','Retry access check')}</button></section>`);
+ $('view').innerHTML=statusNotice()+(access.state==='authorized'?((id==='home'?home():detail(id))+(overviewRoute(id)?overviewPanel():'')):`<section class="panel"><a id="admin-signin" href="../auth/login/">${t('Перейти ко входу','Go to sign in')}</a> <button id="admin-retry">${t('Повторить проверку','Retry access check')}</button></section>`);
  if($('admin-signin'))$('admin-signin').href=loginUrl();
  if($('admin-retry'))$('admin-retry').onclick=refresh;
  $('language').onclick=()=>{lang=lang==='ru'?'en':'ru';try{localStorage.setItem('ravdic-admin-language',lang)}catch{}render()};
  document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=b.dataset.period;render()});
  if(access.state==='authorized' && currentRows && currentRows.kind===id && currentRows.state==='ok') renderRows(id,currentRows);
  if(access.state==='authorized'&&cmsRoute(id))bindCms();
+ if(access.state==='authorized'&&id==='support')bindSupport();
+ if(access.state==='authorized'&&roleRoute(id))bindRoles();
+ if(access.state==='authorized'&&overviewRoute(id))bindOverview();
 }
 function renderRows(kind,result){
  const body=$('view').querySelector('tbody');
@@ -132,13 +287,16 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();render();
+ access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
  currentRows=null;render();
  if(suspended||access.state!=='authorized')return;
  if(cmsRoute(kind)){await loadCms(false,null);return;}
+ if(kind==='support'){await loadSupport();return;}
+ if(roleRoute(kind)){await loadRoleTargets();if(kind==='products')await loadOverview();return;}
+ if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
  const permission=kind==='users'?'users.read':kind==='audit'?'audit.read':null;
  if(!VERIFIED_BACKEND||!authController||!permission||!access.keys.has(permission))return;
@@ -152,12 +310,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};
- currentRows=null;cms=cmsInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    access=next;render();if(access.state==='authorized'&&reloadRows!==false)loadRows();
@@ -165,7 +323,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')));
-window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});

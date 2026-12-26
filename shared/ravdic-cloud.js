@@ -119,12 +119,12 @@
       const storageWrite=!readMethod(method)&&route.startsWith('/storage/v1/');
       const profileWrite=!readMethod(method)&&route.startsWith('/rest/v1/ravdic_profiles');
       const authWrite=sensitive(route,method);
-      const cmsPath='/rest/v1/rpc/ravdic_cms_change',cmsWrite=route===cmsPath;
+      const guardedRpcWrites=new Set(['ravdic_cms_change','ravdic_create_support_ticket','ravdic_update_support_ticket'].map(name=>'/rest/v1/rpc/'+name)),rpcWrite=guardedRpcWrites.has(route);
       const disabledAdminWrites=new Set(['ravdic_assign_role','ravdic_revoke_role','ravdic_grant_product_access','ravdic_restrict_product_access'].map(name=>'/rest/v1/rpc/'+name));
       if(disabledAdminWrites.has(route))throw safeError('admin mutation unavailable');
-      if(authWrite||storageWrite||profileWrite||cmsWrite){
+      if(authWrite||storageWrite||profileWrite||rpcWrite){
         if(route!==url.pathname)throw safeError('noncanonical API path');
-        if(cmsWrite&&(method!=='POST'||url.search||url.hash||raw!==config.url+cmsPath))throw safeError('CMS mutation blocked');
+        if(rpcWrite&&(method!=='POST'||url.search||url.hash||raw!==config.url+route))throw safeError('RPC mutation blocked');
         const h=new Headers(init?.headers??input?.headers), token=activeMutation?.token;
         const saved=activeStoredSession();
         if(!activeMutation||!token||activeMutation.gen!==gen||activeMutation.epoch!==authEpoch||Date.now()>=activeMutation.expires||h.get('authorization')!=='Bearer '+token||saved?.access_token!==token||saved?.user?.id!==activeMutation.owner)
