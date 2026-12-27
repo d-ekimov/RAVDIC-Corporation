@@ -9,7 +9,7 @@
     'news.publish','support.manage','developer.tools','diagnostics.read',
     'finance.adjustments_manage','finance.currencies_manage','finance.ledger_read',
     'finance.payments_read','finance.pricing_manage','finance.refunds_manage',
-    'finance.reports_read','finance.wallets_read'
+    'finance.reports_read','finance.wallets_read','ai_catalog.read','ai_catalog.manage'
   ]);
   const supportOnly=keys=>keys instanceof Set&&keys.has('support.manage')&&![...keys].some(k=>k!=='support.manage'&&adminKeys.has(k));
   const readers = Object.freeze({
@@ -421,6 +421,70 @@
     }
 
 
+    // AI catalogue preview: disabled until exact server RPC/ACL rollout is approved.
+    // Model metadata does not authorize actual generation or pricing.
+    const aiStates=new Set(['draft','disabled','configured','archived']);
+    const aiFamilies=new Set(['openai','deepseek','gemini','grok','other']);
+    const aiCategories=new Set(['text','image','video','audio','research','search']);
+    const aiId=v=>typeof v==='string'&&/^[a-z][a-z0-9-]{1,79}$/.test(v);
+    const aiRoute=v=>typeof v==='string'&&/^[a-z][a-z0-9.-]{1,99}$/.test(v);
+    const aiDesc=v=>typeof v==='string'&&v.length<=2000&&!/[<>]/.test(v);
+    const aiLimit=v=>v===null||Number.isSafeInteger(v)&&v>0;
+    const aiOrder=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000;
+    const aiKey=(product,id)=>product+':'+id;
+    const aiRowFields=['name','descriptionRu','descriptionEn','routeKey','sortOrder','state','mobileEnabled','webEnabled','billingServiceId','revision','id','product','family','category','contextTokens','maxOutputTokens','billingBindingValid'];
+    const aiRouteFields=['routeKey','id','product','family','category'];
+    const exactFields=(x,fields)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===fields.length&&fields.every(k=>Object.hasOwn(x,k));
+    const validChoice=x=>exactFields(x,aiRouteFields)&&x.product==='ai_studio'&&aiId(x.id)&&aiRoute(x.routeKey)&&aiFamilies.has(x.family)&&aiCategories.has(x.category);
+    const validAiRow=x=>exactFields(x,aiRowFields)&&x.product==='ai_studio'&&aiId(x.id)&&aiRoute(x.routeKey)&&aiFamilies.has(x.family)&&aiCategories.has(x.category)&&plain(x.name,100)&&aiDesc(x.descriptionRu)&&aiDesc(x.descriptionEn)&&aiOrder(x.sortOrder)&&aiStates.has(x.state)&&typeof x.mobileEnabled==='boolean'&&typeof x.webEnabled==='boolean'&&(x.state==='configured'?(x.mobileEnabled||x.webEnabled)&&uuid(x.billingServiceId):!x.mobileEnabled&&!x.webEnabled)&&(x.billingServiceId===null||uuid(x.billingServiceId))&&Number.isSafeInteger(x.revision)&&x.revision>0&&aiLimit(x.contextTokens)&&aiLimit(x.maxOutputTokens)&&typeof x.billingBindingValid==='boolean';
+    let aiRows=new Map(),aiRoutes=new Map(),aiActor=null,aiMarker=-1,aiEpoch=0,aiBusy=false;
+    const aiConfirmations=new WeakMap();
+    function clearAiCatalog(){aiRows.clear();aiRoutes.clear();aiActor=null;aiMarker=-1;aiEpoch++;}
+    async function aiCatalogRead(actor){
+      if(options.verifiedAiCatalogBackend!==true)return {state:'unavailable'};
+      if(aiBusy)return {state:'busy'};
+      clearAiCatalog();const marker=version,epoch=aiEpoch;
+      const r=await scopedCall(true,'ai_catalog.read','ravdic_ai_catalog_admin_read',{},actor,false);
+      if(r.state!=='ok')return r;
+      const data=r.data;
+      if(marker!==version||epoch!==aiEpoch)return {state:'stale'};
+      if(!exactFields(data,['catalogVersion','runtimeEnabled','models','routeChoices'])||data.catalogVersion!==1||data.runtimeEnabled!==false||!Array.isArray(data.models)||!Array.isArray(data.routeChoices)||data.models.length>500||data.routeChoices.length>1000||data.models.some(x=>!validAiRow(x))||data.routeChoices.some(x=>!validChoice(x)))return {state:'unavailable'};
+      const rows=new Map(data.models.map(x=>[aiKey(x.product,x.id),Object.freeze({...x})])),routes=new Map(data.routeChoices.map(x=>[x.routeKey,Object.freeze({...x})]));
+      if(rows.size!==data.models.length||routes.size!==data.routeChoices.length||[...rows.values()].some(x=>{const r=routes.get(x.routeKey);return !r||r.id!==x.id||r.product!==x.product||r.family!==x.family||r.category!==x.category;}))return {state:'unavailable'};
+      aiRows=rows;aiRoutes=routes;aiActor=actor;aiMarker=marker;
+      return {state:'ok',data:{catalogVersion:1,runtimeEnabled:false,models:[...rows.values()],routeChoices:[...routes.values()]}};
+    }
+    function prepareAiCatalog(input,actor){
+      if(options.verifiedAiCatalogBackend!==true||aiBusy||aiActor!==actor||aiMarker!==version||!input)return null;
+      const choice=aiRoutes.get(input.routeKey);if(!choice)return null;
+      let name,args,permission='ai_catalog.manage',expectedId;
+      if(input.action==='create'){
+        expectedId=choice.id;if(aiRows.has(aiKey(choice.product,choice.id)))return null;
+        name='ravdic_ai_catalog_admin_create';args={p_route:choice.routeKey};
+      }else if(input.action==='update'){
+        const old=aiRows.get(aiKey(input.product,input.id));
+        if(!old||choice.id!==old.id||choice.product!==old.product||!plain(input.name,100)||!aiDesc(input.descriptionRu)||!aiDesc(input.descriptionEn)||!aiOrder(input.sortOrder)||!aiStates.has(input.state)||typeof input.mobileEnabled!=='boolean'||typeof input.webEnabled!=='boolean'||(input.state!=='configured'&&(input.mobileEnabled||input.webEnabled))||(input.state==='configured'&&(!(input.mobileEnabled||input.webEnabled)||!old.billingBindingValid||!old.billingServiceId))||(choice.routeKey!==old.routeKey&&(input.state!=='disabled'||input.mobileEnabled||input.webEnabled)))return null;
+        name='ravdic_ai_catalog_admin_update';args={p_product:old.product,p_model:old.id,p_expected_revision:old.revision,p_route:choice.routeKey,p_name:input.name.trim(),p_description_ru:input.descriptionRu,p_description_en:input.descriptionEn,p_order:input.sortOrder,p_state:input.state,p_mobile:input.mobileEnabled,p_web:input.webEnabled};
+        if(old.routeKey===args.p_route&&old.name===args.p_name&&old.descriptionRu===args.p_description_ru&&old.descriptionEn===args.p_description_en&&old.sortOrder===args.p_order&&old.state===args.p_state&&old.mobileEnabled===args.p_mobile&&old.webEnabled===args.p_web)return null;
+      }else return null;
+      const handle=Object.freeze(Object.create(null));aiConfirmations.set(handle,{actor,marker:version,epoch:aiEpoch,expires:Date.now()+60000,name,args:Object.freeze(args),permission,expectedId});
+      return handle;
+    }
+    async function confirmAiCatalog(handle,actor){
+      if(options.verifiedAiCatalogBackend!==true||aiBusy)return {state:'unavailable'};
+      const info=aiConfirmations.get(handle);if(!info)return {state:'invalid'};aiConfirmations.delete(handle);
+      if(info.actor!==actor||info.marker!==version||info.epoch!==aiEpoch||Date.now()>=info.expires)return {state:'stale'};
+      aiBusy=true;
+      try{
+        const access=await check(cloud);
+        if(info.marker!==version||info.epoch!==aiEpoch||access.state!=='authorized'||access.user.id!==actor||!access.keys.has('ai_catalog.read')||!access.keys.has(info.permission))return {state:'forbidden'};
+        const r=await scopedCall(true,info.permission,info.name,info.args,actor,true);
+        if(r.state!=='ok')return r;
+        if(info.name==='ravdic_ai_catalog_admin_create')return r.data===info.expectedId?{state:'ok',changed:true}:{state:'uncertain'};
+        return typeof r.data==='boolean'?{state:'ok',changed:r.data}:{state:'uncertain'};
+      }finally{clearAiCatalog();aiBusy=false;}
+    }
+
     let searchedUsers=new Map(),searchedActor=null,searchedMarker=-1;
     async function searchUsers(term,page,actor){
       searchedUsers.clear();searchedActor=null;searchedMarker=-1;
@@ -469,7 +533,7 @@
       if(!x||!fields.every(k=>typeof x[k]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(x[k]))||!supportTimestamp(x.checked_at)||!supportTimestamp(x.db_started_at)||Date.parse(x.db_started_at)>Date.parse(x.checked_at)||BigInt(x.active_connections)>BigInt(x.client_connections)||BigInt(x.rls_tables)>BigInt(x.public_tables)||BigInt(x.db_bytes)<=0n)return {state:'unavailable'};
       return {state:'ok',data:Object.fromEntries([...fields,'checked_at','db_started_at'].map(k=>[k,x[k]]))};
     }
-    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,cmsImage,mediaKey,supportOnly});
 });

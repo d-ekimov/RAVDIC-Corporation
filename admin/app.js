@@ -15,6 +15,7 @@ const FINANCE_READ_BACKEND_VERIFIED=window.RAVDICCloud?.config?.financeReadEnabl
 const STAFF_CONSOLE=document.body?.dataset?.staffConsole==='true';
 const STAFF_CONSOLE_VERIFIED=window.RAVDICCloud?.config?.staffConsoleEnabled===true;
 const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true;
+const AI_CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiCatalogEnabled===true;
 const DIALOGUES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.dialoguesEnabled===true;
 let dialogueTarget=null;
 const dialogueCanUse=()=>DIALOGUES_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('users.read');
@@ -533,6 +534,35 @@ async function financeLoad(withSnapshot){
 }
 
 
+
+// Isolated AI catalog admin interface. The server flag is false by default.
+const aiInitial=()=>({rows:[],routes:[],target:null,form:null,selectedNew:'',handle:null,review:'',busy:false,uncertain:false,message:''});
+let aiCatalog=aiInitial(),aiGeneration=0;
+function aiCatalogCanUse(){return AI_CATALOG_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('ai_catalog.read')&&Boolean(authController);}
+function aiCatalogCanManage(){return aiCatalogCanUse()&&access.keys.has('ai_catalog.manage');}
+function aiPick(row){aiCatalog.target=row||null;aiCatalog.form=row?{action:'update',product:row.product,id:row.id,routeKey:row.routeKey,name:row.name,descriptionRu:row.descriptionRu,descriptionEn:row.descriptionEn,sortOrder:row.sortOrder,state:row.state,mobileEnabled:row.mobileEnabled,webEnabled:row.webEnabled}:null;aiCatalog.handle=null;aiCatalog.review='';}
+function aiOptions(el,rows,key,label,chosen){el.replaceChildren();let v=document.createElement('option');v.value='';v.textContent=t('Выберите','Choose');el.append(v);for(const row of rows){v=document.createElement('option');v.value=key(row);v.textContent=label(row);el.append(v);}el.value=chosen||'';}
+function aiBind(){
+ const status=$('ai-catalog-status');if(!status)return;
+ const available=aiCatalogCanUse()&&!aiCatalog.busy,editable=available&&aiCatalogCanManage()&&!aiCatalog.uncertain&&!aiCatalog.handle,target=aiCatalog.target,form=aiCatalog.form;
+ status.textContent=aiCatalog.busy?t('Загрузка…','Loading…'):aiCatalog.message||t('Генерация из этого каталога отключена.','Dispatch from this catalog is disabled.');
+ const reload=$('ai-catalog-reload');reload.disabled=!available||Boolean(aiCatalog.handle);reload.onclick=()=>aiLoad();
+ const select=$('ai-catalog-model');aiOptions(select,aiCatalog.rows,r=>r.id,r=>r.name+' · '+r.family+' · '+r.state,target?.id);select.disabled=!available||Boolean(aiCatalog.handle);select.onchange=()=>{aiPick(aiCatalog.rows.find(r=>r.id===select.value));render();};
+ $('ai-catalog-meta').textContent=target?target.id+' · '+t('Контекст','Context')+': '+(target.contextTokens??'—')+' · '+t('Выход','Output')+': '+(target.maxOutputTokens??'—')+' · '+t('Ревизия','Revision')+': '+target.revision+' · '+(target.billingBindingValid?t('Привязка есть; цена требует проверки','Binding exists; price needs verification'):t('Нет проверенной привязки тарифа','No verified billing binding')):'';
+ const routeSel=$('ai-catalog-route');aiOptions(routeSel,aiCatalog.routes.filter(r=>r.id===target?.id&&r.product===target?.product),r=>r.routeKey,r=>r.routeKey,form?.routeKey);routeSel.disabled=!editable||!form;routeSel.onchange=()=>{if(form){form.routeKey=routeSel.value;if(form.routeKey!==target.routeKey){form.state='disabled';form.mobileEnabled=false;form.webEnabled=false;render();}}};
+ const fields={name:$('ai-catalog-name'),descriptionRu:$('ai-catalog-ru'),descriptionEn:$('ai-catalog-en'),sortOrder:$('ai-catalog-order'),state:$('ai-catalog-state')};
+ for(const [k,el] of Object.entries(fields)){el.value=form?.[k]??'';el.disabled=!editable||!form;el.oninput=()=>{if(!form)return;form[k]=k==='sortOrder'?(el.value.trim()===''?NaN:Number(el.value)):el.value;if(k==='state'&&form.state!=='configured'){form.mobileEnabled=false;form.webEnabled=false;render();}};el.onchange=el.oninput;}
+ for(const [k,id] of [['mobileEnabled','ai-catalog-mobile'],['webEnabled','ai-catalog-web']]){const e=$(id);e.checked=form?.[k]===true;e.disabled=!editable||!form||form.state!=='configured'||!target.billingBindingValid||form.routeKey!==target.routeKey;e.onchange=()=>{if(form)form[k]=e.checked;};}
+ const review=$('ai-catalog-review');review.disabled=!editable||!form;review.onclick=()=>{if(!editable||!form)return;const h=authController.prepareAiCatalog(form,access.user.id);if(!h){aiCatalog.message=t('Проверьте поля и допустимое состояние; нет подтверждённого изменения.','Check fields and allowed state; no confirmed change.');render();return;}aiCatalog.handle=h;aiCatalog.review=target.id+' · '+target.name+' → '+form.name+' · '+target.state+' → '+form.state+' · '+form.routeKey+' · '+t('Приложение / сайт','Mobile / web')+': '+form.mobileEnabled+' / '+form.webEnabled+' · '+t('Порядок','Order')+': '+form.sortOrder+' · RU: '+form.descriptionRu+' · EN: '+form.descriptionEn;render();};
+ const create=$('ai-catalog-new-route');aiOptions(create,aiCatalog.routes.filter(r=>!aiCatalog.rows.some(row=>row.id===r.id&&row.product===r.product)),r=>r.routeKey,r=>r.id+' · '+r.routeKey,aiCatalog.selectedNew);create.disabled=!editable;create.onchange=()=>{aiCatalog.selectedNew=create.value;$('ai-catalog-create').disabled=!editable||!create.value;};
+ const add=$('ai-catalog-create');add.disabled=!editable||!create.value;add.onclick=()=>{if(!editable||!create.value)return;const h=authController.prepareAiCatalog({action:'create',routeKey:create.value},access.user.id);if(!h)return;aiCatalog.handle=h;aiCatalog.review=t('Добавить отключённую модель: ','Add a disabled model: ')+create.value;render();};
+ $('ai-catalog-confirm-panel').hidden=!aiCatalog.handle;$('ai-catalog-confirm-text').textContent=aiCatalog.review;
+ $('ai-catalog-confirm').disabled=!available||!aiCatalogCanManage()||!aiCatalog.handle;$('ai-catalog-confirm').onclick=()=>aiSubmit();
+ $('ai-catalog-cancel').disabled=!available;$('ai-catalog-cancel').onclick=()=>{aiCatalog.handle=null;aiCatalog.review='';render();};
+}
+async function aiLoad(preserve=''){if(!aiCatalogCanUse()||aiCatalog.busy||route()!=='products')return;const mark=++aiGeneration,actor=access.user.id,current=aiCatalog.target?.id;aiCatalog.busy=true;aiCatalog.handle=null;aiCatalog.review='';aiCatalog.rows=[];aiCatalog.routes=[];render();const r=await authController.aiCatalogRead(actor);if(suspended||mark!==aiGeneration||route()!=='products'||access.user?.id!==actor)return;aiCatalog.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}aiCatalog.rows=r.state==='ok'?r.data.models:[];aiCatalog.routes=r.state==='ok'?r.data.routeChoices:[];aiCatalog.uncertain=false;aiPick(aiCatalog.rows.find(x=>x.id===current));aiCatalog.message=r.state==='ok'?preserve:t('Источник недоступен.','Source unavailable.');render();}
+async function aiSubmit(){if(!aiCatalogCanManage()||aiCatalog.busy||aiCatalog.uncertain||!aiCatalog.handle||route()!=='products')return;const mark=++aiGeneration,actor=access.user.id,h=aiCatalog.handle;aiCatalog.busy=true;aiCatalog.handle=null;render();const r=await authController.confirmAiCatalog(h,actor);if(suspended||mark!==aiGeneration||route()!=='products'||access.user?.id!==actor)return;aiCatalog.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}if(r.state!=='ok'){aiCatalog.uncertain=true;aiCatalog.message=t('Изменение не подтверждено. Обновите каталог перед повтором.','Change not confirmed. Reload before retrying.');render();return;}await aiLoad(r.changed?t('Кандидат каталога обновлён.','Catalog candidate updated.'):t('Изменений нет.','No changes.'));}
+
 const catalogInitial=()=>({rows:[],target:null,name:'',ru:'',en:'',status:'development',public:false,handle:null,text:'',warning:'',busy:false,uncertain:false,message:''});
 let catalog=catalogInitial(),catalogGeneration=0;
 function catalogCanUse(){return CATALOG_BACKEND_VERIFIED&&!suspended&&access.state==='authorized'&&access.keys.has('roles.manage')&&access.keys.has('products.manage')&&Boolean(authController)}
@@ -650,7 +680,7 @@ function render(){
  if(access.state==='authorized'&&id==='finance'&&FINANCE_READ_BACKEND_VERIFIED)financeBind();
  if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
- if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();}
+ if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();}
  if(access.state==='authorized'&&overviewRoute(id))bindOverview();
 }
 function renderRows(kind,result){
@@ -671,7 +701,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -684,7 +714,7 @@ async function loadRows(){
  if(kind==='users'&&USER_SEARCH_BACKEND_VERIFIED){await userSearchLoad();return;}
  if(kind==='dialogues'&&DIALOGUES_BACKEND_VERIFIED)return;
  if(kind==='infrastructure'&&DIAGNOSTICS_BACKEND_VERIFIED){await diagLoad();return;}
- if(roleRoute(kind)){await loadRoleTargets();if(kind==='products'){await loadOverview();if(CATALOG_BACKEND_VERIFIED)await catalogLoad();}return;}
+ if(roleRoute(kind)){await loadRoleTargets();if(kind==='products'){await loadOverview();if(CATALOG_BACKEND_VERIFIED)await catalogLoad();if(AI_CATALOG_BACKEND_VERIFIED)await aiLoad();}return;}
  if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
  const permission=kind==='users'?'users.read':kind==='audit'?'audit.read':null;
@@ -699,12 +729,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}
@@ -714,7 +744,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});

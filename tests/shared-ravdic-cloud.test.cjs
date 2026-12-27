@@ -191,3 +191,20 @@ test('CMS image gate only allows canonical managed downloads and own bound uploa
 test('diagnostics feature gate permits only the exact read RPC',async()=>{const f=fixture(undefined,actualCreate),closed=fixture(undefined,closedDiagnosticsCreate);await f.api.init({createClient:f.make});await closed.api.init({createClient:closed.make});const base='https://zzjfceazpjpavnyyigek.supabase.co/rest/v1/rpc/ravdic_admin_diagnostics',post={method:'POST'};await assert.rejects(closed.opts.global.fetch(base,post));await f.opts.global.fetch(base,post);await assert.rejects(f.opts.global.fetch(base+'?x=1',post));await assert.rejects(f.opts.global.fetch(base,{method:'GET'}));assert.equal(f.sent.length,1)});
 
 test('other-session signout is opt-in, bound to current owner, never global, and preserves local session',async()=>{const f=fixture(undefined,actualCreate),closed=fixture(undefined,closedSessionsCreate);await f.api.init({createClient:f.make});await closed.api.init({createClient:closed.make});const base='https://zzjfceazpjpavnyyigek.supabase.co',post={method:'POST',headers:{Authorization:'Bearer synthetic'}},send=f.opts.global.fetch,a=f.opts.auth;a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));await assert.rejects(closed.opts.global.fetch(base+'/rest/v1/rpc/ravdic_my_sessions',post));await send(base+'/rest/v1/rpc/ravdic_my_sessions',post);await assert.rejects(send(base+'/auth/v1/logout?scope=others',post));let invoked=0;f.c.auth.signOut=async({scope})=>{assert.equal(scope,'others');await assert.rejects(send(base+'/auth/v1/logout?scope=global',post));await send(base+'/auth/v1/logout?scope=others',post);invoked++;return{error:null}};const binding=await f.api.captureSessionBinding();assert.equal(await f.api.endOtherSessions(binding),true);assert.equal(invoked,1);assert.equal((await f.api.getVerifiedUser()).id,A);await assert.rejects(f.api.endOtherSessions(binding));const old=await f.api.captureSessionBinding();f.setOwner(B);await assert.rejects(f.api.endOtherSessions(old));assert.equal(invoked,1);await assert.rejects(closed.api.endOtherSessions(await closed.api.captureSessionBinding()))});
+
+test('AI catalog routes default off; synthetic enabled copy still requires exact session-bound mutations',async()=>{
+ const opened=fixtureSource.replace('aiCatalogEnabled:false','aiCatalogEnabled:true');
+ const mod=new ModuleFixture(fixtureFile,module);mod.filename=fixtureFile;mod.paths=module.paths;mod._compile(opened,fixtureFile);
+ const closed=fixture(undefined,actualCreate),f=fixture(undefined,mod.exports);await closed.api.init({createClient:closed.make});await f.api.init({createClient:f.make});
+ const base='https://zzjfceazpjpavnyyigek.supabase.co/rest/v1/rpc/',post={method:'POST',headers:{Authorization:'Bearer synthetic'}};
+ for(const n of ['ravdic_ai_catalog_admin_read','ravdic_ai_catalog_admin_create','ravdic_ai_catalog_admin_update','ravdic_ai_catalog_finance_bind'])await assert.rejects(closed.opts.global.fetch(base+n,post));
+ const send=f.opts.global.fetch,a=f.opts.auth;a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));
+ await send(base+'ravdic_ai_catalog_admin_read',post);
+ await assert.rejects(send(base+'ravdic_ai_catalog_admin_create',post));await assert.rejects(send(base+'ravdic_ai_catalog_admin_update',post));
+ const b=await f.api.captureSessionBinding();await f.api.withVerifiedSession(b,async()=>{
+  await assert.rejects(send(base+'ravdic_ai_catalog_admin_update?x=1',post));
+  await assert.rejects(send(base+'ravdic_ai_catalog_finance_bind',post));
+  await send(base+'ravdic_ai_catalog_admin_create',post);await send(base+'ravdic_ai_catalog_admin_update',post);
+ });
+ assert.equal(f.sent.length,3);assert.equal(closed.sent.length,0);
+});
