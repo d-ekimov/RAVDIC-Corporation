@@ -91,10 +91,10 @@ DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_read(); RAISE EXCEPTION 'OAut
 SELECT set_config('request.jwt.claims','{"aal":"aal2"}',false);
 SELECT public.fixture_assert(jsonb_array_length(public.ravdic_ai_catalog_admin_read()->'models')=15,'owner reads catalog');
 SELECT public.fixture_assert(position('provider_model_key' IN public.ravdic_ai_catalog_admin_read()::text)=0 AND position('gpt-5.6-sol' IN public.ravdic_ai_catalog_admin_read()::text)=0,'admin DTO does not expose raw routing keys');
-DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('grok-3.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired route rejected'; END $;
-DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('grok-4-1.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired 4.1 route rejected'; END $;
-DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('gemini-2-5-flash.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired Gemini route rejected'; END $;
-DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('https://evil.example'); RAISE EXCEPTION 'Unknown route accepted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: arbitrary route rejected'; END $$;
+DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('grok-3.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired route rejected'; END $$;
+DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('grok-4-1.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired 4.1 route rejected'; END $$;
+DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('gemini-2-5-flash.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired Gemini route rejected'; END $$;
+DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('https://evil.example'); RAISE EXCEPTION 'Unknown route accepted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: arbitrary route rejected'; END $$;
 SELECT public.fixture_assert(public.ravdic_ai_catalog_admin_create('synthetic-model.test')='synthetic-model','create only catalog-listed route');
 DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('synthetic-model.test'); RAISE EXCEPTION 'duplicate created'; EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS: duplicate stable ID rejected'; END $$;
 
