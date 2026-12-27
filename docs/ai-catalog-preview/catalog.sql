@@ -44,7 +44,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA ravdic_ai_catalog_private FROM PUBLIC, anon, 
 -- Exact 15 route candidates mirror AI_Studio3.0 43c7b3c6e1aba2cf5a55a33f55287793e338744a / deployed GenAPI v29, including actual request slugs.
 -- No alias/native pricing equivalence assumed; no entitlement, pricing, or runtime enablement. Retired IDs are not admitted.
 INSERT INTO ravdic_ai_catalog_private.routes(route_key,product_key,model_id,family_key,category,provider_key,provider_model_key,default_name,context_tokens,max_output_tokens,required_units) VALUES
-(('gpt-6-sol.genapi-v1','ai_studio','gpt-6-sol','openai','text','genapi','gpt-6-sol','GPT-6 Sol',1050000,128000,ARRAY['input_token','output_token']::text[]),
+('gpt-6-sol.genapi-v1','ai_studio','gpt-6-sol','openai','text','genapi','gpt-6-sol','GPT-6 Sol',1050000,128000,ARRAY['input_token','output_token']::text[]),
 ('gpt-5-6-sol.genapi-v1','ai_studio','gpt-5-6-sol','openai','text','genapi','gpt-5-6-sol','GPT-5.6 Sol',1000000,128000,ARRAY['input_token','output_token']::text[]),
 ('gpt-5-6-luna.genapi-v1','ai_studio','gpt-5-6-luna','openai','text','genapi','gpt-5-6-luna','GPT-5.6 Luna',1000000,128000,ARRAY['input_token','output_token']::text[]),
 ('gpt-5-6-terra.genapi-v1','ai_studio','gpt-5-6-terra','openai','text','genapi','gpt-5-6-terra','GPT-5.6 Terra',1000000,128000,ARRAY['input_token','output_token']::text[]),
