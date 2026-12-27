@@ -9,7 +9,7 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,profileTextEnabled:true,avatarEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,profileTextEnabled:true,avatarEnabled:true,mfaSettingsEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
     // Public Turnstile site key only. Google and existing-account login are approved; shared signup policy is unchanged.
     authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:true}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'
@@ -127,6 +127,11 @@
     const prefix='/storage/v1/object/public/avatars/'+owner+'/';
     return u.origin===config.url&&!u.username&&!u.password&&!u.search&&!u.hash&&u.href===x.avatar_url&&u.pathname.startsWith(prefix)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp|gif)$/i.test(u.pathname.slice(prefix.length));
   }
+
+  function validMfaEnrollBody(init){
+    let x;try{x=JSON.parse(init?.body)}catch{return false}
+    return x&&x.factor_type==='totp'&&Object.keys(x).every(k=>['factor_type','friendly_name','issuer'].includes(k))&&(x.issuer===undefined||x.issuer==='RAVDIC')&&(x.friendly_name===undefined||typeof x.friendly_name==='string'&&x.friendly_name.length<=40);
+  }
   // First reviewed release is intentionally limited to existing-account authentication and reads.
   // This is a client-side safety belt; the database must still enforce authorization.
   function coreRouteAllowed(method,url,route){
@@ -135,7 +140,9 @@
     if(readMethod(method))return reads.has(route)||(config.cmsEnabled===true&&route==='/rest/v1/ravdic_cms_publications');
     if(method==='PATCH'&&(config.profileTextEnabled===true||config.avatarEnabled===true)&&route==='/rest/v1/ravdic_profiles')return true;
     if(method==='POST'&&config.avatarEnabled===true&&route.startsWith('/storage/v1/object/avatars/')&&!url.search)return true;
+    if(config.mfaSettingsEnabled===true&&method==='DELETE'&&/^\/auth\/v1\/factors\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(route))return !url.search;
     if(method!=='POST')return false;
+    if(config.mfaSettingsEnabled===true&&route==='/auth/v1/factors')return !url.search;
     if(route==='/auth/v1/token')return [...url.searchParams.keys()].join(',')==='grant_type'&&['password','pkce','refresh_token'].includes(url.searchParams.get('grant_type'));
     if(route==='/auth/v1/logout')return url.search==='?scope=local';
     if(/^\/auth\/v1\/factors\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:challenge|verify)$/i.test(route))return !url.search;
@@ -165,6 +172,7 @@
         const saved=activeStoredSession();
         if(!activeMutation||!token||activeMutation.gen!==gen||activeMutation.epoch!==authEpoch||Date.now()>=activeMutation.expires||h.get('authorization')!=='Bearer '+token||saved?.access_token!==token||saved?.user?.id!==activeMutation.owner)
           throw safeError('session mutation blocked');
+        if(config.liveEnabled&&route==='/auth/v1/factors'&&method==='POST'&&!validMfaEnrollBody(init))throw safeError('MFA enrollment blocked');
         if(storageWrite&&!validAvatarWrite(url,raw,method,h,activeMutation.owner))throw safeError('storage mutation blocked');
         if(profileWrite&&(!validProfileWrite(url,raw,method,activeMutation.owner)||(config.liveEnabled&&!(config.profileTextEnabled===true&&validProfileTextBody(init,input)||config.avatarEnabled===true&&validAvatarProfileBody(init,activeMutation.owner)))))throw safeError('profile mutation blocked');
       }

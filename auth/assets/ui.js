@@ -67,7 +67,7 @@ async function submitLive(form){const p=page,tag=epoch; if(active||group!=='auth
  if(p==='recovery'){const token=marker();await api.resetPasswordForEmail(fields[0],{redirectTo:url('auth','reset'),captchaToken:token});feedback(t('Если аккаунт существует, письмо будет отправлено.','If eligible, you will receive an email.'));}
  if(p==='reset'){if(!password(fields[0])||fields[0]!==fields[1])throw Error('password');await consumeRecovery(tag,fields[0]);if(tag===epoch){feedback(t('Пароль изменён. Войдите заново.','Password changed. Sign in again.'));location.replace(url('auth','login'));}}
  if(p==='verify'){checked(await api.verifyOtp({email:fields[0],token:fields[1],type:'email',options:{captchaToken:marker()}}));await finish(tag);}
- if(p==='2fa'){const binding=await cloud().captureSessionBinding(),u=await cloud().assertSessionBinding(binding);if(!u?.id||tag!==epoch)throw Error();const v=await guardedMfa(binding,u,tag,()=>api.mfa.listFactors());const id=v?.totp?.find(x=>x.status==='verified')?.id;if(!id)throw Error();await guardedMfa(binding,u,tag,()=>api.mfa.challengeAndVerify({factorId:id,code:fields[0]}),true);await finish(tag);}
+ if(p==='2fa'){const binding=await cloud().captureSessionBinding(),u=await cloud().assertSessionBinding(binding);if(!u?.id||tag!==epoch)throw Error();const v=await guardedMfa(binding,u,tag,()=>api.mfa.listFactors());const available=totpFactors(v).filter(x=>x.status==='verified');const selected=form.querySelector('[data-mfa-factor]')?.value;const id=selected?available.find(x=>x.id===selected)?.id:available[0]?.id;if(!id)throw Error();await guardedMfa(binding,u,tag,()=>api.mfa.challengeAndVerify({factorId:id,code:fields[0]}),true);await finish(tag);}
  }catch(e){if(tag===epoch)feedback(e.message==='captcha'?t('Подтвердите проверку безопасности.','Complete the security check.'):e.message==='password'?t('Проверьте совпадение и требования к паролю.','Check password matching and requirements.'):t('Не удалось завершить. Проверьте данные или срок действия ссылки.','Could not complete the request. Check your details or link expiry.'));}finally{active=false;for(const b of form.querySelectorAll('button[type=submit]'))b.disabled=false;}}
 const PROFILE_KEYS=['display_name','username','bio','language','timezone'];
 const length=v=>Array.from(v).length;
@@ -198,14 +198,77 @@ async function supportPanel(u,tag){const tile=app.querySelector('.workspace .til
  async function move(index){if(active||tag!==epoch)return;active=true;try{await load(index);}catch{if(tag===epoch)appendText(list,warn());}finally{active=false;}}
  const refresh=document.createElement('button');refresh.type='button';refresh.textContent=t('Обновить','Refresh');nav.prepend(refresh);refresh.onclick=()=>void move(offset);prev.onclick=()=>void move(Math.max(0,offset-25));next.onclick=()=>void move(offset+25);await move(0);}
 
-async function securityPanel(tag,u){const panel=app.querySelector('.workspace .tile');if(!panel)return;if(coreReadOnly()){const level=await aal();await currentOwner(u,tag);if(tag!==epoch)return;panel.replaceChildren();appendText(panel,t('Двухфакторная защита: ','Two-factor authentication: ')+(level?.currentLevel==='aal2'?'AAL2':t('Не подтверждена','Not verified')));appendText(panel,t('Изменение настроек безопасности пока недоступно.','Security changes are not enabled yet.'));return;}const api=authSdk();const binding=await cloud().captureSessionBinding();const listed=await guardedMfa(binding,u,tag,()=>api.mfa.listFactors());if(tag!==epoch)return;
- await currentOwner(u,tag);await sensitiveSettings(panel,u,tag);if(tag!==epoch)return;const section=document.createElement('section'),out=document.createElement('p');out.setAttribute('role','status');
- const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{if(active||tag!==epoch)return;active=true;b.disabled=true;try{await fn();}catch{out.textContent=warn();}finally{active=false;b.disabled=false;}};return b;};
- section.append(out);panel.append(section);let attempt=null;
- for(const factor of listed?.totp??[]){if(factor.status!=='verified')continue;const row=document.createElement('p');row.textContent=t('Приложение-аутентификатор','Authenticator app');const removal=button(t('Удалить фактор','Remove factor'),async()=>{if((await aal())?.currentLevel!=='aal2')throw Error();if(!window.confirm(t('Удалить этот фактор?','Remove this factor?')))return;await guardedMfa(binding,u,tag,()=>api.mfa.unenroll({factorId:factor.id}));if(tag===epoch)render();});row.append(removal);section.append(row);}
- const setup=button(t('Подключить приложение','Set up authenticator'),async()=>{if(attempt)return;const v=await guardedMfa(binding,u,tag,()=>api.mfa.enroll({factorType:'totp',issuer:'RAVDIC'}));if(tag!==epoch)return;if(!v?.id||!v.totp?.secret)throw Error();attempt=v.id;const code=document.createElement('input');code.inputMode='numeric';code.maxLength=6;code.autocomplete='one-time-code';code.setAttribute('aria-label',t('Шестизначный код','Six-digit code'));const info=document.createElement('p');info.textContent=t('Ключ для ручного ввода: ','Manual setup key: ')+v.totp.secret;
- if(typeof v.totp.qr_code==='string'&&v.totp.qr_code.startsWith('data:image/svg+xml')&&v.totp.qr_code.length<100000){const qr=document.createElement('img');qr.width=180;qr.height=180;qr.src=v.totp.qr_code;qr.alt=t('QR-код аутентификатора','Authenticator QR code');section.append(qr);}
- section.append(info,code,button(t('Подтвердить MFA','Confirm MFA'),async()=>{if(!/^[0-9]{6}$/.test(code.value))throw Error();const value=code.value;code.value="";await guardedMfa(binding,u,tag,()=>api.mfa.challengeAndVerify({factorId:attempt,code:value}),true);if(tag===epoch)render();}),button(t('Отменить настройку','Cancel setup'),async()=>{await guardedMfa(binding,u,tag,()=>api.mfa.unenroll({factorId:attempt}));if(tag===epoch)render();}));});section.append(setup);}
+
+const mfaSettingsReady=()=>!coreReadOnly()||cloud()?.config?.mfaSettingsEnabled===true;
+function totpFactors(listed){
+ const rows=Array.isArray(listed?.all)?listed.all:Array.isArray(listed?.totp)?listed.totp:[];
+ return rows.filter(x=>x&&UUID.test(x.id)&&(x.factor_type===undefined||x.factor_type==='totp')&&['verified','unverified'].includes(x.status));
+}
+const factorLabel=(f,i)=>(typeof f.friendly_name==='string'&&f.friendly_name.trim()?f.friendly_name.slice(0,80):t('Аутентификатор ','Authenticator ')+(i+1));
+const mfaAdminPermissions=new Set(['audit.read','users.read','roles.manage','products.access_manage','products.manage','news.publish','support.manage','developer.tools','diagnostics.read','finance.adjustments_manage','finance.currencies_manage','finance.ledger_read','finance.payments_read','finance.pricing_manage','finance.refunds_manage','finance.reports_read','finance.wallets_read']);
+async function mfaPrivileged(u,tag){try{await currentOwner(u,tag);const rights=await cloud().getPermissions();await currentOwner(u,tag);return !Array.isArray(rights)||rights.some(r=>mfaAdminPermissions.has(r?.permission_key));}catch{return true}}
+function mfaCanRemove(factors,id,privileged,level){
+ const factor=factors.find(f=>f.id===id);if(!factor)return false;
+ if(factor.status==='unverified')return true;
+ return level==='aal2'&&(!privileged||factors.filter(f=>f.status==='verified').length>1);
+}
+async function loadMfaChoices(form,tag){
+ const binding=await cloud().captureSessionBinding(),u=await cloud().assertSessionBinding(binding);if(!u?.id||tag!==epoch)return;
+ const list=totpFactors(await guardedMfa(binding,u,tag,()=>authSdk().mfa.listFactors())).filter(f=>f.status==='verified');
+ if(tag!==epoch||list.length<2)return;
+ const label=document.createElement('label'),select=document.createElement('select');label.className='field';label.textContent=t('Приложение-аутентификатор','Authenticator app');select.setAttribute('data-mfa-factor','');
+ for(const [i,f] of list.entries()){const opt=document.createElement('option');opt.value=f.id;opt.textContent=factorLabel(f,i);select.append(opt)}label.append(select);form.prepend(label);
+}
+async function securityPanel(tag,u){
+ const panel=app.querySelector('.workspace .tile');if(!panel)return;
+ const level=await aal();await currentOwner(u,tag);if(tag!==epoch)return;
+ panel.replaceChildren();appendText(panel,t('Двухфакторная защита: ','Two-factor authentication: ')+(level?.currentLevel==='aal2'?'AAL2':t('Не подтверждена','Not verified')));
+ if(!mfaSettingsReady()){appendText(panel,t('Изменение настроек безопасности пока недоступно.','Security changes are not enabled yet.'));return;}
+ await sensitiveSettings(panel,u,tag);if(tag!==epoch)return;
+ const api=authSdk(),binding=await cloud().captureSessionBinding(),listed=totpFactors(await guardedMfa(binding,u,tag,()=>api.mfa.listFactors()));
+ if(tag!==epoch)return;const privileged=await mfaPrivileged(u,tag);if(tag!==epoch)return;
+ const section=document.createElement('section'),out=appendText(section,'');out.setAttribute('role','status');panel.append(section);
+ appendText(section,t('Подключение нового приложения завершит остальные сеансы после подтверждения. Сохраните доступ к аутентификатору.','Verifying a new authenticator signs out other sessions. Keep access to your authenticator.'));
+ if(privileged)appendText(section,t('Для административного доступа нужен минимум один проверенный фактор. Единственный фактор удалить нельзя.','Administrative access requires at least one verified factor. The sole factor cannot be removed.'));
+ const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{if(active||tag!==epoch)return;active=true;b.disabled=true;try{await fn();}catch{if(tag===epoch)out.textContent=t('Операция не подтверждена. Обновите страницу для проверки состояния.','Operation not confirmed. Refresh to check the current status.');}finally{active=false;b.disabled=false;}};return b;};
+ let attempt=null,attemptBox=null;
+ async function removeFactor(id){
+  const fresh=totpFactors(await guardedMfa(binding,u,tag,()=>api.mfa.listFactors())),isAdmin=await mfaPrivileged(u,tag),nowLevel=await aal();await currentOwner(u,tag);
+  if(!mfaCanRemove(fresh,id,isAdmin,nowLevel?.currentLevel)){out.textContent=t('Нельзя удалить этот фактор.','This factor cannot be removed.');return;}
+  const factor=fresh.find(f=>f.id===id);if(!window.confirm(factor.status==='verified'?t('Удалить проверенный фактор 2FA?','Remove this verified MFA factor?'):t('Удалить незавершённую настройку?','Cancel this unverified factor?')))return;
+  await guardedMfa(binding,u,tag,()=>api.mfa.unenroll({factorId:id}));
+  if(factor.status==='verified'){
+   await guardedMfa(binding,u,tag,()=>api.refreshSession(),true);
+  }
+  if(tag===epoch)render();
+ }
+ if(!listed.length)appendText(section,t('Подключённых приложений нет.','No authenticators configured.'));
+ for(const [i,factor] of listed.entries()){
+  const row=appendText(section,factorLabel(factor,i)+' · '+(factor.status==='verified'?t('Подтверждён','Verified'):t('Не завершено','Unverified')));
+  const removal=button(factor.status==='verified'?t('Удалить фактор','Remove factor'):t('Отменить настройку','Cancel setup'),()=>removeFactor(factor.id));
+  removal.disabled=!mfaCanRemove(listed,factor.id,privileged,level?.currentLevel);row.append(removal);
+ }
+ const nameLabel=document.createElement('label'),nameField=document.createElement('input');nameLabel.className='field';nameLabel.textContent=t('Название нового приложения (необязательно)','New authenticator name (optional)');nameField.maxLength=40;nameLabel.append(nameField);section.append(nameLabel);
+ const setup=button(t('Подключить приложение','Set up authenticator'),async()=>{
+  if(attempt)return;
+  if(!window.confirm(t('Настроить новый TOTP? После успешного подтверждения остальные сеансы будут завершены.','Set up a new TOTP factor? Other sessions will be signed out after verification.')))return;
+  const opts={factorType:'totp',issuer:'RAVDIC'};if(nameField.value.trim())opts.friendlyName=nameField.value.trim();
+  const v=await guardedMfa(binding,u,tag,()=>api.mfa.enroll(opts));
+  if(tag!==epoch)return;if(!v||!UUID.test(v.id)||typeof v.totp?.secret!=='string')throw Error('enrollment');
+  attempt=v.id;nameField.disabled=true;setup.hidden=true;attemptBox=document.createElement('div');section.append(attemptBox);
+  const code=document.createElement('input');code.inputMode='numeric';code.maxLength=6;code.autocomplete='one-time-code';code.setAttribute('aria-label',t('Шестизначный код','Six-digit code'));
+  if(typeof v.totp.qr_code==='string'&&v.totp.qr_code.startsWith('data:image/svg+xml')&&v.totp.qr_code.length<100000){const qr=document.createElement('img');qr.width=180;qr.height=180;qr.src=v.totp.qr_code;qr.alt=t('QR-код аутентификатора','Authenticator QR code');attemptBox.append(qr);}
+  appendText(attemptBox,t('Ключ для ручного ввода: ','Manual setup key: ')+v.totp.secret);attemptBox.append(code);
+  const verify=button(t('Подтвердить MFA','Confirm MFA'),async()=>{
+   if(!/^[0-9]{6}$/.test(code.value)){out.textContent=t('Введите шесть цифр.','Enter six digits.');return;}
+   const value=code.value;code.value='';
+   await guardedMfa(binding,u,tag,()=>api.mfa.challengeAndVerify({factorId:attempt,code:value}),true);
+   attemptBox.replaceChildren();attempt=null;if(tag===epoch)render();
+  });
+  const cancel=button(t('Отменить настройку','Cancel setup'),async()=>{await removeFactor(attempt);if(tag!==epoch)attemptBox.replaceChildren();});
+  attemptBox.append(verify,cancel);
+ });section.append(setup);
+}
 
 async function connect(tag){try{if(coreAuthBlocked())return;if(callbackMalformed)throw Error();if(!cloud())throw Error();client=await cloud().init();if(tag!==epoch)return; if(group==='account'){subscribe();const u=await proof();if(tag!==epoch)return;if(!u?.id||!u.email_confirmed_at){location.replace(url('auth','login'));return;}const a=await aal();if(tag!==epoch)return;if(!a?.currentLevel)throw Error();if(a.nextLevel==='aal2'&&a.currentLevel!=='aal2'){location.replace(url('auth','2fa'));return;}accountSubject=u.id;renderAccount();app.querySelector(".preview")?.remove();const bal=app.querySelectorAll(".balance");for(const item of bal)item.textContent=t("Недоступно","Unavailable");const profileForm=app.querySelector(".workspace form");if(profileForm)await profilePanel(profileForm,u,tag);await currentOwner(u,tag);const logoutBinding=await cloud().captureSessionBinding();await currentOwner(u,tag);const bar=app.querySelector('.topbar');if(bar){const who=document.createElement('span');who.className="account-email";who.textContent=u.email??'';bar.append(who);const out=document.createElement('button');out.textContent=t('Выйти','Sign out');out.onclick=async()=>{app.replaceChildren();try{checked(await cloud().signOut(logoutBinding));sessionStorage.removeItem(emailChangeFlow);location.replace(url('auth','login'));}catch{app.textContent=warn();}};bar.append(out);}if(page==="security")await securityPanel(tag,u);if(page==="connections")await connectedAccounts(u,tag);if(page==="support")await supportPanel(u,tag);await accountData(u,tag);return;}
  const form=app.querySelector('form');if(!form)return;const requested=new URLSearchParams(location.search).get('return');if(requested&&!['reset','verify','authorize'].includes(page)){const safe=cloud().safeReturnUrl(requested);if(safe)sessionStorage.setItem(pendingReturn,safe);}
@@ -214,6 +277,7 @@ async function connect(tag){try{if(coreAuthBlocked())return;if(callbackMalformed
  if(tag!==epoch)return;
  if(page==='verify'){const wrap=document.createElement('label');wrap.className='field';wrap.textContent=t('Электронная почта','Email');const input=document.createElement('input');input.type='email';input.required=true;wrap.append(input);form.prepend(wrap);const code=form.querySelector('input[inputmode=numeric]');code.pattern='[0-9]{8}';code.maxLength=8;code.autocomplete='one-time-code';const resend=document.createElement('button');resend.type='button';resend.textContent=t('Отправить код снова','Resend code');resend.onclick=async()=>{if(active||!input.reportValidity()||Date.now()-resentAt<60000)return;active=true;resend.disabled=true;try{const token=marker();resentAt=Date.now();await authSdk().resend({type:'signup',email:input.value,options:{emailRedirectTo:url('auth','verify'),captchaToken:token}});feedback(t('Если адрес подходит, проверьте почту.','If the address is eligible, check your inbox.'));}catch{feedback(t('Подтвердите проверку безопасности.','Complete the security check.'));}finally{active=false;resend.disabled=false;}};form.append(resend);}
  mountCaptcha(form,tag);
+ if(page==='2fa')await loadMfaChoices(form,tag);
  if((!humanPages.has(page)||config().turnstileSiteKey)&&(page!=="reset"||recoveryGrant))for(const b of form.querySelectorAll('button[type=submit]'))b.disabled=false;else feedback(warn());
  form.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(!active)void submitLive(form);});
  const google=app.querySelector('.social button');if(google&&config().googleEnabled===true&&config().turnstileSiteKey){google.disabled=false;google.onclick=async()=>{if(active)return;active=true;google.disabled=true;try{marker();await cloud().setRememberMe(form.querySelector('input[type=checkbox]').checked);client=await cloud().init();checked(await authSdk().signInWithOAuth({provider:'google',options:{redirectTo:url('auth','authorize'),queryParams:{prompt:'select_account'}}}));}catch{feedback(warn());}finally{active=false;google.disabled=false;}};}
