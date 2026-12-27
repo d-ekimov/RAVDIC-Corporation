@@ -1,0 +1,274 @@
+const test=require('node:test'), assert=require('node:assert/strict');
+const {controller}=require('../admin/access.js');
+function fake({user='A',aal='aal2',keys=['users.read'],data=[{display_name:'<img onerror=alert(1)>',email:'synthetic@example.test',details:'hidden'}]}={}){
+ let calls=[]; let currentUser=user;
+ return {calls,setUser:u=>currentUser=u,getVerifiedUser:async()=>currentUser?{id:currentUser}:null,getAssuranceLevel:async()=>({currentLevel:aal}),getPermissions:async()=>keys.map(permission_key=>({permission_key})),getClient:async()=>({rpc:async(...a)=>{calls.push(a);return{data,error:null}}})};
+}
+test('signed out, AAL1, ordinary permission fail closed',async()=>{
+ for(const [args,state] of [[{user:null},'signed-out'],[{aal:'aal1'},'mfa'],[{keys:['products.use','profile.manage_own']},'forbidden']]){
+  const m=fake(args), c=controller(m,{verifiedBackend:true});assert.equal((await c.check()).state,state);assert.notEqual((await c.read('users',0,'A')).state,'ok');assert.equal(m.calls.length,0);
+ }
+});
+test('unverified backend never calls admin RPC',async()=>{const m=fake(),c=controller(m);assert.equal((await c.check()).state,'authorized');assert.equal((await c.read('users',0,'A')).state,'unavailable');assert.equal(m.calls.length,0)});
+test('permission specific, bounded and exact reads; no unexpected sensitive details',async()=>{const m=fake(),c=controller(m,{verifiedBackend:true});assert.equal((await c.read('audit',0,'A')).state,'forbidden');assert.equal((await c.read('users',200,'A')).state,'unavailable');const r=await c.read('users',1,'A');assert.equal(r.state,'ok');assert.equal(r.rows[0].details,undefined);assert.deepEqual(m.calls,[['ravdic_get_users',{p_limit:50,p_offset:50}]]);});
+test('stale result after signout or account changes is discarded',async()=>{const m=fake();m.getClient=async()=>({rpc:async()=>{m.setUser('B');return {data:[{email:'old@example.test'}]}}}); const c=controller(m,{verifiedBackend:true});assert.equal((await c.read('users',0,'A')).state,'stale')});
+test('malformed response and unknown RPC fail closed',async()=>{const m=fake({data:{email:'bad'}}),c=controller(m,{verifiedBackend:true});assert.equal((await c.read('users',0,'A')).state,'unavailable');assert.equal((await c.read('constructor',0,'A')).state,'unavailable')});
+test('session change while permission query pending invalidates access',async()=>{const m=fake();m.getPermissions=async()=>{m.setUser('B');return [{permission_key:'users.read'}]};assert.notEqual((await controller(m).check()).state,'authorized')});
+test('release wires protected reads but preserves separate write gates',()=>{const fs=require('node:fs'),path=require('node:path'),base=path.join(__dirname,'..','admin');const html=fs.readFileSync(path.join(base,'index.html'),'utf8'),js=fs.readFileSync(path.join(base,'app.js'),'utf8');assert.ok(html.indexOf('ravdic-cloud.js')<html.indexOf('app.js'));assert.ok(html.indexOf('access.js')<html.indexOf('app.js'));assert.match(js,/VERIFIED_BACKEND=true/);assert.match(js,/CMS_BACKEND_VERIFIED=false/);assert.match(js,/SUPPORT_BACKEND_VERIFIED=false/);assert.match(js,/ROLE_BACKEND_VERIFIED=false/);assert.match(js,/OVERVIEW_BACKEND_VERIFIED=false/);const shared=fs.readFileSync(path.join(base,'..','shared','ravdic-cloud.js'),'utf8');assert.match(shared,/releaseMode:'core-readonly',liveEnabled:true/);assert.match(js,/td\.textContent/);});
+
+test('real administration entry with synthetic session never invokes live admin reads',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin');
+ const m=fake(),dom=new Map(),event={};
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){}},setTimeout,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:{controller},addEventListener(){},scrollTo(){}}};
+ vm.createContext(ctx);
+ for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(elem('view').innerHTML,/Access verified/);assert.equal(m.calls.length,0);
+ m.setUser(null);event.auth('SIGNED_OUT');assert.match(elem('view').innerHTML,/Checking session/);
+ await new Promise(resolve=>setTimeout(resolve,10));
+ assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);assert.equal(m.calls.length,0);
+});
+
+test('pagehide clears BFCache DOM immediately; persisted pageshow requires fresh verification',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin');
+ const m=fake(),dom=new Map(),event={};let heldResolve,hold=false;let checks=0;
+ m.getPermissions=async()=>{checks++;if(hold)return new Promise(r=>heldResolve=r);return [{permission_key:'users.read'}]};
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){}},setTimeout,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:{controller},addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+ vm.createContext(ctx);
+ for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+ await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Access verified/);
+ elem('view').innerHTML='PRIVATE OLD DATA';elem('header').innerHTML='PRIVATE OLD SESSION';
+ event.pagehide({persisted:true});
+ assert.match(elem('view').innerHTML,/Checking session/);assert.doesNotMatch(elem('view').innerHTML,/PRIVATE OLD/);assert.doesNotMatch(elem('header').innerHTML,/AAL2|PRIVATE OLD/);
+ const n=checks;await new Promise(resolve=>setTimeout(resolve,5));assert.equal(checks,n);
+ hold=true;event.pageshow({persisted:true});await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof heldResolve,'function');assert.match(elem('view').innerHTML,/Checking session/);
+ event.pagehide({persisted:true});hold=false;m.setUser(null);event.pageshow({persisted:true});await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);
+ heldResolve([{permission_key:'users.read'}]);await new Promise(resolve=>setImmediate(resolve));
+ assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);assert.equal(m.calls.length,0);
+});
+
+const cmsId='11111111-1111-4111-8111-111111111111';
+const cmsInput={article_id:null,revision:0,action:'save_draft',title_ru:'RU',title_en:'EN',body_ru:'Text RU',body_en:'Text EN',sites:['web','apps']};
+function cmsFixture(options={}){
+ const m=fake({keys:['news.publish'],...options});
+ const calls=[],bindings=new WeakSet();let used=0;let current='A';
+ return Object.assign(m,{calls,used:()=>used,setUser:id=>{current=id},getVerifiedUser:async()=>current?{id:current}:null,
+   captureSessionBinding:async()=>{const b={owner:current};bindings.add(b);return b},
+   assertSessionBinding:async b=>{if(!bindings.has(b)||b.owner!==current)throw Error('expired');return{id:current}},
+   withVerifiedSession:async(b,operation)=>{await m.assertSessionBinding(b);bindings.delete(b);used++;return operation()},
+   getClient:async()=>({rpc:async(name,params)=>{calls.push([name,params]);return {data:name==='ravdic_cms_change'?{article_id:cmsId,revision:1,publish_at:null}:[{article_id:cmsId,revision:1,title_ru:'RU',title_en:'EN',sites:['web'],untrusted:'do not expose'}]}}})
+ });
+}
+test('CMS validation rejects unsafe content, raw media, arbitrary sites and revision',()=>{
+ const {cmsParams}=require('../admin/access.js');assert.ok(cmsParams(cmsInput));
+ for(const invalid of [{...cmsInput,title_ru:'<img onerror=alert(1)>'},{...cmsInput,sites:['admin']},{...cmsInput,sites:['web','web']},{...cmsInput,media_key:'url'},{...cmsInput,revision:1},{...cmsInput,action:'publish'}])assert.equal(cmsParams(invalid),null);
+ assert.equal(cmsParams({...cmsInput,article_id:cmsId,revision:5,action:'publish',publish_at:'2026-12-27T12:00:00Z'}).p_publish_at,'2026-12-27T12:00:00.000Z');
+});
+test('CMS live gate stays closed, no permission or MFA no RPC',async()=>{
+ for(const [fixture,opt,expected] of [[cmsFixture(),{},'unavailable'],[cmsFixture({keys:['users.read']}),{verifiedCmsBackend:true},'forbidden'],[cmsFixture({aal:'aal1'}),{verifiedCmsBackend:true},'forbidden']]){
+  const c=controller(fixture,opt);assert.equal((await c.cmsChange(cmsInput,'A')).state,expected);assert.equal((await c.cmsRead(null,false,0,'A')).state,expected);assert.equal(fixture.calls.length,0);
+ }
+});
+test('CMS synthetic exact RPC with one-use verified session, sanitizes read projection',async()=>{
+ const m=cmsFixture(),c=controller(m,{verifiedCmsBackend:true});
+ const saved=await c.cmsChange(cmsInput,'A');assert.equal(saved.state,'ok');assert.equal(saved.article_id,cmsId);
+ const list=await c.cmsRead(null,false,1,'A');assert.equal(list.state,'ok');assert.equal(list.rows[0].untrusted,undefined);
+ assert.equal(m.used(),2);
+ assert.deepEqual(m.calls[0],['ravdic_cms_change',{p_action:'save_draft',p_article_id:null,p_expected_revision:0,p_title_ru:'RU',p_title_en:'EN',p_body_ru:'Text RU',p_body_en:'Text EN',p_sites:['web','apps'],p_media_key:null,p_publish_at:null}]);
+ assert.deepEqual(m.calls[1],['ravdic_cms_admin_read',{p_article_id:null,p_history:false,p_limit:50,p_offset:50}]);
+});
+test('CMS in-flight session drift cancels request and unexpected result does not retry',async()=>{
+ const m=cmsFixture(),c=controller(m,{verifiedCmsBackend:true});m.captureSessionBinding=async()=>{m.setUser('B');return {owner:'B'}};
+ assert.notEqual((await c.cmsChange(cmsInput,'A')).state,'ok');assert.equal(m.calls.length,0);
+ const x=cmsFixture(),d=controller(x,{verifiedCmsBackend:true});let n=0;x.getClient=async()=>({rpc:async()=>{n++;throw Error('network')}});
+ assert.equal((await d.cmsChange(cmsInput,'A')).state,'uncertain');assert.equal(n,1);
+});
+test('CMS UI retains local preview only and clears old data on BFCache restore',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin'),api=require('../admin/access.js');
+ const m=cmsFixture(),dom=new Map(),event={};
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',value:'',checked:false,disabled:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#news'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){},createElement(){return {textContent:'',append(){}}}},setTimeout,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:api,addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+ vm.createContext(ctx);for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+ await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Access verified/);
+ assert.equal(elem('cms-save').disabled,true);assert.match(elem('cms-status').textContent,/Local preview only/);
+ for(const [id,v] of [['cms-title-ru','RU'],['cms-title-en','EN'],['cms-body-ru','A'],['cms-body-en','javascript:alert(1)']]){elem(id).value=v;elem(id).oninput()}
+ elem('cms-site-web').checked=true;elem('cms-site-web').onchange();elem('cms-preview').onclick();
+ assert.equal(elem('cms-preview-body').textContent,'javascript:alert(1)');assert.equal(elem('cms-preview-panel').hidden,false);assert.equal(m.calls.length,0);
+ event.pagehide({persisted:true});assert.match(elem('view').innerHTML,/Checking session/);m.setUser(null);event.pageshow({persisted:true});await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);assert.equal(m.calls.length,0);
+});
+
+test('synthetic CMS enabled only inside VM exercises save, publish, history, unpublish',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin'),api=require('../admin/access.js');
+ const m=cmsFixture(),dom=new Map(),event={};let row=null,published=null,history=[];
+ m.getClient=async()=>({rpc:async(name,p)=>{
+   m.calls.push([name,p]);
+   if(name==='ravdic_cms_admin_read')return {data:p.p_history?history:row?[{...row,publish_at:published}]:[]};
+   if(p.p_action==='save_draft')row={article_id:cmsId,revision:1,title_ru:p.p_title_ru,title_en:p.p_title_en,body_ru:p.p_body_ru,body_en:p.p_body_en,sites:p.p_sites};
+   else {assert.equal(row.revision,p.p_expected_revision);row.revision++;published=p.p_action==='publish'?'2026-12-27T12:00:00Z':null;}
+   history.unshift({article_id:cmsId,revision:row.revision,action:p.p_action,snapshot:{title_ru:row.title_ru,title_en:row.title_en}});
+   return {data:{article_id:cmsId,revision:row.revision,publish_at:published}};
+ }});
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',value:'',checked:false,disabled:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#news'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){},createElement(){return {textContent:'',append(){}}}},setTimeout,Date,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:api,addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+ vm.createContext(ctx);
+ for(const file of ['translations.js','pages.js','charts.js','app.js']){let js=fs.readFileSync(path.join(base,file),'utf8');if(file==='app.js'){assert.match(js,/CMS_BACKEND_VERIFIED=false/);js=js.replace('CMS_BACKEND_VERIFIED=false','CMS_BACKEND_VERIFIED=true')}vm.runInContext(js,ctx,{filename:file})}
+ await new Promise(resolve=>setImmediate(resolve));for(const [id,v] of [['cms-title-ru','RU'],['cms-title-en','EN'],['cms-body-ru','A'],['cms-body-en','B']]){elem(id).value=v;elem(id).oninput()}
+ elem('cms-site-web').checked=true;elem('cms-site-web').onchange();assert.equal(elem('cms-save').disabled,false);await elem('cms-save').onclick();
+ assert.ok(row, 'save failed: '+elem('cms-status').textContent+' calls '+JSON.stringify(m.calls));assert.equal(row.revision,1);assert.equal(elem('cms-publish').disabled,false);await elem('cms-publish').onclick();assert.equal(row.revision,2);assert.equal(elem('cms-unpublish').disabled,false);
+ await elem('cms-history').onclick();assert.equal(history.length,2);await elem('cms-unpublish').onclick();assert.equal(row.revision,3);assert.equal(published,null);assert.equal(elem('cms-unpublish').disabled,true);
+ assert.deepEqual(m.calls.filter(a=>a[0]==='ravdic_cms_change').map(a=>a[1].p_action),['save_draft','publish','unpublish']);
+});
+
+const supportId='33333333-3333-4333-8333-333333333333',supportTime='2026-12-26T19:49:43.123456+00:00';
+const supportRequest={ticket_id:supportId,expected_status:'open',expected_updated_at:supportTime,new_status:'in_progress',staff_reply:'<b>literal reply</b>'};
+function supportFixture(options={}){
+ const m=cmsFixture({keys:['support.manage'],...options});
+ const ticket={ticket_id:supportId,user_id:cmsId,subject:'<img onerror=alert(1)>',body:'<script>literal body</script>',status:'open',updated_at:supportTime,staff_reply:null,created_at:supportTime};
+ m.getClient=async()=>({rpc:async(name,params)=>{
+  m.calls.push([name,params]);
+  if(name==='ravdic_get_support_tickets')return {data:[{...ticket,extra:'private'}]};
+  if(params.p_expected_updated_at!==ticket.updated_at||params.p_expected_status!==ticket.status)return {error:{code:'22023'}};
+  ticket.status=params.p_new_status;ticket.staff_reply=params.p_staff_reply??ticket.staff_reply;ticket.updated_at='2026-12-26T19:49:43.123457+00:00';return {data:true};
+ }});
+ return m;
+}
+test('support gate, permission, MFA, pagination and closed tickets fail closed',async()=>{
+ for(const [fixture,opt,expected] of [[supportFixture(),{},'unavailable'],[supportFixture({keys:['users.read']}),{verifiedSupportBackend:true},'forbidden'],[supportFixture({aal:'aal1'}),{verifiedSupportBackend:true},'forbidden']]){
+  const c=controller(fixture,opt);assert.equal((await c.supportUpdate(supportRequest,'A')).state,expected);assert.equal((await c.supportRead(null,0,'A')).state,expected);assert.equal(fixture.calls.length,0);
+ }
+ const m=supportFixture(),c=controller(m,{verifiedSupportBackend:true});
+ for(const bad of [{...supportRequest,expected_status:'resolved'},{...supportRequest,new_status:'open'},{...supportRequest,expected_updated_at:'yesterday'},{...supportRequest,staff_reply:' '.repeat(3)}])assert.equal((await c.supportUpdate(bad,'A')).state,'invalid');
+ assert.equal((await c.supportRead('invalid',0,'A')).state,'invalid');assert.equal((await c.supportRead(null,401,'A')).state,'invalid');assert.equal(m.calls.length,0);
+});
+test('support exact CAS timestamp and bounded list, one-use bindings, stale error',async()=>{
+ const m=supportFixture(),c=controller(m,{verifiedSupportBackend:true});
+ const list=await c.supportRead('open',2,'A');assert.equal(list.state,'ok');assert.equal(list.rows[0].updated_at,supportTime);assert.equal(list.rows[0].extra,undefined);
+ const changed=await c.supportUpdate(supportRequest,'A');assert.deepEqual(changed,{state:'ok',changed:true});
+ assert.equal((await c.supportUpdate(supportRequest,'A')).state,'conflict');assert.equal(m.used(),3);
+ assert.deepEqual(m.calls[0],['ravdic_get_support_tickets',{p_status:'open',p_limit:25,p_offset:50}]);
+ assert.deepEqual(m.calls[1],['ravdic_update_support_ticket',{p_ticket_id:supportId,p_expected_status:'open',p_expected_updated_at:supportTime,p_new_status:'in_progress',p_staff_reply:'<b>literal reply</b>'}]);
+});
+test('support session drift and uncertain network never retry',async()=>{
+ const m=supportFixture(),c=controller(m,{verifiedSupportBackend:true});m.captureSessionBinding=async()=>{m.setUser('B');return {owner:'B'}};
+ assert.notEqual((await c.supportUpdate(supportRequest,'A')).state,'ok');assert.equal(m.calls.length,0);
+ const x=supportFixture(),d=controller(x,{verifiedSupportBackend:true});let n=0;x.getClient=async()=>({rpc:async()=>{n++;throw Error('network')}});
+ assert.equal((await d.supportUpdate(supportRequest,'A')).state,'uncertain');assert.equal(n,1);
+});
+test('support real UI gate disabled; synthetic enabled VM renders plaintext, updates, closes and clears BFCache',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin'),api=require('../admin/access.js');
+ for(const enabled of [false,true]){
+  const m=supportFixture(),dom=new Map(),event={};
+  const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',value:'',checked:false,disabled:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+  const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#support'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){},createElement(){return {textContent:'',append(){}}}},setTimeout,Date,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:api,addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+  vm.createContext(ctx);for(const file of ['translations.js','pages.js','charts.js','app.js']){let js=fs.readFileSync(path.join(base,file),'utf8');if(file==='app.js'){assert.match(js,/SUPPORT_BACKEND_VERIFIED=false/);if(enabled)js=js.replace('SUPPORT_BACKEND_VERIFIED=false','SUPPORT_BACKEND_VERIFIED=true')}vm.runInContext(js,ctx,{filename:file})}
+  await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Access verified/);
+  if(!enabled){assert.equal(elem('support-save').disabled,true);assert.match(elem('support-status').textContent,/not verified/);assert.equal(m.calls.length,0);continue}
+  elem('support-tickets').value=supportId;elem('support-tickets').onchange();assert.equal(elem('support-body').textContent,'<script>literal body</script>');
+  elem('support-reply').oninput({target:{value:'RU reply'}});await elem('support-save').onclick();
+  assert.equal(elem('support-existing').textContent,'RU reply');elem('support-new-status').onchange({target:{value:'resolved'}});await elem('support-save').onclick();assert.equal(elem('support-save').disabled,true);
+  assert.deepEqual(m.calls.filter(a=>a[0]==='ravdic_update_support_ticket').map(a=>a[1].p_new_status),['in_progress','resolved']);
+  assert.equal(m.calls.filter(a=>a[0]==='ravdic_update_support_ticket')[1][1].p_expected_updated_at,'2026-12-26T19:49:43.123457+00:00');
+  event.pagehide({persisted:true});assert.match(elem('view').innerHTML,/Checking session/);m.setUser(null);event.pageshow({persisted:true});await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);
+ }
+});
+
+const roleTarget='44444444-4444-4444-8444-444444444444',roleOwner='55555555-5555-4555-8555-555555555555';
+const roleOptions={verifiedRoleBackend:true,roleKeys:['admin','developer','support','user','owner'],productKeys:['ai_studio','evoai']};
+function roleFixture(opts={}){
+ const m=cmsFixture({keys:['users.read','roles.manage','products.access_manage'],...opts});
+ const rows=[{user_id:roleTarget,display_name:'<img attack>',assigned_roles:['user','support']},{user_id:roleOwner,display_name:'owner',assigned_roles:['owner']},{user_id:'A',display_name:'self',assigned_roles:['admin']}];
+ m.rows=rows;m.getClient=async()=>({rpc:async(name,params)=>{
+  m.calls.push([name,params]);
+  if(name==='ravdic_get_users')return {data:rows};
+  if(name==='ravdic_assign_role')rows[0].assigned_roles.push(params.p_role_key);
+  if(name==='ravdic_revoke_role')rows[0].assigned_roles=rows[0].assigned_roles.filter(k=>k!==params.p_role_key);
+  return {data:true};
+ }});return m;
+}
+test('roles backend disabled, permission and bounded verified targets only',async()=>{
+ const off=roleFixture(),c=controller(off);assert.equal((await c.roleRead(0,'roles','A')).state,'unavailable');assert.equal(c.prepareRoleAction({action:'assign',user_id:roleTarget,role_key:'developer'},'A'),null);assert.equal(off.calls.length,0);
+ for(const args of [{keys:['roles.manage']},{aal:'aal1'},{keys:['users.read','products.access_manage']}])assert.equal((await controller(roleFixture(args),roleOptions).roleRead(0,'roles','A')).state,'forbidden');
+ const m=roleFixture(),r=controller(m,roleOptions);assert.deepEqual((await r.roleRead(0,'roles','A')).rows.map(x=>x.user_id),[roleTarget]);
+ for(const input of [{action:'assign',user_id:roleOwner,role_key:'admin'},{action:'assign',user_id:cmsId,role_key:'admin'},{action:'assign',user_id:roleTarget,role_key:'owner'},{action:'revoke',user_id:roleTarget,role_key:'user'},{action:'assign',user_id:roleTarget,role_key:'fake'}])assert.equal(r.prepareRoleAction(input,'A'),null);
+});
+test('role confirmation one-use, exact assign/revoke, fresh reviewed target and no optimistic success',async()=>{
+ const m=roleFixture(),c=controller(m,roleOptions);await c.roleRead(0,'roles','A');
+ let grant=c.prepareRoleAction({action:'assign',user_id:roleTarget,role_key:'developer'},'A');assert.ok(grant);assert.equal(m.calls.length,1);assert.deepEqual(await c.confirmRoleAction(grant,'A'),{state:'ok',changed:true});assert.equal((await c.confirmRoleAction(grant,'A')).state,'invalid');
+ await c.roleRead(0,'roles','A');let revoke=c.prepareRoleAction({action:'revoke',user_id:roleTarget,role_key:'support'},'A');assert.deepEqual(await c.confirmRoleAction(revoke,'A'),{state:'ok',changed:true});
+ assert.deepEqual(m.calls.filter(a=>a[0]!=='ravdic_get_users'),[['ravdic_assign_role',{p_user_id:roleTarget,p_role_key:'developer'}],['ravdic_revoke_role',{p_user_id:roleTarget,p_role_key:'support'}]]);
+});
+test('product restriction exact status, grant term protection and stale target rejection',async()=>{
+ const m=roleFixture(),c=controller(m,roleOptions);await c.roleRead(0,'products','A');
+ const grantInput={action:'grant',user_id:roleTarget,product_key:'evoai',access_status:'active'};assert.equal(c.prepareRoleAction(grantInput,'A'),null);
+ const restrict=c.prepareRoleAction({action:'restrict',user_id:roleTarget,product_key:'evoai',access_status:'suspended'},'A');assert.ok(restrict);assert.equal((await c.confirmRoleAction(restrict,'A')).state,'ok');
+ await c.roleRead(0,'roles','A');const action=c.prepareRoleAction({action:'assign',user_id:roleTarget,role_key:'developer'},'A');m.rows[0].assigned_roles.push('owner');assert.equal((await c.confirmRoleAction(action,'A')).state,'conflict');assert.equal(m.calls.filter(a=>a[0]==='ravdic_assign_role').length,0);
+ const synthetic=roleFixture(),d=controller(synthetic,{...roleOptions,verifiedGrantTermSafety:true});await d.roleRead(0,'products','A');assert.equal((await d.confirmRoleAction(d.prepareRoleAction(grantInput,'A'),'A')).state,'ok');assert.deepEqual(synthetic.calls.at(-1),['ravdic_grant_product_access',{p_user_id:roleTarget,p_product_key:'evoai',p_access_status:'active',p_expires_at:null}]);
+});
+test('confirmation invalidation on auth, pages and lost verified binding',async()=>{
+ const m=roleFixture(),c=controller(m,roleOptions);await c.roleRead(0,'roles','A');const input={action:'assign',user_id:roleTarget,role_key:'developer'};const a=c.prepareRoleAction(input,'A');c.invalidate();assert.equal((await c.confirmRoleAction(a,'A')).state,'stale');assert.equal(c.prepareRoleAction(input,'A'),null);assert.equal(m.calls.filter(a=>a[0]!=='ravdic_get_users').length,0);
+});
+
+test('overview exact independent permission and bigint text preserves precision',async()=>{
+ const m=cmsFixture({keys:['users.read']});m.getClient=async()=>({rpc:async(name,params)=>{m.calls.push([name,params]);return {data:[{total_accounts:'9007199254740993123',new_registrations:4,window_start:'start',window_end:'end'}]}}});
+ const off=controller(m);assert.equal((await off.overviewRead('users',0,'A')).state,'unavailable');
+ const c=controller(m,{verifiedOverviewBackend:true});assert.equal((await c.overviewRead('products',0,'A')).state,'forbidden');const good=await c.overviewRead('users',0,'A');assert.equal(good.rows[0].total_accounts,'9007199254740993123');assert.equal(good.rows[0].new_registrations,'4');assert.deepEqual(m.calls,[['ravdic_admin_user_overview',{p_days:30}]]);
+ const b=cmsFixture({keys:['products.access_manage']});b.getClient=async()=>({rpc:async(name,params)=>{b.calls.push([name,params]);return {data:[{product_key:'evoai',product_name:'Evo',product_status:'active',eligible_assigned_accounts:9007199254740992,as_of:'now'}]}}});const x=controller(b,{verifiedOverviewBackend:true});assert.equal((await x.overviewRead('users',0,'A')).state,'forbidden');assert.equal((await x.overviewRead('products',1,'A')).state,'unavailable');assert.deepEqual(b.calls,[['ravdic_admin_product_access_overview',{p_limit:50,p_offset:50}]]);
+});
+test('role UI requires a distinct explicit confirmation and clears pending choice at pagehide',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin'),api=require('../admin/access.js');
+ for(const enabled of [false,true]){
+ const m=roleFixture(),dom=new Map(),event={};
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',value:'',checked:false,disabled:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#roles'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){},createElement(){return {textContent:'',append(){}}}},setTimeout,Date,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:api,addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+ vm.createContext(ctx);for(const file of ['translations.js','pages.js','charts.js','app.js']){let js=fs.readFileSync(path.join(base,file),'utf8');if(file==='app.js'){assert.match(js,/ROLE_BACKEND_VERIFIED=false/);assert.match(js,/OVERVIEW_BACKEND_VERIFIED=false/);if(enabled)js=js.replace('ROLE_BACKEND_VERIFIED=false','ROLE_BACKEND_VERIFIED=true')}vm.runInContext(js,ctx,{filename:file})}
+ await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Access verified/);
+ if(!enabled){assert.equal(elem('role-prepare').disabled,true);assert.equal(m.calls.length,0);continue}
+ elem('role-target').value=roleTarget;elem('role-target').onchange();elem('role-key').value='developer';elem('role-key').onchange();elem('role-prepare').onclick();
+ assert.equal(elem('role-confirm-panel').hidden,false);assert.equal(m.calls.filter(a=>a[0]!=='ravdic_get_users').length,0);
+ await elem('role-confirm').onclick();assert.equal(m.calls.filter(a=>a[0]==='ravdic_assign_role').length,1);assert.match(elem('role-current').textContent,/developer/);
+ elem('role-key').value='admin';elem('role-key').onchange();elem('role-prepare').onclick();event.pagehide({persisted:true});assert.match(elem('view').innerHTML,/Checking session/);m.setUser(null);event.pageshow({persisted:true});await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);assert.equal(m.calls.filter(a=>a[0]==='ravdic_assign_role').length,1);
+ }
+});
+
+test('direct administration URLs hide the entire navigation until role and MFA are verified',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin');
+ const html=fs.readFileSync(path.join(base,'index.html'),'utf8'),css=fs.readFileSync(path.join(base,'style.css'),'utf8');
+ assert.match(html,/<aside id="sidebar" hidden>/);assert.match(html,/<button id="menu"[^>]+ hidden>/);assert.match(css,/#sidebar\[hidden\],#menu\[hidden\]\{display:none!important\}/);
+ for(const [args,expected,authorized] of [
+   [{user:null},/Sign in to your RAVDIC account/,false],
+   [{aal:'aal1'},/requires verified two-factor authentication/,false],
+   [{keys:['products.use']},/Administrative permissions required/,false],
+   [{keys:['users.read']},/Access verified/,true]
+ ]){
+  const m=fake(args),dom=new Map(),event={},classes=new Set();
+  const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',hidden:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+  const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#users'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(k){classes.delete(k)},toggle(k,on){if(on===undefined)on=!classes.has(k);if(on)classes.add(k);else classes.delete(k);return on}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){}},setTimeout,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:{controller},addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+  vm.createContext(ctx);
+  for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+  assert.equal(elem('sidebar').hidden,true);assert.equal(elem('menu').hidden,true);assert.equal(elem('sidebar').innerHTML,'');assert.equal(classes.has('admin-authorized'),false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(elem('view').innerHTML,expected);assert.equal(elem('sidebar').hidden,!authorized);assert.equal(elem('menu').hidden,!authorized);assert.equal(classes.has('admin-authorized'),authorized);
+  if(!authorized){
+    assert.equal(elem('sidebar').innerHTML,'');assert.doesNotMatch(elem('header').innerHTML,/#notifications|#support/);assert.equal(m.calls.length,0);
+    elem('menu').onclick();assert.equal(classes.has('menu-open'),false);
+   }else{
+    assert.match(elem('sidebar').innerHTML,/#users/);assert.match(elem('sidebar').innerHTML,/#audit/);
+    m.setUser(null);event.auth('SIGNED_OUT');assert.equal(elem('sidebar').hidden,true);assert.equal(elem('sidebar').innerHTML,'');assert.equal(classes.has('admin-authorized'),false);
+   }
+ }
+});
+
+test('owner sees direct journal shortcut, empty audit result, and truthful reload failures',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin');
+ const m=fake({keys:['users.read','audit.read'],data:[]}),dom=new Map(),event={};let fail=false;
+ m.getClient=async()=>({rpc:async(name,params)=>{m.calls.push([name,params]);return fail?{error:{message:'untrusted failure'} }:{data:[],error:null}}});
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',disabled:false,hidden:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#home'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){}},setTimeout,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async()=>{}},RAVDICAdmin:{controller},addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+ vm.createContext(ctx);
+ for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+ await new Promise(resolve=>setImmediate(resolve));const shortcuts=vm.runInContext('actions()',ctx);assert.match(shortcuts,/href="#audit"[^>]*><span>[^<]+<\/span>Audit log/);assert.doesNotMatch(shortcuts,/Add user|Send notifications/);
+ ctx.location.hash='#audit';event.hashchange();await new Promise(resolve=>setImmediate(resolve));assert.equal(elem('read-status').textContent,'Data loaded.');assert.equal(elem('read-reload').disabled,false);assert.equal(m.calls[0][0],'ravdic_get_audit_log');
+ fail=true;await elem('read-reload').onclick();assert.match(elem('read-status').textContent,/Unable to load data/);assert.doesNotMatch(elem('read-status').textContent,/untrusted failure/);assert.equal(m.calls.length,2);
+});

@@ -1,0 +1,236 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.RAVDICAdmin = api;
+})(typeof globalThis === 'object' ? globalThis : this, function () {
+  'use strict';
+  const adminKeys = new Set([
+    'audit.read','users.read','roles.manage','products.access_manage','products.manage',
+    'news.publish','support.manage','developer.tools','diagnostics.read',
+    'finance.adjustments_manage','finance.currencies_manage','finance.ledger_read',
+    'finance.payments_read','finance.pricing_manage','finance.refunds_manage',
+    'finance.reports_read','finance.wallets_read'
+  ]);
+  const readers = Object.freeze({
+    users: { permission: 'users.read', rpc: 'ravdic_get_users', fields: ['display_name','user_id','email','assigned_roles','email_verified'] },
+    audit: { permission: 'audit.read', rpc: 'ravdic_get_audit_log', fields: ['created_at','actor_user_id','action_key','event_status'] }
+  });
+  const cmsSites = Object.freeze(['corporation','games','robotics','apps','web']);
+  const uuid = value => typeof value==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  const revision = value => Number.isSafeInteger(value) && value>=0;
+  const plain = (value,max) => typeof value==='string' && value.trim().length>0 && value.length<=max && !/[<>]/.test(value);
+  function cmsParams(input){
+    if(!input || !['save_draft','publish','unpublish'].includes(input.action) || !revision(input.revision) || input.media_key!=null) return null;
+    const id=input.article_id??null;
+    if(id===null ? input.action!=='save_draft'||input.revision!==0 : !uuid(id)||input.revision===0) return null;
+    const out={p_action:input.action,p_article_id:id,p_expected_revision:input.revision,p_title_ru:null,p_title_en:null,p_body_ru:null,p_body_en:null,p_sites:null,p_media_key:null,p_publish_at:null};
+    if(input.action==='save_draft'){
+      if(!plain(input.title_ru,160)||!plain(input.title_en,160)||!plain(input.body_ru,20000)||!plain(input.body_en,20000)||!Array.isArray(input.sites)||input.sites.length<1||input.sites.length>5||new Set(input.sites).size!==input.sites.length||input.sites.some(site=>!cmsSites.includes(site)))return null;
+      Object.assign(out,{p_title_ru:input.title_ru,p_title_en:input.title_en,p_body_ru:input.body_ru,p_body_en:input.body_en,p_sites:input.sites.slice()});
+    }else if(input.action==='publish'&&input.publish_at!=null){
+      if(typeof input.publish_at!=='string'||!Number.isFinite(Date.parse(input.publish_at)))return null;
+      out.p_publish_at=new Date(input.publish_at).toISOString();
+    }
+    return out;
+  }
+
+  const denied = state => ({ state, user: null, keys: new Set() });
+  async function check(cloud) {
+    try {
+      const user = await cloud.getVerifiedUser();
+      if (!user || typeof user.id !== 'string' || !user.id) return denied('signed-out');
+      const aal = await cloud.getAssuranceLevel();
+      if (!aal || aal.currentLevel !== 'aal2') return denied('mfa');
+      const rows = await cloud.getPermissions();
+      if (!Array.isArray(rows)) return denied('unavailable');
+      const keys = new Set(rows.filter(r => r && typeof r.permission_key === 'string').map(r => r.permission_key));
+      if (![...keys].some(k => adminKeys.has(k))) return denied('forbidden');
+      const again = await cloud.getVerifiedUser();
+      if (!again || again.id !== user.id) return denied('signed-out');
+      return {state:'authorized', user:{id:user.id}, keys};
+    } catch { return denied('unavailable'); }
+  }
+  function controller(cloud, options={}) {
+    const allowAdminReads = options.verifiedBackend === true;
+    let version = 0;
+    function invalidate() { version++; }
+    async function read(kind, page=0, expectedUser) {
+      const marker = version, spec = Object.hasOwn(readers,kind) ? readers[kind] : null;
+      if (!spec || !allowAdminReads) return {state:'unavailable'};
+      if (!Number.isInteger(page) || page<0 || page>199) return {state:'unavailable'};
+      const access = await check(cloud);
+      if (marker!==version || access.state !== 'authorized' || access.user.id!==expectedUser || !access.keys.has(spec.permission)) return {state:'forbidden'};
+      try {
+        const client = await cloud.getClient();
+        if (marker!==version) return {state:'stale'};
+        const {data,error} = await client.rpc(spec.rpc,{p_limit:50,p_offset:page*50});
+        const later = await check(cloud);
+        if (marker!==version || later.state!=='authorized' || later.user.id!==expectedUser || !later.keys.has(spec.permission)) return {state:'stale'};
+        if (error || !Array.isArray(data) || data.length>50) return {state:'unavailable'};
+        const rows = data.map(record => Object.fromEntries(spec.fields.map(k=>[k,record?.[k] ?? null])));
+        return {state:'ok',rows,hasNext:rows.length===50};
+      } catch { return {state:'unavailable'}; }
+    }
+    const allowCms = options.verifiedCmsBackend===true;
+    async function scopedCall(allowed, permission, name, params, expectedUser, mutation){
+      if(!allowed)return {state:'unavailable'};
+      const marker=version;
+      const access=await check(cloud);
+      if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!access.keys.has(permission))return {state:'forbidden'};
+      let started=false;
+      try{
+        const client=await cloud.getClient(), binding=await cloud.captureSessionBinding();
+        const bound=await cloud.assertSessionBinding(binding);
+        if(marker!==version||bound?.id!==expectedUser)return {state:'stale'};
+        // Verify current permission and AAL2 AGAIN; the binding then checks the identical session before RPC.
+        const current=await check(cloud);
+        if(marker!==version||current.state!=='authorized'||current.user.id!==expectedUser||!current.keys.has(permission))return {state:'forbidden'};
+        const result=await cloud.withVerifiedSession(binding,()=>{
+          if(marker!==version)throw new Error('stale operation');
+          started=true;
+          return client.rpc(name,params);
+        });
+        const later=await check(cloud);
+        if(marker!==version||later.state!=='authorized'||later.user.id!==expectedUser||!later.keys.has(permission))return {state:'stale'};
+        if(result?.error)return {state:['40001','22023'].includes(result.error.code)?'conflict':mutation?'uncertain':'unavailable'};
+        return {state:'ok',data:result?.data};
+      }catch{return {state:mutation&&started?'uncertain':'unavailable'};}
+    }
+    async function cmsRead(articleId,history,page,expectedUser){
+      if((articleId!==null&&!uuid(articleId))||typeof history!=='boolean'||(history&&articleId===null)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
+      const r=await scopedCall(allowCms,'news.publish','ravdic_cms_admin_read',{p_article_id:articleId,p_history:history,p_limit:50,p_offset:page*50},expectedUser,false);
+      if(r.state!=='ok')return r;
+      if(!Array.isArray(r.data)||r.data.length>50||r.data.some(x=>!x||!uuid(x.article_id)||!revision(x.revision)||history&&!['save_draft','publish','unpublish'].includes(x.action)))return {state:'unavailable'};
+      const fields=history?['article_id','revision','action','occurred_at','snapshot']:['article_id','revision','title_ru','title_en','body_ru','body_en','sites','publish_at','published_revision','updated_at'];
+      return {state:'ok',rows:r.data.map(x=>Object.fromEntries(fields.map(k=>[k,x[k]??null]))),hasNext:r.data.length===50};
+    }
+    let cmsBusy=false;
+    async function cmsChange(input,expectedUser){
+      const params=cmsParams(input);
+      if(!params)return {state:'invalid'};
+      if(cmsBusy)return {state:'busy'};
+      cmsBusy=true;
+      try {
+        const r=await scopedCall(allowCms,'news.publish','ravdic_cms_change',params,expectedUser,true);
+        if(r.state!=='ok')return r;
+        if(!r.data||!uuid(r.data.article_id)||!revision(r.data.revision))return {state:'uncertain'};
+        return {state:'ok',article_id:r.data.article_id,revision:r.data.revision,publish_at:r.data.publish_at??null};
+      } finally{cmsBusy=false;}
+    }
+
+    const allowSupport=options.verifiedSupportBackend===true;
+    const supportStates=['open','in_progress','resolved'];
+    let supportBusy=false;
+    async function supportRead(status,page,expectedUser){
+      if((status!==null&&!supportStates.includes(status))||!Number.isInteger(page)||page<0||page>400)return {state:'invalid'};
+      const r=await scopedCall(allowSupport,'support.manage','ravdic_get_support_tickets',{p_status:status,p_limit:25,p_offset:page*25},expectedUser,false);
+      if(r.state!=='ok')return r;
+      if(!Array.isArray(r.data)||r.data.length>25||r.data.some(x=>!x||!uuid(x.ticket_id)||!supportStates.includes(x.status)||!supportTimestamp(x.updated_at)))return {state:'unavailable'};
+      const fields=['ticket_id','user_id','subject','body','status','staff_reply','created_at','updated_at','resolved_at'];
+      return {state:'ok',rows:r.data.map(x=>Object.fromEntries(fields.map(k=>[k,x[k]??null]))),hasNext:r.data.length===25};
+    }
+    function supportTimestamp(value){
+      // Keep PostgreSQL fractional seconds intact for CAS; Date.parse is validation only.
+      return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(value)&&Number.isFinite(Date.parse(value));
+    }
+    async function supportUpdate(input,expectedUser){
+      if(!input||!uuid(input.ticket_id)||!['open','in_progress'].includes(input.expected_status)||!supportTimestamp(input.expected_updated_at)||!['in_progress','resolved'].includes(input.new_status)||(input.staff_reply!=null&&(typeof input.staff_reply!=='string'||input.staff_reply.length>4000||!input.staff_reply.trim())))return {state:'invalid'};
+      if(supportBusy)return {state:'busy'};
+      supportBusy=true;
+      try{
+        const r=await scopedCall(allowSupport,'support.manage','ravdic_update_support_ticket',{p_ticket_id:input.ticket_id,p_expected_status:input.expected_status,p_expected_updated_at:input.expected_updated_at,p_new_status:input.new_status,p_staff_reply:input.staff_reply??null},expectedUser,true);
+        if(r.state!=='ok')return r;
+        if(typeof r.data!=='boolean')return {state:'uncertain'};
+        return {state:'ok',changed:r.data};
+      }finally{supportBusy=false;}
+    }
+
+    const allowRoles=options.verifiedRoleBackend===true;
+    const grantTermSafe=options.verifiedGrantTermSafety===true;
+    const roleKeys=new Set(Array.isArray(options.roleKeys)?options.roleKeys.filter(k=>typeof k==='string'&&k!=='owner'&&/^[a-z0-9_]{1,60}$/.test(k)):[]);
+    const productKeys=new Set(Array.isArray(options.productKeys)?options.productKeys.filter(k=>typeof k==='string'&&/^[a-z0-9_-]{1,80}$/.test(k)):[]);
+    const roleActions={assign:['roles.manage','ravdic_assign_role'],revoke:['roles.manage','ravdic_revoke_role'],grant:['products.access_manage','ravdic_grant_product_access'],restrict:['products.access_manage','ravdic_restrict_product_access']};
+    let targets=new Map(),targetOwner=null,targetPage=0,targetGeneration=-1,roleBusy=false;
+    const confirmations=new WeakMap();
+    function safeRoleRow(row,expectedUser){
+      return row&&uuid(row.user_id)&&row.user_id!==expectedUser&&Array.isArray(row.assigned_roles)&&row.assigned_roles.every(k=>typeof k==='string')&&!row.assigned_roles.includes('owner');
+    }
+    async function roleRead(page,section,expectedUser){
+      targets.clear();targetOwner=null;targetGeneration=-1;
+      if(!allowRoles)return {state:'unavailable'};
+      if(!Number.isInteger(page)||page<0||page>199||!['roles','products'].includes(section))return {state:'invalid'};
+      const permission=section==='roles'?'roles.manage':'products.access_manage', marker=version;
+      const access=await check(cloud);
+      if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!access.keys.has(permission)||!access.keys.has('users.read'))return {state:'forbidden'};
+      const r=await scopedCall(allowRoles,'users.read','ravdic_get_users',{p_limit:50,p_offset:page*50},expectedUser,false);
+      if(r.state!=='ok')return r;
+      if(marker!==version||!Array.isArray(r.data)||r.data.length>50)return {state:'stale'};
+      const rows=r.data.filter(row=>safeRoleRow(row,expectedUser)).map(row=>({user_id:row.user_id,display_name:typeof row.display_name==='string'?row.display_name:'',assigned_roles:row.assigned_roles.slice()}));
+      targets=new Map(rows.map(row=>[row.user_id,row]));targetOwner=expectedUser;targetPage=page;targetGeneration=marker;
+      return {state:'ok',rows,hasNext:r.data.length===50};
+    }
+    function prepareRoleAction(input,expectedUser){
+      if(!allowRoles||targetOwner!==expectedUser||targetGeneration!==version||!input||typeof input.action!=='string'||!Object.hasOwn(roleActions,input.action)||!targets.has(input.user_id))return null;
+      const selected=targets.get(input.user_id),action=input.action;
+      if(!safeRoleRow(selected,expectedUser))return null;
+      const args={p_user_id:input.user_id};
+      if(action==='assign'||action==='revoke'){
+        const key=input.role_key;
+        if(!roleKeys.has(key)||key==='owner'||(action==='revoke'&&(key==='user'||!selected.assigned_roles.includes(key)))||(action==='assign'&&selected.assigned_roles.includes(key)))return null;
+        args.p_role_key=key;
+      }else{
+        if(!productKeys.has(input.product_key))return null;
+        if(action==='grant'){
+          // Current grant routine can overwrite a finite term with NULL. No verified term-preserving server guard exists.
+          if(!grantTermSafe||!['active','early_access'].includes(input.access_status))return null;
+          args.p_expires_at=null;
+        }else if(!['suspended','revoked'].includes(input.access_status))return null;
+        args.p_product_key=input.product_key;args.p_access_status=input.access_status;
+      }
+      const opaque=Object.freeze(Object.create(null)), [permission,rpc]=roleActions[action];
+      confirmations.set(opaque,{expectedUser,marker:version,expires:Date.now()+60000,page:targetPage,args,permission,rpc,roles:selected.assigned_roles.join('\u0000')});
+      return opaque;
+    }
+    async function confirmRoleAction(confirmation,expectedUser){
+      if(!allowRoles||roleBusy)return {state:'unavailable'};
+      const info=confirmations.get(confirmation);if(!info)return {state:'invalid'};
+      confirmations.delete(confirmation);
+      if(info.expectedUser!==expectedUser||info.marker!==version||Date.now()>=info.expires)return {state:'stale'};
+      roleBusy=true;
+      try{
+        const checkList=await scopedCall(allowRoles,'users.read','ravdic_get_users',{p_limit:50,p_offset:info.page*50},expectedUser,false);
+        if(checkList.state!=='ok')return checkList;
+        if(info.marker!==version||Date.now()>=info.expires||!Array.isArray(checkList.data))return {state:'stale'};
+        const current=checkList.data.find(row=>row?.user_id===info.args.p_user_id);
+        if(!safeRoleRow(current,expectedUser)||current.assigned_roles.join('\u0000')!==info.roles)return {state:'conflict'};
+        const r=await scopedCall(allowRoles,info.permission,info.rpc,info.args,expectedUser,true);
+        targets.clear();targetOwner=null;
+        if(r.state!=='ok')return r;
+        if(typeof r.data!=='boolean')return {state:'uncertain'};
+        return {state:'ok',changed:r.data};
+      }finally{roleBusy=false;}
+    }
+
+    async function overviewRead(kind,page,expectedUser){
+      const enable=options.verifiedOverviewBackend===true;
+      if(!['users','products'].includes(kind)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
+      const isUsers=kind==='users';
+      const r=await scopedCall(enable,isUsers?'users.read':'products.access_manage',isUsers?'ravdic_admin_user_overview':'ravdic_admin_product_access_overview',isUsers?{p_days:30}:{p_limit:50,p_offset:page*50},expectedUser,false);
+      if(r.state!=='ok')return r;
+      const count=x=>typeof x==='string'&&/^(0|[1-9]\d*)$/.test(x)?x:Number.isSafeInteger(x)&&x>=0?String(x):null;
+      if(!Array.isArray(r.data)||r.data.length>(isUsers?1:50)||r.data.some(x=>!x))return {state:'unavailable'};
+      if(isUsers){
+        if(r.data.length!==1)return {state:'unavailable'};
+        const x=r.data[0],total=count(x.total_accounts),newCount=count(x.new_registrations);
+        if(total===null||newCount===null)return {state:'unavailable'};
+        return {state:'ok',rows:[{total_accounts:total,new_registrations:newCount,window_start:x.window_start,window_end:x.window_end}],hasNext:false}
+      }
+      const rows=r.data.map(x=>({product_key:x.product_key,product_name:x.product_name,product_status:x.product_status,eligible_assigned_accounts:count(x.eligible_assigned_accounts),as_of:x.as_of}));
+      if(rows.some(x=>x.eligible_assigned_accounts===null))return {state:'unavailable'};
+      return {state:'ok',rows,hasNext:rows.length===50};
+    }
+
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,roleRead,prepareRoleAction,confirmRoleAction,overviewRead};
+  }
+  return Object.freeze({controller,check,cmsSites,cmsParams});
+});
