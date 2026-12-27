@@ -9,7 +9,9 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',liveEnabled:false,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:false,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    // Public Turnstile site key only. Google stays off until shared signup policy is reviewed.
+    authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:false}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'
   });
   const publishableKey='sb_publishable_uZhcc1D66aEzG5xqoe1jcg_Ts7NZI3V';
@@ -106,6 +108,18 @@
     // PostgREST exact equality, including PostgreSQL timestamp with offset/microseconds.
     return /^eq\.\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(params.get('updated_at'));
   }
+  // First reviewed release is intentionally limited to existing-account authentication and reads.
+  // This is a client-side safety belt; the database must still enforce authorization.
+  function coreRouteAllowed(method,url,route){
+    if(route!==url.pathname||url.hash)return false;
+    const reads=new Set(['/auth/v1/user','/auth/v1/factors','/rest/v1/ravdic_profiles','/rest/v1/ravdic_user_products','/rest/v1/ravdic_wallets','/rest/v1/ravdic_wallet_ledger']);
+    if(readMethod(method))return reads.has(route);
+    if(method!=='POST')return false;
+    if(route==='/auth/v1/token')return [...url.searchParams.keys()].join(',')==='grant_type'&&['password','pkce','refresh_token'].includes(url.searchParams.get('grant_type'));
+    if(route==='/auth/v1/logout')return url.search==='?scope=local';
+    if(/^\/auth\/v1\/factors\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:challenge|verify)$/i.test(route))return !url.search;
+    return !url.search&&new Set(['/rest/v1/rpc/ravdic_get_my_permissions','/rest/v1/rpc/ravdic_get_users','/rest/v1/rpc/ravdic_get_audit_log']).has(route);
+  }
   function guardFetch(gen){
     const fetcher=env.fetch||globalThis.fetch;
     return async(input,init)=>{
@@ -116,6 +130,7 @@
       if(url.origin!==config.url||url.username||url.password)throw safeError('unexpected API origin');
       let route=url.pathname;
       try{for(let i=0;i<2&&route.includes('%');i++)route=decodeURIComponent(route);route=new URL(route,config.url).pathname;}catch{throw safeError('invalid API path');}
+      if(config.liveEnabled&&(config.releaseMode!=='core-readonly'||!coreRouteAllowed(method,url,route)))throw safeError('release policy blocked');
       const storageWrite=!readMethod(method)&&route.startsWith('/storage/v1/');
       const profileWrite=!readMethod(method)&&route.startsWith('/rest/v1/ravdic_profiles');
       const authWrite=sensitive(route,method);

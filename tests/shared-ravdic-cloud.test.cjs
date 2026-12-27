@@ -3,9 +3,9 @@ const assert=require('node:assert/strict');
 const create=require('../shared/ravdic-cloud.js');
 const A='11111111-1111-4111-8111-111111111111', B='22222222-2222-4222-8222-222222222222';
 function store(){const entries=new Map();return {getItem:k=>entries.get(k)??null,setItem:(k,v)=>entries.set(k,String(v)),removeItem:k=>entries.delete(k)};}
-function fixture(env){
+function fixture(env,createApi=create){
  env=env||{location:{origin:'https://d-ekimov.github.io'},localStorage:store(),sessionStorage:store()};
- env.crypto=env.crypto||require('node:crypto').webcrypto;const sent=[];env.fetch=async(input,init)=>{sent.push({input,init});return new Response('{}');};const api=create(env);let owner=A,fail=false,wrongProfile=false,profileGate=null,subscribers=new Set(),initCount=0,opts;
+ env.crypto=env.crypto||require('node:crypto').webcrypto;const sent=[];env.fetch=async(input,init)=>{sent.push({input,init});return new Response('{}');};const api=createApi(env);let owner=A,fail=false,wrongProfile=false,profileGate=null,subscribers=new Set(),initCount=0,opts;
  const user=()=>owner===null?null:{id:owner};
  const session=()=>owner===null?null:{user:user(),access_token:'synthetic'};
  const emit=(event)=>{for(const cb of subscribers)cb(event,session());};
@@ -64,4 +64,26 @@ test('support create and staff update exact POST require bound owner, staff auth
   await assert.rejects(fetch(path,req));const granted=await f.api.captureSessionBinding();await f.api.withVerifiedSession(granted,async()=>{await assert.rejects(fetch(path+'?x=1',req));await assert.rejects(fetch(path.replace('ravdic_','ravdic%5f'),req));await assert.rejects(fetch(path,{...req,method:'GET'}));await assert.rejects(fetch(path,{...req,headers:{Authorization:'Bearer mismatch'}}));await fetch(path,req);});await assert.rejects(f.api.withVerifiedSession(granted,()=>fetch(path,req)));
  }
  const stale=await f.api.captureSessionBinding();f.setOwner(B);for(const path of paths)await assert.rejects(f.api.withVerifiedSession(stale,()=>fetch(path,req)));assert.equal(f.sent.length,2);
+});
+
+test('core release activation allows only existing-account auth and exact read routes',async()=>{
+ const fs=require('node:fs'),Module=require('node:module');
+ const file=require.resolve('../shared/ravdic-cloud.js'),src=fs.readFileSync(file,'utf8');
+ assert.match(src,/releaseMode:'core-readonly',liveEnabled:false/);
+ const mod=new Module(file,module);mod.filename=file;mod.paths=module.paths;
+ mod._compile(src.replace("releaseMode:'core-readonly',liveEnabled:false","releaseMode:'core-readonly',liveEnabled:true"),file);
+ const f=fixture(undefined,mod.exports);await f.api.init({createClient:f.make});
+ assert.equal(f.api.config.liveEnabled,true);assert.equal(f.api.config.releaseMode,'core-readonly');assert.equal(f.api.config.authUi.googleEnabled,false);assert.equal(Object.isFrozen(f.api.config.authUi),true);
+ const api='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch;
+ for(const [method,path] of [['GET','/auth/v1/user'],['GET','/auth/v1/factors'],['GET','/rest/v1/ravdic_profiles?user_id=eq.'+A],['GET','/rest/v1/ravdic_user_products'],['GET','/rest/v1/ravdic_wallets'],['GET','/rest/v1/ravdic_wallet_ledger'],['POST','/auth/v1/token?grant_type=password'],['POST','/auth/v1/token?grant_type=pkce'],['POST','/auth/v1/token?grant_type=refresh_token'],['POST','/rest/v1/rpc/ravdic_get_my_permissions'],['POST','/rest/v1/rpc/ravdic_get_users'],['POST','/rest/v1/rpc/ravdic_get_audit_log']])await send(api+path,{method});
+ assert.equal(f.sent.length,12);
+ const a=f.opts.auth;a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));
+ const auth={method:'POST',headers:{Authorization:'Bearer synthetic'}};
+ await assert.rejects(send(api+'/auth/v1/factors/'+A+'/challenge',auth));
+ const bind=await f.api.captureSessionBinding('synthetic');
+ await f.api.withVerifiedSession(bind,async()=>{
+  for(const path of ['/auth/v1/factors/'+A+'/challenge','/auth/v1/factors/'+A+'/verify','/auth/v1/logout?scope=local'])await send(api+path,auth);
+  for(const [method,path] of [['POST','/auth/v1/signup'],['POST','/auth/v1/recover'],['POST','/auth/v1/verify'],['POST','/auth/v1/resend'],['PUT','/auth/v1/user'],['POST','/auth/v1/factors'],['DELETE','/auth/v1/factors/'+A],['POST','/auth/v1/logout?scope=global'],['PATCH','/rest/v1/ravdic_profiles?user_id=eq.'+A],['POST','/storage/v1/object/avatars/'+A+'/file.png'],['POST','/rest/v1/rpc/ravdic_cms_change'],['POST','/rest/v1/rpc/ravdic_create_support_ticket'],['POST','/rest/v1/rpc/ravdic_assign_role'],['POST','/rest/v1/rpc/ravdic_adjust_wallet'],['POST','/rest/v1/rpc/ravdic_admin_user_overview'],['GET','/rest/v1/ravdic_audit_log'],['GET','/rest/v1/ravdic_user_roles'],['POST','/auth/v1/token?grant_type=pkce&grant_type=password'],['POST','/rest/v1/rpc/ravdic_get_users?unexpected=true'],['GET','/rest/v1/%72avdic_profiles']])await assert.rejects(send(api+path,{...auth,method}),path);
+ });
+ assert.equal(f.sent.length,15);
 });

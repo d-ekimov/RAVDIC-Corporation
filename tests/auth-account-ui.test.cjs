@@ -46,3 +46,13 @@ test('support default gate and stale binding never call RPC; current request has
 test('support reply from replaced session never reaches renderer',async()=>{const b=guardBridge();b.swap('session-A',AUSER);b.config={environment:'production-planned',liveEnabled:true};b.getPermissions=async()=>[{permission_key:'support.create'}];b.init=async()=>({auth:{},rpc:async()=>{b.swap('replacement',OTHER);return{data:[]};}});const x=boot({bridge:b});await tick();x.eval('accountSubject="'+AUSER+'";window.RAVDIC_AUTH_UI_CONFIG={reviewedSupportBackend:true}');const tag=x.eval('epoch'),binding=await b.captureSessionBinding();await assert.rejects(x.eval('listTickets')(binding,{id:AUSER},tag,0));});
 
 test('Google OAuth explicitly requests account selection and retains the verified captcha gate',()=>{assert.match(source,/marker\(\);await cloud\(\)\.setRememberMe/);assert.match(source,/signInWithOAuth\(\{provider:'google',options:\{redirectTo:url\('auth','authorize'\),queryParams:\{prompt:'select_account'\}\}\}\)/);});
+test('core release hides registration/recovery and refuses direct routes without contacting Auth',async()=>{
+ let inits=0;const bridge={config:{releaseMode:'core-readonly',liveEnabled:true},init:async()=>{inits++;return {auth:{}}},onAuthStateChange(){}};
+ for(const [page,query] of [['register',''],['recovery',''],['reset','?code=synthetic-code'],['verify','?token_hash=synthetic-hash']]){
+  const x=boot({page,query,bridge});await tick();assert.equal(x.eval('coreAuthBlocked()'),true);assert.doesNotMatch(x.node.innerHTML,/<form|type="password"|type="submit"/);assert.match(x.node.innerHTML,/Доступ пока закрыт/);
+  await x.eval('submitLive')({});assert.equal(inits,0);
+ }
+ const x=boot({page:'login',bridge});await tick();assert.equal(x.eval('coreAuthBlocked()'),false);assert.match(x.node.innerHTML,/<form/);assert.doesNotMatch(x.node.innerHTML,/data-route="auth:(register|recovery)"/);assert.equal(x.btn.disabled,true);
+ const before=inits;await assert.rejects(x.eval('saveProfile')({},x.eval('epoch'),{},'stamp'));assert.equal(inits,before);
+ bridge.config.authUi=Object.freeze({turnstileSiteKey:'synthetic-site-key',googleEnabled:false});x.eval('window.RAVDIC_AUTH_UI_CONFIG={reviewedPublicAvatar:true,reviewedEmailSecurity:true,crossDeviceEmailVerified:true,reviewedSupportBackend:true}');x.eval('window.RAVDIC_AUTH_UI_CONFIG.googleEnabled=true');assert.equal(x.eval('config().googleEnabled'),false);assert.equal(x.eval('config().turnstileSiteKey'),'synthetic-site-key');assert.equal(x.eval('avatarReady()'),false);assert.equal(x.eval('emailSecurityReady()'),false);assert.equal(x.eval('supportReady()'),false);
+});
