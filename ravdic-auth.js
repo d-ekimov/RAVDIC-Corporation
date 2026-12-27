@@ -144,7 +144,7 @@
     async function loadApi() {
         if (!window.RAVDICCloud) {
             await new Promise((resolve,reject) => {
-                const s = document.createElement('script'); s.src=route('shared/ravdic-cloud.js?v=staff1');
+                const s = document.createElement('script'); s.src=route('shared/ravdic-cloud.js?v=cmsmedia1');
                 s.addEventListener('load',resolve,{once:true}); s.addEventListener('error',reject,{once:true}); document.head.append(s);
             });
         }
@@ -154,7 +154,7 @@
         if (api.config?.liveEnabled && api.config?.cmsEnabled === true) {
             void (async () => {
                 if (!window.RAVDICNews) await new Promise((resolve,reject) => {
-                    const s=document.createElement('script'); s.src=route('shared/ravdic-cms-public.js?v=cms1');
+                    const s=document.createElement('script'); s.src=route('shared/ravdic-cms-public.js?v=cmsmedia1');
                     s.addEventListener('load',resolve,{once:true}); s.addEventListener('error',reject,{once:true}); document.head.append(s);
                 });
                 await window.RAVDICNews?.mountPublicNews(api,root.href);

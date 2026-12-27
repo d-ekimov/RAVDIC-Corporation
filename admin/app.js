@@ -3,6 +3,7 @@ let access={state:'checking',user:null,keys:new Set()}, authController=null, gen
 // Core reads are approved for the read-only release; management stays disabled.
 // Other backend switches stay off until their separate acceptance and rollout.
 const VERIFIED_BACKEND=true;
+const CMS_MEDIA_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsMediaEnabled===true;
 const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
 const QUALITY_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportQualityEnabled===true;
@@ -33,7 +34,7 @@ function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new U
 function route(){if(STAFF_CONSOLE)return 'support';let id=location.hash.slice(1);return sections.some(s=>s[0]===id)&&(id!=='dialogues'||dialogueCanUse())?id:'home';}
 function statusNotice(){if(STAFF_CONSOLE)return '<div class="notice" role="status">'+(access.state==='authorized'?t('Доступ подтверждён. Рабочий кабинет службы поддержки.','Access verified. Support staff workspace.'):(access.state==='forbidden'?t('Требуются полномочия службы поддержки.','Support staff permission required.'):access.state==='mfa'?t('Для кабинета поддержки нужна двухфакторная аутентификация (AAL2).','Support staff workspace requires two-factor authentication (AAL2).'):t(...(copy[access.state]||copy.unavailable))))+'</div>';const label=access.state==='authorized'&&BONUS_BACKEND_VERIFIED?t('Доступ подтверждён. Начисление бонусов доступно по разрешениям; реальные платежи отключены.','Access verified. Bonus grants follow permissions; real payments disabled.'):access.state==='authorized'&&PRODUCT_MANAGEMENT_VERIFIED?t('Доступ подтверждён. Новости, поддержка, роли и продуктовые доступы доступны по разрешениям; финансовые операции отключены.','Access verified. News, support, roles and product access follow permissions; finances stay disabled.'):access.state==='authorized'&&ROLE_BACKEND_VERIFIED?t('Доступ подтверждён. Новости, поддержка и роли доступны по разрешениям; финансовые операции и управление продуктовым доступом отключены.','Access verified. News, support and roles follow permissions; finances and product access changes stay disabled.'):access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
 const cmsSiteKeys=['corporation','games','robotics','apps','web'];
-const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],date:''});
+const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],media_key:null,remove_media:false,date:''});
 const cmsInitial=()=>({form:cmsNew(),dirty:false,rows:[],history:[],busy:false,uncertain:false,page:0,hpage:0,next:false,hnext:false,published:null,message:'',preview:false});
 let cms=cmsInitial();
 const cmsRoute=id=>id==='news'||id==='sites';
@@ -44,7 +45,7 @@ function cmsMsg(code){
  return t(...(labels[code]||labels.unavailable));
 }
 function selectCms(row){
- cms.form={article_id:row.article_id,revision:row.revision,title_ru:typeof row.title_ru==='string'?row.title_ru:'',title_en:typeof row.title_en==='string'?row.title_en:'',body_ru:typeof row.body_ru==='string'?row.body_ru:'',body_en:typeof row.body_en==='string'?row.body_en:'',sites:Array.isArray(row.sites)?row.sites.filter(x=>cmsSiteKeys.includes(x)):[],date:''};
+ cms.form={article_id:row.article_id,revision:row.revision,title_ru:typeof row.title_ru==='string'?row.title_ru:'',title_en:typeof row.title_en==='string'?row.title_en:'',body_ru:typeof row.body_ru==='string'?row.body_ru:'',body_en:typeof row.body_en==='string'?row.body_en:'',sites:Array.isArray(row.sites)?row.sites.filter(x=>cmsSiteKeys.includes(x)):[],media_key:CMS_MEDIA_BACKEND_VERIFIED&&window.RAVDICAdmin.mediaKey(row.media_key)?row.media_key:null,remove_media:false,date:''};
  cms.published=row.publish_at;cms.dirty=false;cms.uncertain=false;cms.history=[];cms.hpage=0;cms.hnext=false;cms.preview=false;
 }
 function bindCms(){
@@ -61,18 +62,20 @@ function bindCms(){
  $('cms-new').onclick=()=>{cms.form=cmsNew();cms.dirty=false;cms.published=null;cms.history=[];cms.hnext=false;cms.preview=false;cms.message='';render()};
  $('cms-reload').onclick=()=>loadCms(false,null);
  $('cms-prev').onclick=()=>{cms.page--;loadCms(false,null)};$('cms-next').onclick=()=>{cms.page++;loadCms(false,null)};
- $('cms-preview').onclick=()=>{if(!cmsCanUse())return;const candidate=window.RAVDICAdmin.cmsParams({...cms.form,action:'save_draft'});if(!candidate){cms.message='invalid';render();return;}cms.preview=true;cms.message='';render()};
+ $('cms-preview').onclick=()=>{if(!cmsCanUse())return;const candidate=window.RAVDICAdmin.cmsParams({...cms.form,action:'save_draft'},CMS_MEDIA_BACKEND_VERIFIED);if(!candidate){cms.message='invalid';render();return;}cms.preview=true;cms.message='';render()};
  $('cms-preview-panel').hidden=!cms.preview;
- if(cms.preview){$('cms-preview-title').textContent=lang==='ru'?cms.form.title_ru:cms.form.title_en;$('cms-preview-body').textContent=lang==='ru'?cms.form.body_ru:cms.form.body_en;$('cms-preview-sites').textContent=cms.form.sites.join(', ')}
+ if(cms.preview){$('cms-preview-title').textContent=lang==='ru'?cms.form.title_ru:cms.form.title_en;$('cms-preview-body').textContent=lang==='ru'?cms.form.body_ru:cms.form.body_en;$('cms-preview-sites').textContent=cms.form.sites.join(', ');if(cms.form.media_key)void cmsPreviewImage(cms.form.media_key)}
  for(const action of ['save_draft','publish','unpublish'])$(action==='save_draft'?'cms-save':'cms-'+action).onclick=()=>changeCms(action);
  $('cms-history').onclick=()=>{cms.hpage=0;return loadCms(true,cms.form.article_id)};
  $('cms-hprev').onclick=()=>{cms.hpage--;loadCms(true,cms.form.article_id)};$('cms-hnext').onclick=()=>{cms.hpage++;loadCms(true,cms.form.article_id)};
+ if(CMS_MEDIA_BACKEND_VERIFIED){const file=$('cms-media-file'),upload=$('cms-media-upload'),remove=$('cms-media-remove');$('cms-media-status').textContent=cms.form.media_key?t('Изображение прикреплено.','Image attached.'):t('Изображение не выбрано.','No image attached.');file.onchange=()=>{upload.disabled=!cmsLive()||cms.busy||!file.files?.length};upload.onclick=()=>cmsUploadImage(file.files?.[0]);remove.onclick=()=>{if(!cmsLive()||cms.busy)return;cms.form.media_key=null;cms.form.remove_media=true;cms.dirty=true;cms.preview=false;render()}}
  const tb=$('cms-history-rows');tb.replaceChildren();
  for(const h of cms.history){const tr=document.createElement('tr');for(const v of [h.revision,h.action,h.occurred_at,lang==='ru'?h.snapshot?.title_ru:h.snapshot?.title_en]){const td=document.createElement('td');td.textContent=v==null?'—':String(v);tr.append(td)}tb.append(tr)}
  cmsButtons();
 }
 function cmsButtons(){
  const live=cmsLive()&&!cms.busy, editable=live&&!cms.uncertain, saved=Boolean(cms.form.article_id)&&!cms.dirty;
+ if(CMS_MEDIA_BACKEND_VERIFIED){$('cms-media-file').disabled=!editable;$('cms-media-upload').disabled=!editable||!$('cms-media-file').files?.length;$('cms-media-remove').disabled=!editable||!cms.form.media_key;}
  $('cms-preview').disabled=!cmsCanUse()||cms.busy;
  $('cms-new').disabled=!cmsCanUse()||cms.busy||cms.uncertain;
  $('cms-drafts').disabled=!live||cms.dirty||cms.uncertain;
@@ -86,6 +89,15 @@ function cmsButtons(){
  $('cms-hprev').disabled=!live||cms.hpage===0;
  $('cms-hnext').disabled=!live||!cms.hnext;
 }
+async function cmsUploadImage(file){
+ if(!file||!CMS_MEDIA_BACKEND_VERIFIED||!cmsLive()||cms.busy||cms.uncertain)return;
+ const mark=++generation,actor=access.user.id;cms.busy=true;render();const r=await authController.cmsMediaUpload(file,actor);
+ if(suspended||mark!==generation||!cmsRoute(route())||access.user?.id!==actor)return;cms.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){cms.message=r.state;render();$('cms-media-status').textContent=t('Не удалось подтвердить загрузку. Изображение не прикреплено.','Upload not confirmed. Image was not attached.');return}
+ cms.form.media_key=r.key;cms.form.remove_media=false;cms.dirty=true;cms.preview=false;cms.message='ok';render();
+}
+async function cmsPreviewImage(key){const img=$('cms-preview-image'),mark=generation,actor=access.user?.id;if(!img||!CMS_MEDIA_BACKEND_VERIFIED||!cmsLive())return;const r=await authController.cmsMediaDownload(key,actor);if(r.state!=='ok'||suspended||mark!==generation||!img.isConnected||cms.form.media_key!==key||!cms.preview)return;const u=URL.createObjectURL(r.blob);img.onload=img.onerror=()=>URL.revokeObjectURL(u);img.alt=t('Изображение новости','News image');img.src=u;img.hidden=false}
 async function loadCms(history,id,selectId=null){
  if(!cmsLive()||cms.busy||!cmsRoute(route()))return;
  const mark=++generation, who=access.user.id, selected=cms.form.article_id;
@@ -105,7 +117,7 @@ async function loadCms(history,id,selectId=null){
 async function changeCms(action){
  if(!cmsLive()||cms.busy||cms.uncertain||!cmsRoute(route()))return;
  if(action!=='save_draft'&&(!cms.form.article_id||cms.dirty)){cms.message='dirty';render();return}
- const input={...cms.form,action};
+ const input={...cms.form,action,remove_media:action==='save_draft'&&cms.form.remove_media===true};
  if(action==='publish'&&cms.form.date){const dt=new Date(cms.form.date);if(!Number.isFinite(dt.getTime())){cms.message='invalid';render();return}input.publish_at=dt.toISOString()}
  const mark=++generation,who=access.user.id;cms.busy=true;cms.message='';render();
  const r=await authController.cmsChange(input,who);
@@ -684,7 +696,7 @@ async function refresh(reloadRows=true){
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}

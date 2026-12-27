@@ -19,3 +19,5 @@ test('public CMS gate ignores mutable page flags and hides only the marked obsol
  await open.mountPublicNews({config:{liveEnabled:true,cmsEnabled:true},getClient(){reads++;return client([row()],[])}},'https://example.test/RAVDIC-Corporation/');
  assert.equal(reads,1);assert.equal(placeholder.hidden,true);assert.equal(host.children.length,1);
 });
+
+test('published CMS media accepts only the managed object key and verified raster bytes',async()=>{const key='11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.png',rows=await news.loadPublished(client([row({media_key:key}),row({media_key:'https://evil.invalid/x.png'}),row({media_key:key,publish_at:'2099-01-01T00:00:00Z'})],[]),'corporation',now);assert.equal(rows.length,1);const image=new Blob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0])],{type:'image/png'});assert.equal(await news.safeImage(image,key),true);assert.equal(await news.safeImage(new Blob(['<svg>malicious</svg>'],{type:'image/png'}),key),false);assert.equal(await news.safeImage(image,'javascript:alert(1)'),false)});

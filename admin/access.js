@@ -20,14 +20,24 @@
   const uuid = value => typeof value==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const revision = value => Number.isSafeInteger(value) && value>=0;
   const plain = (value,max) => typeof value==='string' && value.trim().length>0 && value.length<=max && !/[<>]/.test(value);
-  function cmsParams(input){
-    if(!input || !['save_draft','publish','unpublish'].includes(input.action) || !revision(input.revision) || input.media_key!=null) return null;
+  const mediaKey=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp)$/.test(v);
+  const mediaMime={'jpg':'image/jpeg','png':'image/png','webp':'image/webp'};
+  async function cmsImage(file){
+    if(!file||!Number.isInteger(file.size)||file.size<12||file.size>5242880||!Object.values(mediaMime).includes(file.type)||typeof file.slice!=='function')return null;
+    const b=new Uint8Array(await file.slice(0,12).arrayBuffer());
+    if(file.type==='image/png'&&b[0]===137&&b[1]===80&&b[2]===78&&b[3]===71&&b[4]===13&&b[5]===10&&b[6]===26&&b[7]===10)return 'png';
+    if(file.type==='image/jpeg'&&b[0]===255&&b[1]===216&&b[2]===255)return 'jpg';
+    if(file.type==='image/webp'&&String.fromCharCode(...b.slice(0,4))==='RIFF'&&String.fromCharCode(...b.slice(8,12))==='WEBP')return 'webp';
+    return null;
+  }
+  function cmsParams(input,mediaEnabled=false){
+    if(!input || !['save_draft','publish','unpublish'].includes(input.action) || !revision(input.revision) || input.media_key!=null&&(!mediaEnabled||!mediaKey(input.media_key)) || input.remove_media===true&&(!mediaEnabled||input.action!=='save_draft'||input.media_key!=null)) return null;
     const id=input.article_id??null;
     if(id===null ? input.action!=='save_draft'||input.revision!==0 : !uuid(id)||input.revision===0) return null;
     const out={p_action:input.action,p_article_id:id,p_expected_revision:input.revision,p_title_ru:null,p_title_en:null,p_body_ru:null,p_body_en:null,p_sites:null,p_media_key:null,p_publish_at:null};
     if(input.action==='save_draft'){
       if(!plain(input.title_ru,160)||!plain(input.title_en,160)||!plain(input.body_ru,20000)||!plain(input.body_en,20000)||!Array.isArray(input.sites)||input.sites.length<1||input.sites.length>5||new Set(input.sites).size!==input.sites.length||input.sites.some(site=>!cmsSites.includes(site)))return null;
-      Object.assign(out,{p_title_ru:input.title_ru,p_title_en:input.title_en,p_body_ru:input.body_ru,p_body_en:input.body_en,p_sites:input.sites.slice()});
+      Object.assign(out,{p_title_ru:input.title_ru,p_title_en:input.title_en,p_body_ru:input.body_ru,p_body_en:input.body_en,p_sites:input.sites.slice(),p_media_key:input.remove_media===true?'remove':input.media_key??null});
     }else if(input.action==='publish'&&input.publish_at!=null){
       if(typeof input.publish_at!=='string'||!Number.isFinite(Date.parse(input.publish_at)))return null;
       out.p_publish_at=new Date(input.publish_at).toISOString();
@@ -102,12 +112,12 @@
       const r=await scopedCall(allowCms,'news.publish','ravdic_cms_admin_read',{p_article_id:articleId,p_history:history,p_limit:50,p_offset:page*50},expectedUser,false);
       if(r.state!=='ok')return r;
       if(!Array.isArray(r.data)||r.data.length>50||r.data.some(x=>!x||!uuid(x.article_id)||!revision(x.revision)||history&&!['save_draft','publish','unpublish'].includes(x.action)))return {state:'unavailable'};
-      const fields=history?['article_id','revision','action','occurred_at','snapshot']:['article_id','revision','title_ru','title_en','body_ru','body_en','sites','publish_at','published_revision','updated_at'];
+      const fields=history?['article_id','revision','action','occurred_at','snapshot']:['article_id','revision','title_ru','title_en','body_ru','body_en','sites','media_key','publish_at','published_revision','updated_at'];
       return {state:'ok',rows:r.data.map(x=>Object.fromEntries(fields.map(k=>[k,x[k]??null]))),hasNext:r.data.length===50};
     }
     let cmsBusy=false;
     async function cmsChange(input,expectedUser){
-      const params=cmsParams(input);
+      const params=cmsParams(input,options.verifiedCmsMediaBackend===true);
       if(!params)return {state:'invalid'};
       if(cmsBusy)return {state:'busy'};
       cmsBusy=true;
@@ -119,6 +129,26 @@
       } finally{cmsBusy=false;}
     }
 
+    async function cmsMediaUpload(file,actor){
+      if(options.verifiedCmsMediaBackend!==true||!allowCms)return {state:'unavailable'};
+      const marker=version;let started=false;try{
+        const ext=await cmsImage(file);if(!ext)return {state:'invalid'};const a=await check(cloud);if(marker!==version||a.state!=='authorized'||a.user.id!==actor||!a.keys.has('news.publish'))return {state:'forbidden'};
+        const c=await cloud.getClient(),binding=await cloud.captureSessionBinding();if((await cloud.assertSessionBinding(binding))?.id!==actor||marker!==version)return {state:'stale'};
+        const key=actor+'/'+crypto.randomUUID()+'.'+ext;
+        const r=await cloud.withVerifiedSession(binding,()=>{if(marker!==version)throw Error('stale');started=true;return c.storage.from('ravdic-cms-media').upload(key,file,{contentType:mediaMime[ext],cacheControl:'0',upsert:false})});
+        const later=await check(cloud);if(marker!==version||later.state!=='authorized'||later.user.id!==actor||!later.keys.has('news.publish'))return {state:'stale'};
+        if(r?.error||r?.data?.path!==key)return {state:'uncertain'};return {state:'ok',key};
+      }catch{return {state:started?'uncertain':'unavailable'}}
+    }
+    async function cmsMediaDownload(key,actor){
+      if(options.verifiedCmsMediaBackend!==true||!mediaKey(key))return {state:'invalid'};
+      const marker=version;try{const a=await check(cloud);if(marker!==version||a.state!=='authorized'||a.user.id!==actor||!a.keys.has('news.publish'))return {state:'forbidden'};const c=await cloud.getClient(),binding=await cloud.captureSessionBinding();
+      if((await cloud.assertSessionBinding(binding))?.id!==actor||marker!==version)return {state:'stale'};
+      const r=await c.storage.from('ravdic-cms-media').download(key),later=await check(cloud);
+      if(marker!==version||later.state!=='authorized'||later.user.id!==actor||!later.keys.has('news.publish')||(await cloud.assertSessionBinding(binding))?.id!==actor)return {state:'stale'};
+      if(r?.error||!r?.data||await cmsImage(r.data)!==key.split('.').at(-1))return {state:'unavailable'};return {state:'ok',blob:r.data};
+      }catch{return {state:'unavailable'}}
+    }
     const allowSupport=options.verifiedSupportBackend===true;
     const supportStates=['open','in_progress','resolved'];
     let supportBusy=false;
@@ -434,7 +464,7 @@
       if(options.verifiedDialoguesBackend!==true||!['ravdic_dialogue_list','ravdic_dialogue_history','ravdic_dialogue_send'].includes(name)||params?.p_mode!=='admin')return {state:'unavailable'};
       return scopedCall(true,'users.read',name,params,actor,name==='ravdic_dialogue_send');
     }
-    return {check:()=>check(cloud),invalidate,read,dialogueCall,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
   }
-  return Object.freeze({controller,check,cmsSites,cmsParams,supportOnly});
+  return Object.freeze({controller,check,cmsSites,cmsParams,cmsImage,mediaKey,supportOnly});
 });
