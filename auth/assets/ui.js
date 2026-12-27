@@ -304,7 +304,24 @@ async function securityPanel(tag,u){
  });section.append(setup);
 }
 
-async function connect(tag){try{if(coreAuthBlocked())return;if(callbackMalformed)throw Error();if(!cloud())throw Error();client=await cloud().init();if(tag!==epoch)return; if(group==='account'){subscribe();const u=await proof();if(tag!==epoch)return;if(!u?.id||!u.email_confirmed_at){location.replace(url('auth','login'));return;}const a=await aal();if(tag!==epoch)return;if(!a?.currentLevel)throw Error();if(a.nextLevel==='aal2'&&a.currentLevel!=='aal2'){location.replace(url('auth','2fa'));return;}accountSubject=u.id;renderAccount();app.querySelector(".preview")?.remove();const bal=app.querySelectorAll(".balance");for(const item of bal)item.textContent=t("Недоступно","Unavailable");const profileForm=app.querySelector(".workspace form");if(profileForm)await profilePanel(profileForm,u,tag);await currentOwner(u,tag);const logoutBinding=await cloud().captureSessionBinding();await currentOwner(u,tag);const bar=app.querySelector('.topbar');if(bar){const who=document.createElement('span');who.className="account-email";who.textContent=u.email??'';bar.append(who);const out=document.createElement('button');out.textContent=t('Выйти','Sign out');out.onclick=async()=>{app.replaceChildren();try{checked(await cloud().signOut(logoutBinding));sessionStorage.removeItem(emailChangeFlow);location.replace(url('auth','login'));}catch{app.textContent=warn();}};bar.append(out);}if(page==="security")await securityPanel(tag,u);if(page==="connections")await connectedAccounts(u,tag);if(page==="support")await supportPanel(u,tag);await accountData(u,tag);await notificationAccount(u,tag);return;}
+
+let staffLinkRequest=0;
+async function refreshStaffAccountLink(tag){
+ const request=++staffLinkRequest;
+ const nav=app.querySelector('.sidebar nav');if(!nav)return;
+ nav.querySelector('#staff-workspace-link')?.remove();
+ if(group!=='account'||cloud()?.config?.staffConsoleEnabled!==true||cloud()?.config?.staffAccountLinkEnabled!==true||!accountSubject)return;
+ try{
+  const u=await proof();if(tag!==epoch||request!==staffLinkRequest||u?.id!==accountSubject)return;
+  await currentOwner(u,tag);const binding=await cloud().captureSessionBinding();
+  const allowed=await guardedMfa(binding,u,tag,()=>client.rpc('ravdic_my_support_staff_access',{}));
+  await currentOwner(u,tag);
+  if(tag!==epoch||request!==staffLinkRequest||group!=='account'||allowed!==true||app.querySelector('.sidebar nav')!==nav)return;
+  const a=document.createElement('a');a.id='staff-workspace-link';a.href=url('support-staff');a.textContent=t('Рабочий кабинет поддержки','Support staff workspace');nav.append(a);
+ }catch{/* Fail closed: normal account remains usable, no staff link. */}
+}
+
+async function connect(tag){try{if(coreAuthBlocked())return;if(callbackMalformed)throw Error();if(!cloud())throw Error();client=await cloud().init();if(tag!==epoch)return; if(group==='account'){subscribe();const u=await proof();if(tag!==epoch)return;if(!u?.id||!u.email_confirmed_at){location.replace(url('auth','login'));return;}const a=await aal();if(tag!==epoch)return;if(!a?.currentLevel)throw Error();if(a.nextLevel==='aal2'&&a.currentLevel!=='aal2'){location.replace(url('auth','2fa'));return;}accountSubject=u.id;renderAccount();app.querySelector(".preview")?.remove();await refreshStaffAccountLink(tag);if(tag!==epoch)return;const bal=app.querySelectorAll(".balance");for(const item of bal)item.textContent=t("Недоступно","Unavailable");const profileForm=app.querySelector(".workspace form");if(profileForm)await profilePanel(profileForm,u,tag);await currentOwner(u,tag);const logoutBinding=await cloud().captureSessionBinding();await currentOwner(u,tag);const bar=app.querySelector('.topbar');if(bar){const who=document.createElement('span');who.className="account-email";who.textContent=u.email??'';bar.append(who);const out=document.createElement('button');out.textContent=t('Выйти','Sign out');out.onclick=async()=>{app.replaceChildren();try{checked(await cloud().signOut(logoutBinding));sessionStorage.removeItem(emailChangeFlow);location.replace(url('auth','login'));}catch{app.textContent=warn();}};bar.append(out);}if(page==="security")await securityPanel(tag,u);if(page==="connections")await connectedAccounts(u,tag);if(page==="support")await supportPanel(u,tag);await accountData(u,tag);await notificationAccount(u,tag);return;}
  const form=app.querySelector('form');if(!form)return;const requested=new URLSearchParams(location.search).get('return');if(requested&&!['reset','verify','authorize'].includes(page)){const safe=cloud().safeReturnUrl(requested);if(safe)sessionStorage.setItem(pendingReturn,safe);}
  const copy=app.querySelector('.preview');if(copy)copy.hidden=true;app.querySelector('.preview-link')?.remove();
  if(['verify','authorize','reset'].includes(page))await callback(tag);subscribe();
@@ -320,4 +337,5 @@ function render(){recoveryGrant=null;const tag=++epoch;if(captchaId!==null){wind
 
 app.addEventListener('click',e=>{const b=e.target.closest('[data-lang]');if(b){lang=lang==='ru'?'en':'ru';try{localStorage.setItem('ravdic-ui-lang',lang)}catch{}render();return}const eye=e.target.closest('.eye');if(eye){const i=eye.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password';return}const l=e.target.closest('[data-route]');if(l&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();[group,page]=l.dataset.route.split(':');if(group==='auth'&&!page)page='login';history.pushState({group,page},'',l.href);pendingCallback=null;callbackAttempted=true;render();window.scrollTo(0,0)}});
 
+document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible'&&group==='account'&&!active&&accountSubject)void refreshStaffAccountLink(epoch)});
 history.replaceState({group,page},'');window.addEventListener('popstate',e=>{if(e.state){({group,page}=e.state);pendingCallback=null;callbackAttempted=true;render()}});readCallback();window.addEventListener("pagehide",()=>invalidate());window.addEventListener("pageshow",e=>{if(e.persisted){invalidate();render();}});render();
