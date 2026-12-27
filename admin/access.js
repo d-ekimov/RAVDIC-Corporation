@@ -337,8 +337,8 @@
     async function notificationOverview(actor){
       const r=await scopedCall(options.verifiedNotificationsBackend===true,'audit.read','ravdic_admin_notification_overview',{},actor,false);
       if(r.state!=='ok')return r;
-      const kinds=['support_reply','support_resolved','bonus_grant','product_access'],number=x=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x);
-      if(!Array.isArray(r.data)||r.data.length!==4||new Set(r.data.map(x=>x?.kind)).size!==4||r.data.some(x=>!x||!kinds.includes(x.kind)||!number(x.total)||!number(x.unread)))return {state:'unavailable'};
+      const kinds=['support_reply','support_resolved','bonus_grant','product_access','admin_message','user_dialogue_reply'],number=x=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x);
+      if(!Array.isArray(r.data)||![4,6].includes(r.data.length)||new Set(r.data.map(x=>x?.kind)).size!==r.data.length||r.data.some(x=>!x||!kinds.includes(x.kind)||!number(x.total)||!number(x.unread)))return {state:'unavailable'};
       return {state:'ok',rows:r.data};
     }
 
@@ -430,7 +430,11 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
+    async function dialogueCall(name,params,actor){
+      if(options.verifiedDialoguesBackend!==true||!['ravdic_dialogue_list','ravdic_dialogue_history','ravdic_dialogue_send'].includes(name)||params?.p_mode!=='admin')return {state:'unavailable'};
+      return scopedCall(true,'users.read',name,params,actor,name==='ravdic_dialogue_send');
+    }
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,supportOnly});
 });
