@@ -1,5 +1,7 @@
 # Administration overview: narrow data-read candidate
 
+> **Актуальный статус 27.12.2026:** [итог опубликованной интеграции и проверок](production-review-20261227-ru.md). Дальнейший текст — исходный исторический план, а не текущий статус.
+
 **Local candidate only**, not a hosted API. Main RAVDIC Cloud is the intended future deployment project. The existing hosted Staging remains unused. No candidate migration has been applied. Do not treat this as functioning live administration.
 
 ## Source and authorization

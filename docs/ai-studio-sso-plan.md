@@ -32,3 +32,7 @@ Design constraints:
 - [Supabase MFA](https://supabase.com/docs/guides/auth/auth-mfa)
 
 This draft deliberately enables no OAuth Server, provider, session or payment change. Live validation and architecture decision remain pending.
+
+## 2026-12-27 security review
+The published OAuth 2.1 docs confirm that OIDC scopes do not restrict Data API/Storage rights. The OAuth access token carries the normal authenticated role plus a client_id claim, so before enabling an OAuth client it is mandatory to review existing RLS, Storage policies and every sensitive RPC for client-specific authorization. In particular administrator, financial, session-management and support staff operations should be direct first-party sessions unless explicitly reviewed for a specific client. Test a valid AAL2 owner token with an unrelated client_id and prove denial, as well as approved-client scoped data access and unchanged direct user sessions. OpenID ID tokens need asymmetric signing; do not rotate shared signing keys or modify legacy URLs without separate rollout and recovery review. See https://supabase.com/docs/guides/auth/oauth-server/token-security .
+No OAuth Server/client, Auth settings or AI Studio mobile changes were made. The previous ordinary Edge login after the standalone AI Studio fix was manually confirmed; the custom domain was not reachable from this browser during the final audit, so cross-domain sign-in is not verified.

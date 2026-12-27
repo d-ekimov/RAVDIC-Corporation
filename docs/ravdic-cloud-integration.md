@@ -1,5 +1,7 @@
 # RAVDIC Cloud integration — candidate (2026-12-26)
 
+> **Актуальный статус 27.12.2026:** [итог опубликованной интеграции и проверок](production-review-20261227-ru.md). Дальнейший текст — исходный исторический план, а не текущий статус.
+
 **Review branch only. Not a production release.** The current user instruction is to use the main RAVDIC Cloud project for the eventual integration and reserve Staging for future use. The candidate must not contact the main project until a reviewed build activation. Existing site versions, existing account UUIDs and data, and payment settings remain unchanged.
 
 ## Current structure
