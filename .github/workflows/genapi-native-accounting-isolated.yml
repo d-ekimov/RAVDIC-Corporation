@@ -83,3 +83,11 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash tests/full-finance/concurrent-receipt-gate.sh
+      - name: Install synthetic trusted-worker candidate
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/worker-text.sql
+      - name: Verify prepare and settlement transaction against actual kernel
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/worker-text-cases.sql

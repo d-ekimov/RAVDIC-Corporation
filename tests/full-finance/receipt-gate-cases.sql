@@ -4,7 +4,7 @@ CREATE FUNCTION pg_temp.check_true(ok boolean,label text) RETURNS void LANGUAGE 
 CREATE FUNCTION pg_temp.receipt_request(name text) RETURNS uuid LANGUAGE sql AS $f$ SELECT request_id FROM public.ravdic_usage_requests WHERE idempotency_key=name $f$;
 CREATE FUNCTION pg_temp.good_usage() RETURNS jsonb LANGUAGE sql IMMUTABLE AS $f$ SELECT '{"inputTokens":"10","outputTokens":"2","totalTokens":"12","cachedInputTokens":"0","reasoningOutputTokens":"1"}'::jsonb $f$;
 DO $f$ DECLARE k text; req uuid; BEGIN
- FOREACH k IN ARRAY ARRAY['fixture-gate-one','fixture-gate-two','fixture-gate-three','fixture-gate-four','fixture-gate-race-a','fixture-gate-race-b'] LOOP
+ FOREACH k IN ARRAY ARRAY['fixture-gate-one','fixture-gate-two','fixture-gate-three','fixture-gate-four','fixture-gate-race-a','fixture-gate-race-b','fixture-gate-legacy-target','fixture-gate-legacy-self'] LOOP
   req:=public.ravdic_create_usage_request('10000000-0000-4000-8000-000000000002',(SELECT service_id FROM public.ravdic_billing_services WHERE service_key='fixture.text'),'RUB',k);
   IF NOT ravdic_ai_receipt_private.bind_request(req,repeat('a',64),'test-model','fixture-normalized-v1') THEN RAISE EXCEPTION 'expected new binding'; END IF;
   PERFORM public.ravdic_reserve_usage_request(req,1,clock_timestamp()+interval '1 hour');
@@ -28,3 +28,10 @@ SELECT pg_temp.check_true((SELECT count(*)=0 FROM public.ravdic_usage_settlement
 SELECT pg_temp.check_true((SELECT count(*)=0 FROM public.ravdic_usage_items i JOIN public.ravdic_usage_requests r USING (request_id) WHERE r.idempotency_key LIKE 'fixture-gate-%'),'no usage item written by unpriced receipt gate');
 SELECT pg_temp.check_true(NOT has_schema_privilege('authenticated','ravdic_ai_receipt_private','USAGE') AND NOT has_schema_privilege('anon','ravdic_ai_receipt_private','USAGE') AND NOT has_schema_privilege('service_role','ravdic_ai_receipt_private','USAGE'),'no ordinary or service-role schema grant');
 SELECT pg_temp.check_true(NOT has_function_privilege('authenticated','ravdic_ai_receipt_private.record_receipt(uuid,text,text,text,text,jsonb)','EXECUTE') AND NOT has_function_privilege('service_role','ravdic_ai_receipt_private.record_receipt(uuid,text,text,text,text,jsonb)','EXECUTE'),'receipt entrypoint is not callable by clients or service role');
+
+SELECT public.ravdic_create_usage_request('10000000-0000-4000-8000-000000000002',(SELECT service_id FROM public.ravdic_billing_services WHERE service_key='fixture.text'),'RUB','fixture-gate-legacy-raw');
+SELECT public.ravdic_record_provider_report(pg_temp.receipt_request('fixture-gate-legacy-raw'),'fixture-native-earlier','{"historical":true}');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-legacy-target'),'synthetic','fixture-native-earlier','test-model','fixture-normalized-v1',pg_temp.good_usage())='review_required','pre-gate historical receipt across requests cannot become fresh claim');
+SELECT public.ravdic_record_provider_report(pg_temp.receipt_request('fixture-gate-legacy-self'),'fixture-native-other','{"historical":true}');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-legacy-self'),'synthetic','fixture-new-id','test-model','fixture-normalized-v1',pg_temp.good_usage())='review_required','unpaired native report on same request prevents fresh claim');
+SELECT pg_temp.check_true((SELECT count(*)=0 FROM ravdic_ai_receipt_private.claims WHERE external_report_id IN('fixture-native-earlier','fixture-new-id')),'legacy raw evidence remains review, no fresh claim');

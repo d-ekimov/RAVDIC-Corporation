@@ -28,7 +28,7 @@ CREATE TABLE ravdic_ai_receipt_private.reviews(
  provider_namespace text NOT NULL,
  external_report_id text NOT NULL,
  envelope_digest text,
- reason text NOT NULL CHECK(reason IN('receipt_conflict','cross_request_reuse','multiple_receipts','binding_mismatch','late_unclaimed_receipt','invalid_usage')),
+ reason text NOT NULL CHECK(reason IN('receipt_conflict','cross_request_reuse','multiple_receipts','binding_mismatch','late_unclaimed_receipt','invalid_usage','unbound_native_evidence','provider_cost_mismatch','bound_exceeded','settlement_rejected')),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE NULLS NOT DISTINCT(request_id,peer_request_id,provider_namespace,external_report_id,envelope_digest,reason)
 );
@@ -68,7 +68,7 @@ CREATE FUNCTION ravdic_ai_receipt_private.record_receipt(p_request uuid,p_namesp
 RETURNS text LANGUAGE plpgsql SET search_path=''
 AS $f$
 DECLARE binding ravdic_ai_receipt_private.bindings%ROWTYPE; same_request ravdic_ai_receipt_private.claims%ROWTYPE; same_receipt ravdic_ai_receipt_private.claims%ROWTYPE;
-DECLARE key text; v numeric; i numeric; o numeric; t numeric; cache numeric; reasoning numeric; digest text; report uuid;
+DECLARE key text; v numeric; i numeric; o numeric; t numeric; cache numeric; reasoning numeric; digest text; report uuid; unbound_evidence boolean;
 BEGIN
  IF p_external_id IS NULL OR length(p_external_id) NOT BETWEEN 1 AND 255 OR btrim(p_external_id)<>p_external_id OR p_namespace IS DISTINCT FROM 'synthetic' THEN RAISE EXCEPTION 'Invalid fixture receipt identity' USING ERRCODE='22023'; END IF;
  PERFORM 1 FROM public.ravdic_usage_requests WHERE request_id=p_request FOR UPDATE;
@@ -109,10 +109,20 @@ BEGIN
  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('fixture-receipt:'||p_namespace||':'||p_external_id,0));
  SELECT * INTO same_request FROM ravdic_ai_receipt_private.claims WHERE request_id=p_request;
  SELECT * INTO same_receipt FROM ravdic_ai_receipt_private.claims WHERE provider_namespace=p_namespace AND external_report_id=p_external_id;
+ -- Pre-gate/native history may already contain the same receipt ID (or another receipt for this request).
+ -- A previously unpaired native report must never be treated as a fresh receipt, even if its payload appears identical.
+ SELECT EXISTS(SELECT 1 FROM public.ravdic_usage_provider_reports pr JOIN public.ravdic_usage_requests r USING(request_id) JOIN public.ravdic_billing_services s USING(service_id)
+  WHERE ((s.provider_key=p_namespace AND pr.external_report_id=p_external_id) OR pr.request_id=p_request)
+    AND (same_receipt.report_id IS NULL OR pr.report_id<>same_receipt.report_id)
+    AND (same_request.report_id IS NULL OR pr.report_id<>same_request.report_id)) INTO unbound_evidence;
  -- Preserve minimized evidence in actual native core; it intentionally retains differing payloads.
  report:=public.ravdic_record_provider_report(p_request,p_external_id,jsonb_build_object('route',p_route,'contract',p_contract,'normalizedUsage',p_usage,'digest',digest));
  IF same_receipt.request_id IS NOT NULL AND same_receipt.request_id<>p_request THEN
   INSERT INTO ravdic_ai_receipt_private.reviews(request_id,peer_request_id,provider_namespace,external_report_id,envelope_digest,reason) VALUES(p_request,same_receipt.request_id,p_namespace,p_external_id,digest,'cross_request_reuse') ON CONFLICT DO NOTHING;
+  RETURN 'review_required';
+ END IF;
+ IF unbound_evidence AND same_request.request_id IS NULL THEN
+  INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,envelope_digest,reason) VALUES(p_request,p_namespace,p_external_id,digest,'unbound_native_evidence') ON CONFLICT DO NOTHING;
   RETURN 'review_required';
  END IF;
  IF same_request.request_id IS NOT NULL THEN
@@ -122,6 +132,10 @@ BEGIN
   END IF;
   IF same_request.envelope_digest<>digest THEN
    INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,envelope_digest,reason) VALUES(p_request,p_namespace,p_external_id,digest,'receipt_conflict') ON CONFLICT DO NOTHING;
+   RETURN 'review_required';
+  END IF;
+  IF unbound_evidence THEN
+   INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,envelope_digest,reason) VALUES(p_request,p_namespace,p_external_id,digest,'unbound_native_evidence') ON CONFLICT DO NOTHING;
    RETURN 'review_required';
   END IF;
   IF ravdic_ai_receipt_private.review_required(p_request) THEN RETURN 'review_required'; END IF;
