@@ -5,7 +5,8 @@ let access={state:'checking',user:null,keys:new Set()}, authController=null, gen
 const VERIFIED_BACKEND=true;
 const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
-const ROLE_BACKEND_VERIFIED=false;
+const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
+const PRODUCT_MANAGEMENT_VERIFIED=false;
 const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
 const copy={
  checking:['Проверяем сессию…','Checking session…'],
@@ -18,7 +19,7 @@ const copy={
 const entry=new URL('../auth/login/',document.currentScript.src);
 function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new URL('./',document.currentScript?.src||location.href).href);return out.href;}
 function route(){let id=location.hash.slice(1);return sections.some(s=>s[0]===id)?id:'home';}
-function statusNotice(){const label=access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
+function statusNotice(){const label=access.state==='authorized'&&ROLE_BACKEND_VERIFIED?t('Доступ подтверждён. Новости, поддержка и роли доступны по разрешениям; финансовые операции и управление продуктовым доступом отключены.','Access verified. News, support and roles follow permissions; finances and product access changes stay disabled.'):access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
 const cmsSiteKeys=['corporation','games','robotics','apps','web'];
 const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],date:''});
 const cmsInitial=()=>({form:cmsNew(),dirty:false,rows:[],history:[],busy:false,uncertain:false,page:0,hpage:0,next:false,hnext:false,published:null,message:'',preview:false});
@@ -160,13 +161,15 @@ async function updateSupport(){
 }
 
 const verifiedRoleKeys=['admin','developer','support','user'];
+const readableRole=k=>({admin:t('Администратор','Administrator'),developer:t('Разработчик','Developer'),support:t('Поддержка','Support'),user:t('Пользователь','User'),owner:t('Владелец','Owner')})[k]||k;
 // ravdic_account is catalogued but deliberately excluded here: core-account access is not managed by this control.
 const verifiedProductKeys=['ai_studio','evo_robotics','evoai','ravdic_games','ravdic_labs'];
 const roleInitial=()=>({rows:[],target:null,page:0,next:false,busy:false,uncertain:false,message:'',action:null,key:'',status:'suspended',confirmed:null,confirmText:''});
 let roles=roleInitial();
 const roleRoute=id=>id==='roles'||id==='products';
 function roleCanUse(){const id=route();return !suspended&&access.state==='authorized'&&roleRoute(id)&&access.keys.has('users.read')&&access.keys.has(id==='roles'?'roles.manage':'products.access_manage')}
-function roleLive(){return roleCanUse()&&ROLE_BACKEND_VERIFIED&&Boolean(authController)}
+function roleGate(){return route()==='roles'?ROLE_BACKEND_VERIFIED:PRODUCT_MANAGEMENT_VERIFIED}
+function roleLive(){return roleCanUse()&&roleGate()&&Boolean(authController)}
 function roleMsg(code){
  const labels={off:['Сервер управления ролями и продуктами ещё не проверен; изменения отключены.','Role/product backend not verified; changes disabled.'],denied:['Недостаточно разрешений для списка пользователей и изменений.','Insufficient permissions to list users and make changes.'],ok:['Список обновлён.','List refreshed.'],saved:['Сервер подтвердил изменение.','Server confirmed the change.'],noop:['Изменений нет.','No changes.'],invalid:['Выберите допустимое действие и пользователя.','Choose an allowed action and target.'],conflict:['Пользователь или его роли изменились. Обновите список.','User or roles changed. Reload the list.'],uncertain:['Результат не подтверждён. Не повторяйте: обновите список.','Result not confirmed. Do not retry; reload the list.'],unavailable:['Данные недоступны.','Data unavailable.'],busy:['Запрос выполняется…','Request in progress…']};
  return t(...(labels[code]||labels.unavailable));
@@ -174,7 +177,7 @@ function roleMsg(code){
 function forgetRoleConfirmation(){roles.confirmed=null;roles.confirmText=''}
 function bindRoles(){
  const status=$('role-status');if(!status)return;
- status.textContent=roleMsg(!roleCanUse()?'denied':roles.busy?'busy':roles.message||(!ROLE_BACKEND_VERIFIED?'off':'ok'));
+ status.textContent=roleMsg(!roleCanUse()?'denied':roles.busy?'busy':roles.message||(!roleGate()?'off':'ok'));
  const live=roleLive()&&!roles.busy, blocked=roles.uncertain||Boolean(roles.confirmed), id=route();
  if(!roles.action)roles.action=id==='roles'?'assign':'restrict';
  $('role-reload').disabled=!live||Boolean(roles.confirmed);$('role-reload').onclick=()=>loadRoleTargets();
@@ -183,11 +186,11 @@ function bindRoles(){
  const list=$('role-target');list.replaceChildren();let opt=document.createElement('option');opt.value='';opt.textContent=t('Выберите пользователя','Select user');list.append(opt);
  for(const row of roles.rows){opt=document.createElement('option');opt.value=row.user_id;opt.textContent=(row.display_name||row.user_id);list.append(opt)}
  list.value=roles.target?.user_id||'';list.disabled=!live||blocked;list.onchange=()=>{roles.target=roles.rows.find(row=>row.user_id===list.value)||null;roles.key='';forgetRoleConfirmation();render()};
- $('role-current').textContent=roles.target?t('Текущие роли: ','Current roles: ')+roles.target.assigned_roles.join(', '):'';
+ $('role-current').textContent=roles.target?t('Текущие роли: ','Current roles: ')+roles.target.assigned_roles.map(readableRole).join(', '):'';
  $('role-action').value=roles.action;$('role-action').disabled=!live||blocked;$('role-action').onchange=e=>{roles.action=e.target.value;roles.key='';forgetRoleConfirmation();render()};
  const key=$('role-key');key.replaceChildren();opt=document.createElement('option');opt.value='';opt.textContent='—';key.append(opt);
  const keys=id==='roles'?verifiedRoleKeys.filter(k=>roles.action==='revoke'?k!=='user'&&roles.target?.assigned_roles.includes(k):!roles.target?.assigned_roles.includes(k)):verifiedProductKeys;
- for(const k of keys){opt=document.createElement('option');opt.textContent=k;opt.value=k;key.append(opt)}
+ for(const k of keys){opt=document.createElement('option');opt.textContent=id==='roles'?readableRole(k):k;opt.value=k;key.append(opt)}
  key.value=keys.includes(roles.key)?roles.key:'';key.disabled=!live||blocked;key.onchange=()=>{roles.key=key.value;forgetRoleConfirmation();render()};
  const accessSelect=$('role-access');if(accessSelect&&id==='products'){accessSelect.value=roles.status;accessSelect.disabled=!live||blocked;accessSelect.onchange=e=>{roles.status=e.target.value;forgetRoleConfirmation();render()}}
  $('role-prepare').disabled=!live||blocked||!roles.target||!roles.key||roles.action==='grant';$('role-prepare').onclick=()=>{
@@ -195,7 +198,7 @@ function bindRoles(){
   const input={action:roles.action,user_id:roles.target.user_id,role_key:roles.key,product_key:roles.key,access_status:roles.status};
   const handle=authController.prepareRoleAction(input,access.user.id);
   if(!handle){roles.message='invalid';render();return}
-  roles.confirmed=handle;roles.confirmText=`${t('Подтвердите','Confirm')}: ${roles.action} · ${roles.key} · ${roles.target.display_name||roles.target.user_id} (${roles.target.user_id})${id==='products'?' · '+roles.status:''}`;render()
+  roles.confirmed=handle;roles.confirmText=`${t('Подтвердите','Confirm')}: ${roles.action==='assign'?t('Назначить','Assign'):roles.action==='revoke'?t('Отозвать','Revoke'):t('Ограничить','Restrict')} · ${id==='roles'?readableRole(roles.key):roles.key} · ${roles.target.display_name||roles.target.user_id} (${roles.target.user_id})${id==='products'?' · '+roles.status:''}`;render()
  };
  $('role-confirm-panel').hidden=!roles.confirmed;$('role-confirm-text').textContent=roles.confirmText;
  $('role-confirm').disabled=!live||!roles.confirmed;$('role-confirm').onclick=()=>confirmRole();
@@ -326,7 +329,7 @@ async function refresh(reloadRows=true){
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    access=next;render();if(access.state==='authorized'&&reloadRows!==false)loadRows();

@@ -47,3 +47,5 @@
 .support-editor{display:grid;gap:14px;min-width:0}.support-editor p,.support-detail h3{margin:0}.support-detail[hidden]{display:none}.support-detail{overflow-wrap:anywhere}.support-detail #support-body,.support-detail #support-existing{padding:13px;border:1px solid #513966;border-radius:10px;background:#140e20}.support-detail .cms-field textarea{min-height:145px}
 
 .metric>div{min-width:0;overflow-wrap:anywhere}.metric strong{font-variant-numeric:tabular-nums}.tablewrap:has(#overview-products){max-width:100%}.tablewrap:has(#overview-products) table{min-width:490px}
+
+.role-editor{display:grid;gap:14px;min-width:0}.role-editor p{margin:0;overflow-wrap:anywhere}.role-confirm[hidden]{display:none}.role-confirm{border-color:#b08acf}
