@@ -9,7 +9,7 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,profileTextEnabled:true,avatarEnabled:true,mfaSettingsEnabled:true,notificationsEnabled:true,financeReadEnabled:true,staffConsoleEnabled:true,catalogEnabled:true,staffAccountLinkEnabled:true,userSearchEnabled:true,dialoguesEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,profileTextEnabled:true,avatarEnabled:true,mfaSettingsEnabled:true,notificationsEnabled:true,financeReadEnabled:true,staffConsoleEnabled:true,catalogEnabled:true,staffAccountLinkEnabled:true,userSearchEnabled:true,dialoguesEnabled:true,cmsMediaEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
     // Public Turnstile site key only. Google and existing-account login are approved; shared signup policy is unchanged.
     authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:true}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'
@@ -89,6 +89,11 @@
     return path.startsWith('/auth/v1/factors')&&method!=='GET'&&method!=='HEAD';
   }
   const readMethod=method=>method==='GET'||method==='HEAD';
+  const cmsMediaKey=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp)$/.test(value);
+  function validCmsMediaWrite(url,raw,method,headers,owner){
+    const base='/storage/v1/object/ravdic-cms-media/',key=url.pathname.slice(base.length),upsert=headers.get('x-upsert');
+    return config.cmsMediaEnabled===true&&method==='POST'&&!url.search&&!url.hash&&url.pathname.startsWith(base)&&raw===config.url+url.pathname&&cmsMediaKey(key)&&key.startsWith(owner+'/')&&(upsert===null||upsert.toLowerCase()==='false');
+  }
   function validAvatarWrite(url,raw,method,headers,owner){
     const base='/storage/v1/object/avatars/';
     if(method!=='POST'||url.search||url.hash||!url.pathname.startsWith(base)||raw!==config.url+url.pathname)return false;
@@ -137,8 +142,9 @@
   function coreRouteAllowed(method,url,route){
     if(route!==url.pathname||url.hash)return false;
     const reads=new Set(['/auth/v1/user','/auth/v1/factors','/rest/v1/ravdic_profiles','/rest/v1/ravdic_user_products','/rest/v1/ravdic_wallets','/rest/v1/ravdic_wallet_ledger']);
-    if(readMethod(method))return reads.has(route)||(config.cmsEnabled===true&&route==='/rest/v1/ravdic_cms_publications');
+    if(readMethod(method))return reads.has(route)||(config.cmsEnabled===true&&route==='/rest/v1/ravdic_cms_publications')||(config.cmsMediaEnabled===true&&method==='GET'&&!url.search&&route.startsWith('/storage/v1/object/authenticated/ravdic-cms-media/')&&cmsMediaKey(route.slice('/storage/v1/object/authenticated/ravdic-cms-media/'.length)));
     if(method==='PATCH'&&(config.profileTextEnabled===true||config.avatarEnabled===true)&&route==='/rest/v1/ravdic_profiles')return true;
+    if(method==='POST'&&config.cmsMediaEnabled===true&&route.startsWith('/storage/v1/object/ravdic-cms-media/')&&!url.search)return true;
     if(method==='POST'&&config.avatarEnabled===true&&route.startsWith('/storage/v1/object/avatars/')&&!url.search)return true;
     if(config.mfaSettingsEnabled===true&&method==='DELETE'&&/^\/auth\/v1\/factors\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(route))return !url.search;
     if(method!=='POST')return false;
@@ -173,7 +179,7 @@
         if(!activeMutation||!token||activeMutation.gen!==gen||activeMutation.epoch!==authEpoch||Date.now()>=activeMutation.expires||h.get('authorization')!=='Bearer '+token||saved?.access_token!==token||saved?.user?.id!==activeMutation.owner)
           throw safeError('session mutation blocked');
         if(config.liveEnabled&&route==='/auth/v1/factors'&&method==='POST'&&!validMfaEnrollBody(init))throw safeError('MFA enrollment blocked');
-        if(storageWrite&&!validAvatarWrite(url,raw,method,h,activeMutation.owner))throw safeError('storage mutation blocked');
+        if(storageWrite&&!validAvatarWrite(url,raw,method,h,activeMutation.owner)&&!validCmsMediaWrite(url,raw,method,h,activeMutation.owner))throw safeError('storage mutation blocked');
         if(profileWrite&&(!validProfileWrite(url,raw,method,activeMutation.owner)||(config.liveEnabled&&!(config.profileTextEnabled===true&&validProfileTextBody(init,input)||config.avatarEnabled===true&&validAvatarProfileBody(init,activeMutation.owner)))))throw safeError('profile mutation blocked');
       }
       return fetcher.call(env,input,init);

@@ -1,0 +1,6 @@
+# CMS news images
+
+- Main RAVDIC only, private bucket ravdic-cms-media. JPEG, PNG, WebP, max 5 MiB. Canonical unique object paths, upload only verified AAL2 news.publish, no overwrite/delete/list/sign. Public authenticated-download operation only when the exact publication is due. No signed links. The original avatars and chat buckets are unchanged.
+- Upload does not publish; editor preview uses verified session. Save preserves existing media for legacy null values; explicit remove sentinel changes draft, publish or unpublish controls current public image. A previously downloaded image cannot be recalled. No object deletion, orphan cleanup intentionally deferred.
+- Tested 114 frontend regressions, 34 isolated SQL checks and 28 native Storage API v1.112.3 checks on actual PostgreSQL 17.11, with temporary containers/internal network. Synthetic browser upload, preview (32x32), save, publish, public display, unpublish. No real images or news uploaded. Hosted 0 media objects, 0 drafts, 0 publications; avatars 3, chat attachments 8 unchanged.
+- Rollback client flag cmsMediaEnabled=false leaves text available and existing media references intact. Revoke media policies if required, never delete data to roll back. Documentation: https://supabase.com/docs/guides/storage/security/access-control and https://supabase.com/docs/guides/storage/security/permissions.
