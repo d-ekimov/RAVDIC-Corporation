@@ -288,3 +288,16 @@ test('closed ticket quality reviews require owner capability, verified selection
  await c.supportQualityRead(ticket,0,'A');c.invalidate();assert.equal((await c.supportQualityRate(ticket,4,'note','A')).state,'invalid');
  const staff=cmsFixture({keys:['support.manage']});const d=controller(staff,{verifiedSupportQualityBackend:true});assert.equal((await d.supportQualityRead(ticket,0,'A')).state,'forbidden');assert.equal(staff.calls.length,0);
 });
+
+test('bonus grant must bind one selected target, reviewed currency, positive exact amount and one confirmation',async()=>{
+ const target='11111111-1111-4111-8111-111111111111',nonce='22222222-2222-4222-8222-222222222222',receipt='33333333-3333-4333-8333-333333333333';
+ const m=cmsFixture({keys:['users.read','roles.manage','finance.adjustments_manage','finance.wallets_read']});
+ m.getClient=async()=>({rpc:async(name,params)=>{m.calls.push([name,params]);if(name==='ravdic_get_users')return {data:[{user_id:target,display_name:'Test',assigned_roles:['user']}]};if(name==='ravdic_admin_bonus_read')return {data:[{currency_code:'RUB',minor_units:2,bonus_minor:'0',bonus_reserved_minor:'0',cash_minor:'0',cash_reserved_minor:'0'}]};if(name==='ravdic_admin_bonus_grant')return {data:{adjustment_id:receipt,currency_code:'RUB',amount_minor:'1250',bonus_after_minor:'1250',already_applied:false}};return {error:{code:'42501'}}}});
+ const c=controller(m,{verifiedBonusBackend:true});const base={user_id:target,currency_code:'RUB',amount_minor:'1250',reason:'Synthetic',request_id:nonce};
+ assert.equal(c.prepareBonus(base,'A'),null);assert.equal((await c.bonusTargets(0,'A')).state,'ok');assert.equal((await c.bonusDetails(target,'A')).state,'ok');
+ for(const altered of [{amount_minor:'-1'},{amount_minor:'0'},{amount_minor:'1.01'},{amount_minor:'9223372036854775808'},{currency_code:'JPY'},{reason:''},{request_id:'invalid'}])assert.equal(c.prepareBonus({...base,...altered},'A'),null);
+ const h=c.prepareBonus(base,'A');assert.ok(h);assert.equal((await c.confirmBonus(h,'A')).state,'ok');assert.equal((await c.confirmBonus(h,'A')).state,'invalid');
+ assert.deepEqual(m.calls.at(-1),['ravdic_admin_bonus_grant',{p_user:target,p_currency:'RUB',p_amount_minor:'1250',p_request:nonce,p_reason:'Synthetic'}]);
+ await c.bonusDetails(target,'A');const h2=c.prepareBonus(base,'A');c.invalidate();assert.equal((await c.confirmBonus(h2,'A')).state,'stale');
+ const off=controller(m);assert.equal((await off.bonusTargets(0,'A')).state,'unavailable');
+});
