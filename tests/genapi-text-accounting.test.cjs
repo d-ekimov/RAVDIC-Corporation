@@ -7,15 +7,22 @@ const snapshot=(h,id,version=1)=>h.candidatePriceRows(id).map((r,index)=>({...r,
 test("15 explicit disabled GenAPI candidates reproduce audited unit costs without floating point",async()=>{
  const h=await helper;
  assert.equal(h.CANDIDATES.length,15);assert.equal(new Set(h.CANDIDATES.map(m=>m.id)).size,15);
- const exact=[["gpt-6-sol",500000n,2500000n],["gpt-5-6-sol",1250000n,7500000n],["gpt-5-6-luna",250000n,1500000n],["gpt-5-6-terra",625000n,3750000n],["gpt-4-1-mini",100000n,400000n],["deepseek-v4-1-flash",37500n,150000n],["deepseek-v3-2",65000n,95000n],["deepseek-v3",200000n,1000000n],["gemini-3-7-flash",93750n,468750n],["gemini-3-8-flash",187500n,937500n],["gemini-2-5-flash",75000n,625000n],["grok-4-7",400000n,1200000n],["grok-4-1",312500n,625000n],["grok-4",312500n,625000n],["grok-3",312500n,625000n]];
+ const exact=[["gpt-6-sol",500000n,2500000n],["gpt-5-6-sol",1250000n,7500000n],["gpt-5-6-luna",250000n,1500000n],["gpt-5-6-terra",625000n,3750000n],["gpt-4-1-mini",100000n,400000n],["deepseek-v4-1-flash",37500n,150000n],["deepseek-v3-2",65000n,95000n],["deepseek-v3",200000n,1000000n],["gemini-3-7-flash",93750n,468750n],["gemini-3-8-flash",187500n,937500n],["grok-4-7",400000n,1200000n],["grok-4-6",500000n,1500000n],["grok-4",312500n,625000n],["grok-4-3",312500n,625000n]];
  for(const [id,input,output] of exact) {
   const model=h.CANDIDATES.find(m=>m.id===id);
   assert.equal(model.enabled,false);assert.equal(model.status,"unverified_provider_billing");
   const rows=h.candidatePriceRows(id);
+  assert.ok(rows.every(r=>r.modelId===id&&r.modelKey===model.route));
   assert.deepEqual(rows.map(r=>r.costCalculation),[input,output]);
   assert.ok(rows.every(r=>r.productKey==="ai_studio"&&r.currencyCode==="RUB"&&r.quantityPerRate===1000n&&r.markupCalculation===5000n&&r.enabled===false));
  }
  assert.throws(()=>h.candidatePriceRows("gpt-6-sol-pro"),/unknown_model/);
+ for(const id of ["gemini-2-5-flash","grok-4-1","grok-3"])assert.throws(()=>h.candidatePriceRows(id),/unknown_model/);
+ const disputed=h.CANDIDATES.find(m=>m.id==="gemini-2-5-flash-lite");
+ assert.equal(disputed.status,"conflicting_public_price");assert.equal(disputed.enabled,false);
+ assert.throws(()=>h.candidatePriceRows(disputed.id),/unverified_public_price/);
+ const mini=h.candidatePriceRows("gpt-4-1-mini");assert.equal(mini[0].modelKey,"gpt-4.1-mini");
+ assert.equal(h.CANDIDATES.find(m=>m.id==="gpt-5-6-sol").route,"gpt-5-6-sol");
  for(const bad of [0.1,"1e-2","0.0000001","-1","1.0000000","01.2","NaN","Infinity","9999999999999999"])assert.throws(()=>h.decimalToCalculation(bad));
 });
 test("1000 input plus 1000 output, distinct-token markup exactly .010 RUB",async()=>{
@@ -60,7 +67,7 @@ test("unknown billing details, overlap inconsistencies, unverified zero, wrong s
   assert.throws(()=>h.quoteFromSnapshot(id,p,usage(0n,0n),s));
  for(const u of [usage(100n,0n,101n),usage(100n,0n,0n,1n),{...usage(1n,2n),totalTokens:4n},{...usage(1n,2n),unknownTokens:5n},{inputTokens:100n,outputTokens:0n,totalTokens:100n},usage(1,2)])
   assert.throws(()=>h.quoteFromSnapshot(id,p,u,semantics));
- for(const bad of [[p[0]], [...p,p[0]], [{...p[0],currencyCode:"USD"},p[1]],[{...p[0],modelKey:"different"},p[1]],[{...p[0],markupCalculation:10000n},p[1]],[{...p[0],quantityPerRate:1n},p[1]],[{...p[0],versionNo:0},p[1]]])
+ for(const bad of [[p[0]], [...p,p[0]], [{...p[0],currencyCode:"USD"},p[1]],[{...p[0],modelKey:"different"},p[1]],[{...p[0],modelId:"different"},p[1]],[{...p[0],modelKey:"gpt-4-1-mini"},p[1]],[{...p[0],markupCalculation:10000n},p[1]],[{...p[0],quantityPerRate:1n},p[1]],[{...p[0],versionNo:0},p[1]]])
   assert.throws(()=>h.quoteFromSnapshot(id,bad,usage(1n,1n),semantics));
 });
 test("price snapshot does not use a later tariff, and overrun requires review",async()=>{
@@ -92,4 +99,21 @@ test("receipt digest is canonical, exact route and request binding; identical re
   assert.equal(h.classifyReceipt(expected,bad,[]).status,"reconciliation");
  assert.equal(h.classifyReceipt({...expected,dispatchStarted:false},receipt,[]).status,"reconciliation");
  assert.equal(h.classifyReceipt(expected,receipt,null).status,"reconciliation");
+});
+
+test("non-token five percent uses exact kernel-compatible precision and no per-operation rounding",async()=>{
+ const h=await helper;
+ const im=h.nonTokenRate({providerCostRub:"1.75",unitKey:"image",quantityPerRate:1n,verified:true});
+ assert.equal(im.markupCalculation,87500n);
+ assert.equal(h.quoteNonToken(im,1n).totalAtoms,1837500000000000n);
+ const tts=h.nonTokenRate({providerCostRub:"0.9",unitKey:"character",quantityPerRate:1000n,verified:true});
+ const q=h.quoteNonToken(tts,22n);
+ assert.equal(q.costAtoms,19800000000000n);assert.equal(q.markupAtoms,990000000000n);
+ assert.equal(q.totalAtoms,20790000000000n);
+ assert.equal(h.expectedSettlement(q.totalAtoms,0n,h.reserveBoundMinor(q.totalAtoms)).remainderAfterAtoms,790000000000n);
+ const video=h.nonTokenRate({providerCostRub:"21",unitKey:"fixed_video",quantityPerRate:1n,verified:true});
+ assert.equal(h.quoteNonToken(video,1n).totalAtoms,22050000000000000n);
+ for(const x of [{providerCostRub:"0.000001",unitKey:"image",quantityPerRate:1n,verified:true},{providerCostRub:"0.5",unitKey:"search",quantityPerRate:1n,verified:false},{providerCostRub:"1",unitKey:"input_token",quantityPerRate:1000n,verified:true},{providerCostRub:"1",unitKey:"image",quantityPerRate:3n,verified:true}])
+  assert.throws(()=>h.nonTokenRate(x));
+ assert.throws(()=>h.quoteNonToken({...im,markupCalculation:1n},1n),/invalid_non_token_markup/);
 });

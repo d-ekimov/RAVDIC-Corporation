@@ -8,25 +8,25 @@ export const MARKUP_CALCULATION = 5000n; // 0.005 RUB per 1000 distinct billable
 const BIGINT_MAX = 9223372036854775807n;
 const rows = [
  ["gpt-6-sol","gpt-6-sol","0.5","2.5","legacy_slug"],
- ["gpt-5-6-sol","gpt-5.6-sol","1.25","7.5"],
- ["gpt-5-6-luna","gpt-5.6-luna","0.25","1.5"],
- ["gpt-5-6-terra","gpt-5.6-terra","0.625","3.75"],
+ ["gpt-5-6-sol","gpt-5-6-sol","1.25","7.5"],
+ ["gpt-5-6-luna","gpt-5-6-luna","0.25","1.5"],
+ ["gpt-5-6-terra","gpt-5-6-terra","0.625","3.75"],
  ["gpt-4-1-mini","gpt-4.1-mini","0.1","0.4"],
  ["deepseek-v4-1-flash","deepseek-v4-1-flash","0.0375","0.15","legacy_slug_variant_unverified"],
  ["deepseek-v3-2","deepseek-chat","0.065","0.095"],
  ["deepseek-v3","deepseek-v3","0.2","1"],
  ["gemini-3-7-flash","gemini-3-7-flash","0.09375","0.46875","legacy_slug"],
  ["gemini-3-8-flash","gemini-3-8-flash","0.1875","0.9375"],
- ["gemini-2-5-flash","gemini-2.5-flash-preview-04-17","0.075","0.625","image_price_separate"],
- ["grok-4-7","grok-4.7","0.4","1.2"],
- ["grok-4-1","grok-4-1-fast-reasoning","0.3125","0.625","family_rate_only"],
+ ["gemini-2-5-flash-lite","gemini-2-5-flash-lite",null,null,"conflicting_public_price"],
+ ["grok-4-7","grok-4-7","0.4","1.2"],
+ ["grok-4-6","grok-4-6","0.5","1.5","observed_cost_and_token_limit_not_reconciled"],
  ["grok-4","grok-4","0.3125","0.625","base_rate_premium_possible"],
- ["grok-3","grok-3-beta","0.3125","0.625"],
+ ["grok-4-3","grok-4-3","0.3125","0.625","exact_public_card"],
 ];
 export const CANDIDATES = Object.freeze(rows.map(([id,route,inputRub,outputRub,caveat])=>Object.freeze({
  id, route, inputRub, outputRub, caveat:caveat||null,
  providerKey:"genapi",productKey:"ai_studio",serviceKey:"text."+id,
- currencyCode:"RUB",enabled:false,publishedOn:"2026-12-27",status:"unverified_provider_billing"
+ currencyCode:"RUB",enabled:false,publishedOn:["grok-4-6","grok-4-3","gemini-2-5-flash-lite"].includes(id)?"2026-12-28":"2026-12-27",status:caveat==="conflicting_public_price"?"conflicting_public_price":"unverified_provider_billing"
 })));
 const requireCondition = (ok,reason) => { if(!ok) throw new Error(reason); };
 export function decimalToCalculation(value) {
@@ -44,8 +44,9 @@ function natural(value) {
 export function candidatePriceRows(modelId) {
  const model=CANDIDATES.find(m=>m.id===modelId);
  requireCondition(model,"unknown_model");
+ requireCondition(model.inputRub!==null&&model.outputRub!==null,"unverified_public_price");
  return ["input_token","output_token"].map((unitKey,index)=>Object.freeze({
-  productKey:model.productKey,serviceKey:model.serviceKey,providerKey:model.providerKey,modelKey:model.id,
+  productKey:model.productKey,serviceKey:model.serviceKey,providerKey:model.providerKey,modelId:model.id,modelKey:model.route,
   currencyCode:"RUB",unitKey,quantityPerRate:RATE_QUANTITY,
   costCalculation:decimalToCalculation(index?model.outputRub:model.inputRub),
   markupCalculation:MARKUP_CALCULATION,enabled:false,sourceDate:model.publishedOn,sourceStatus:model.status
@@ -55,9 +56,11 @@ export function candidatePriceRows(modelId) {
 // The caller supplies verified version IDs; never accept price or usage from app/UI.
 function validateSnapshot(snapshot, modelKey) {
  requireCondition(Array.isArray(snapshot)&&snapshot.length>=2&&snapshot.length<=3,"invalid_snapshot");
+ const expected=CANDIDATES.find(m=>m.id===modelKey);
+ requireCondition(expected&&expected.status!=="conflicting_public_price","unverified_model_or_price");
  const found=new Map(),priceIDs=new Set();
  for(const row of snapshot) {
-  requireCondition(row && row.currencyCode==="RUB" && row.modelKey===modelKey &&
+  requireCondition(row && row.currencyCode==="RUB" && row.modelId===modelKey && row.modelKey===expected.route &&
     ["input_token","output_token","cached_token"].includes(row.unitKey) &&
     typeof row.priceId==="string" && row.priceId.length>0 && !priceIDs.has(row.priceId) &&
     Number.isSafeInteger(row.versionNo)&&row.versionNo>0 &&
@@ -156,4 +159,28 @@ export function classifyReceipt(expected,receipt,existing) {
   if(sameProviderID.length) return {status:"identical_replay",digest}; // do not dispatch or settle again
   return {status:"candidate_for_review",digest}; // not authorization to charge; validate all usage & reconcile first
  } catch { return review("invalid_receipt"); }
+}
+
+
+/** Synthetic reference helper: exact 5% markup on a verified non-token cost rate.
+ * Price rate must be expressible in existing micro-RUB kernel precision. Never
+ * approximate an unknown provider unit, round prematurely, or create a new wallet.
+ */
+export function nonTokenRate({providerCostRub,unitKey,quantityPerRate,verified}) {
+ requireCondition(verified===true,"unverified_non_token_cost");
+ requireCondition(typeof unitKey==="string"&&/^[a-z][a-z0-9_]{1,39}$/.test(unitKey),"invalid_unit");
+ requireCondition(!["input_token","output_token","cached_token","reasoning_token"].includes(unitKey),"token_unit_not_non_token");
+ const costCalculation=decimalToCalculation(providerCostRub);
+ requireCondition(typeof quantityPerRate==="bigint"&&quantityPerRate>0n&&ATOMS_PER_CALCULATION%quantityPerRate===0n,"invalid_denominator");
+ // 5% = 1/20. If that is not an integer micro-RUB rate, stop for a reviewed exact alternative.
+ requireCondition(costCalculation%20n===0n,"markup_precision_unavailable");
+ return Object.freeze({unitKey,quantityPerRate,costCalculation,markupCalculation:costCalculation/20n,currencyCode:"RUB",enabled:false});
+}
+export function quoteNonToken(rate,quantity) {
+ requireCondition(rate&&rate.currencyCode==="RUB"&&typeof rate.quantityPerRate==="bigint"&&rate.quantityPerRate>0n&&ATOMS_PER_CALCULATION%rate.quantityPerRate===0n,"invalid_non_token_rate");
+ const cost=natural(rate.costCalculation),mark=natural(rate.markupCalculation),q=natural(quantity);
+ requireCondition(cost===mark*20n,"invalid_non_token_markup");
+ const scale=ATOMS_PER_CALCULATION/rate.quantityPerRate;
+ const costAtoms=cost*q*scale,markupAtoms=mark*q*scale;
+ return {costAtoms,markupAtoms,totalAtoms:costAtoms+markupAtoms};
 }
