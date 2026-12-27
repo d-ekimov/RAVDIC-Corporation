@@ -8,7 +8,7 @@ CREATE TABLE ravdic_ai_receipt_private.bindings(
  request_id uuid PRIMARY KEY REFERENCES public.ravdic_usage_requests(request_id) ON DELETE RESTRICT,
  provider_namespace text NOT NULL CHECK(provider_namespace='synthetic'),
  expected_route text NOT NULL CHECK(length(expected_route) BETWEEN 1 AND 200),
- contract_version text NOT NULL CHECK(contract_version='fixture-normalized-v1'),
+ contract_version text NOT NULL CHECK(contract_version IN('fixture-normalized-v1','fixture-nontoken-v1')),
  request_digest text NOT NULL CHECK(request_digest ~ '^[0-9a-f]{64}$'),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -28,7 +28,7 @@ CREATE TABLE ravdic_ai_receipt_private.reviews(
  provider_namespace text NOT NULL,
  external_report_id text NOT NULL,
  envelope_digest text,
- reason text NOT NULL CHECK(reason IN('receipt_conflict','cross_request_reuse','multiple_receipts','binding_mismatch','late_unclaimed_receipt','invalid_usage','unbound_native_evidence','provider_cost_mismatch','bound_exceeded','settlement_rejected')),
+ reason text NOT NULL CHECK(reason IN('receipt_conflict','cross_request_reuse','multiple_receipts','binding_mismatch','late_unclaimed_receipt','invalid_usage','unbound_native_evidence','provider_cost_mismatch','bound_exceeded','settlement_rejected','task_mismatch','task_reuse','task_id_changed','task_failed','unit_mismatch')),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE NULLS NOT DISTINCT(request_id,peer_request_id,provider_namespace,external_report_id,envelope_digest,reason)
 );
@@ -42,7 +42,7 @@ RETURNS boolean LANGUAGE plpgsql SET search_path=''
 AS $f$
 DECLARE existing ravdic_ai_receipt_private.bindings%ROWTYPE; svc public.ravdic_billing_services%ROWTYPE;
 BEGIN
- IF p_digest IS NULL OR p_digest !~ '^[0-9a-f]{64}$' OR p_route IS NULL OR p_contract IS DISTINCT FROM 'fixture-normalized-v1' THEN RAISE EXCEPTION 'Invalid fixture binding' USING ERRCODE='22023'; END IF;
+ IF p_digest IS NULL OR p_digest !~ '^[0-9a-f]{64}$' OR p_route IS NULL OR (p_contract IS NULL OR p_contract NOT IN('fixture-normalized-v1','fixture-nontoken-v1')) THEN RAISE EXCEPTION 'Invalid fixture binding' USING ERRCODE='22023'; END IF;
  PERFORM 1 FROM public.ravdic_usage_requests WHERE request_id=p_request FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Request unavailable' USING ERRCODE='22023'; END IF;
  SELECT * INTO existing FROM ravdic_ai_receipt_private.bindings WHERE request_id=p_request;
@@ -83,6 +83,7 @@ BEGIN
   INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,reason) VALUES(p_request,p_namespace,p_external_id,'invalid_usage') ON CONFLICT DO NOTHING;
   RETURN 'review_required';
  END IF;
+ IF p_contract='fixture-normalized-v1' THEN
  IF (SELECT count(*) FROM jsonb_object_keys(p_usage))<>5 THEN
   INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,reason) VALUES(p_request,p_namespace,p_external_id,'invalid_usage') ON CONFLICT DO NOTHING;
   RETURN 'review_required';
@@ -105,6 +106,19 @@ BEGIN
  END IF;
  -- Canonical database-specific v1 encoding; no prompt, answer, secret or client-supplied digest.
  digest:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(jsonb_build_array(p_namespace,p_external_id,p_route,p_contract,i::text,o::text,t::text,cache::text,reasoning::text)::text,'UTF8')),'hex');
+ ELSE
+  -- Synthetic non-token receipt has one exact unit, decimal quantity string, and bound task identity.
+  IF p_contract IS DISTINCT FROM 'fixture-nontoken-v1' OR (SELECT count(*) FROM jsonb_object_keys(p_usage))<>3 OR jsonb_typeof(p_usage->'unit') IS DISTINCT FROM 'string' OR (p_usage->>'unit') NOT IN('image','video_second','character') OR jsonb_typeof(p_usage->'taskId') IS DISTINCT FROM 'string' OR (p_usage->>'taskId') !~ '^[A-Za-z0-9_-]{1,128}$' OR jsonb_typeof(p_usage->'quantity') IS DISTINCT FROM 'string' OR (p_usage->>'quantity') !~ '^[1-9][0-9]{0,18}$' THEN
+   INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,reason) VALUES(p_request,p_namespace,p_external_id,'invalid_usage') ON CONFLICT DO NOTHING;
+   RETURN 'review_required';
+  END IF;
+  v:=(p_usage->>'quantity')::numeric;
+  IF v>9223372036854775807::numeric THEN
+   INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,reason) VALUES(p_request,p_namespace,p_external_id,'invalid_usage') ON CONFLICT DO NOTHING;
+   RETURN 'review_required';
+  END IF;
+  digest:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(jsonb_build_array(p_namespace,p_external_id,p_route,p_contract,p_usage->>'unit',v::text,p_usage->>'taskId')::text,'UTF8')),'hex');
+ END IF;
  -- Request row lock above serializes same-request claims. Receipt advisory lock serializes across requests.
  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('fixture-receipt:'||p_namespace||':'||p_external_id,0));
  SELECT * INTO same_request FROM ravdic_ai_receipt_private.claims WHERE request_id=p_request;
