@@ -68,3 +68,12 @@ test('Turnstile is mounted below the submit button, centered, and compact on nar
 });
 
 test('core support uses independent reviewed release flag, no profile or security expansion',async()=>{const b=guardBridge();b.config={environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,supportEnabled:false};const x=boot({bridge:b});await tick();x.eval('window.RAVDIC_AUTH_UI_CONFIG={reviewedSupportBackend:true}');assert.equal(x.eval('supportReady()'),false);b.config.supportEnabled=true;assert.equal(x.eval('supportReady()'),true);assert.equal(x.eval('avatarReady()'),false);assert.equal(x.eval('emailSecurityReady()'),false);});
+
+test('MFA settings preserve final verified administrator factor and permit ordinary verified removal only at AAL2',async()=>{
+ const x=boot();await tick();const f=x.eval('mfaCanRemove'),normalize=x.eval('totpFactors');
+ const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+ const verified={id:a,status:'verified',factor_type:'totp'},unverified={id:b,status:'unverified',factor_type:'totp'};
+ assert.equal(f([verified],a,true,'aal2'),false);assert.equal(f([verified],a,false,'aal2'),true);assert.equal(f([verified],a,false,'aal1'),false);
+ assert.equal(f([verified,unverified],a,true,'aal2'),false);assert.equal(f([verified,{...unverified,status:'verified'}],a,true,'aal2'),true);assert.equal(f([unverified],b,true,'aal1'),true);
+ assert.equal(f([verified],b,false,'aal2'),false);assert.equal(normalize({all:[verified,unverified,{id:'bad',status:'verified'}]}).length,2);
+});
