@@ -301,3 +301,5 @@ test('bonus grant must bind one selected target, reviewed currency, positive exa
  await c.bonusDetails(target,'A');const h2=c.prepareBonus(base,'A');c.invalidate();assert.equal((await c.confirmBonus(h2,'A')).state,'stale');
  const off=controller(m);assert.equal((await off.bonusTargets(0,'A')).state,'unavailable');
 });
+
+test('staff classification only includes support-only admin permission; owner and mixed roles stay general',()=>{const {supportOnly}=require('../admin/access.js');assert.equal(supportOnly(new Set(['support.manage','support.create','profile.manage_own'])),true);assert.equal(supportOnly(new Set(['support.manage','roles.manage'])),false);assert.equal(supportOnly(new Set(['products.use'])),false);});

@@ -11,6 +11,7 @@
     'finance.payments_read','finance.pricing_manage','finance.refunds_manage',
     'finance.reports_read','finance.wallets_read'
   ]);
+  const supportOnly=keys=>keys instanceof Set&&keys.has('support.manage')&&![...keys].some(k=>k!=='support.manage'&&adminKeys.has(k));
   const readers = Object.freeze({
     users: { permission: 'users.read', rpc: 'ravdic_get_users', fields: ['display_name','user_id','email','assigned_roles','email_verified'] },
     audit: { permission: 'audit.read', rpc: 'ravdic_get_audit_log', fields: ['created_at','actor_user_id','action_key','event_status'] }
@@ -382,5 +383,5 @@
 
     return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,overviewRead};
   }
-  return Object.freeze({controller,check,cmsSites,cmsParams});
+  return Object.freeze({controller,check,cmsSites,cmsParams,supportOnly});
 });

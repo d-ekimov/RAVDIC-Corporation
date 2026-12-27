@@ -7,6 +7,7 @@
     const route = path => new URL(path, root).href;
     const adminPermissions = new Set(['audit.read','users.read','roles.manage','products.access_manage','products.manage','news.publish','support.manage','developer.tools','diagnostics.read','finance.adjustments_manage','finance.currencies_manage','finance.ledger_read','finance.payments_read','finance.pricing_manage','finance.refunds_manage','finance.reports_read','finance.wallets_read']);
     const hasAdminAccess = () => [...permissions].some(p => adminPermissions.has(p));
+    const supportOnly = () => permissions.has('support.manage') && ![...permissions].some(p => p!=='support.manage' && adminPermissions.has(p));
 
     function openAuth() {
         try {
@@ -93,7 +94,8 @@
             [label('Мои продукты','My products'),'account/products/'],
             [label('Настройки','Settings'),'account/settings/']
         ];
-        if (hasAdminAccess()) entries.push([label('Административная панель','Administration'),'admin/']);
+        if(api?.config?.staffConsoleEnabled===true&&supportOnly())entries.push([label('Рабочий кабинет поддержки','Support staff workspace'),'support-staff/']);
+        else if (hasAdminAccess()) entries.push([label('Административная панель','Administration'),'admin/']);
         for (const [title,path] of entries) menu.append(makeLink(title,path));
         const logout = document.createElement('button');
         logout.type='button'; logout.textContent=label('Выход','Sign out');
@@ -142,7 +144,7 @@
     async function loadApi() {
         if (!window.RAVDICCloud) {
             await new Promise((resolve,reject) => {
-                const s = document.createElement('script'); s.src=route('shared/ravdic-cloud.js?v=cms1');
+                const s = document.createElement('script'); s.src=route('shared/ravdic-cloud.js?v=staff1');
                 s.addEventListener('load',resolve,{once:true}); s.addEventListener('error',reject,{once:true}); document.head.append(s);
             });
         }
