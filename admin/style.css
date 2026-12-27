@@ -51,3 +51,8 @@
 .role-editor{display:grid;gap:14px;min-width:0}.role-editor p{margin:0;overflow-wrap:anywhere}.role-confirm[hidden]{display:none}.role-confirm{border-color:#b08acf}
 
 #product-date-field[hidden],#product-confirm-panel[hidden]{display:none}
+
+#quality-panel p{overflow-wrap:anywhere;white-space:pre-wrap}#quality-history article{margin:12px 0}
+#quality-panel[hidden],#quality-details[hidden],#quality-form[hidden],#quality-confirm-panel[hidden]{display:none!important}
+
+#support-thread[hidden]{display:none!important}#support-thread p{white-space:pre-wrap;overflow-wrap:anywhere}#support-thread article{margin:12px 0}

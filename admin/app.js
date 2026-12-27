@@ -5,6 +5,8 @@ let access={state:'checking',user:null,keys:new Set()}, authController=null, gen
 const VERIFIED_BACKEND=true;
 const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
+const QUALITY_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportQualityEnabled===true;
+const MESSAGES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportMessagesEnabled===true;
 const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
 const PRODUCT_MANAGEMENT_VERIFIED=window.RAVDICCloud?.config?.productAccessEnabled===true;
 const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
@@ -104,7 +106,7 @@ async function changeCms(action){
  cms.form.article_id=r.article_id;cms.form.revision=r.revision;cms.published=r.publish_at;cms.dirty=false;cms.preview=false;cms.page=0;cms.message='ok';render();await loadCms(false,null,r.article_id);
 }
 
-const supportInitial=()=>({rows:[],selected:null,filter:null,page:0,next:false,busy:false,uncertain:false,message:'',reply:'',newStatus:'in_progress'});
+const supportInitial=()=>({rows:[],selected:null,filter:null,page:0,next:false,busy:false,uncertain:false,message:'',reply:'',newStatus:'in_progress',quality:null,qualityPage:0,qualityScore:'',qualityNote:'',qualityReady:false,qualityMessage:'',thread:[],threadPage:0,threadNext:false,threadMessage:''});
 let support=supportInitial();
 function supportCanUse(){return !suspended&&access.state==='authorized'&&access.keys.has('support.manage')}
 function supportLive(){return supportCanUse()&&SUPPORT_BACKEND_VERIFIED&&Boolean(authController)}
@@ -113,7 +115,7 @@ function supportMsg(code){
  return t(...(labels[code]||labels.unavailable));
 }
 const supportStatusLabel=status=>({open:t('Открыто','Open'),in_progress:t('В работе','In progress'),resolved:t('Решено','Resolved')})[status]||'-';
-function selectSupport(row){support.selected=row||null;support.reply='';support.newStatus=row?.status==='resolved'?'resolved':'in_progress';support.uncertain=false}
+function selectSupport(row){support.selected=row||null;support.reply='';support.newStatus=row?.status==='resolved'?'resolved':'in_progress';support.uncertain=false;support.quality=null;support.qualityPage=0;support.qualityScore='';support.qualityNote='';support.qualityReady=false;support.qualityMessage='';support.thread=[];support.threadPage=0;support.threadNext=false;support.threadMessage=''}
 function bindSupport(){
  const status=$('support-status');if(!status)return;
  status.textContent=supportMsg(!supportCanUse()?'denied':support.busy?'busy':support.message||(!SUPPORT_BACKEND_VERIFIED?'off':'ok'));
@@ -124,7 +126,7 @@ function bindSupport(){
  $('support-next').disabled=!live||!support.next;$('support-next').onclick=()=>{support.page++;return loadSupport()};
  const list=$('support-tickets');list.replaceChildren();const blank=document.createElement('option');blank.value='';blank.textContent=support.rows.length?t('Выберите обращение','Select ticket'):t('Нет обращений','No tickets');list.append(blank);
  for(const row of support.rows){const opt=document.createElement('option');opt.value=row.ticket_id;opt.textContent=(typeof row.subject==='string'?row.subject:row.ticket_id)+' · '+supportStatusLabel(row.status);list.append(opt)}
- list.value=support.selected?.ticket_id||'';list.disabled=!live||support.uncertain;list.onchange=()=>{selectSupport(support.rows.find(row=>row.ticket_id===list.value));support.message='';render()};
+ list.value=support.selected?.ticket_id||'';list.disabled=!live||support.uncertain;list.onchange=()=>{selectSupport(support.rows.find(row=>row.ticket_id===list.value));support.message='';render();if(MESSAGES_BACKEND_VERIFIED)void loadSupportThread()};
  const row=support.selected;
  $('support-ticket').hidden=!row;
  $('support-subject').textContent=row?.subject||'';
@@ -134,7 +136,87 @@ function bindSupport(){
  $('support-new-status').value=support.newStatus;$('support-new-status').disabled=!editable;$('support-new-status').onchange=e=>{support.newStatus=e.target.value};
  $('support-reply').value=support.reply;$('support-reply').disabled=!editable;$('support-reply').oninput=e=>{support.reply=e.target.value};
  $('support-save').disabled=!editable;$('support-save').onclick=()=>updateSupport();
+ bindSupportThread();bindQuality();
 }
+
+
+function bindSupportThread(){
+ const sec=$('support-thread');if(!sec)return;
+ const allowed=MESSAGES_BACKEND_VERIFIED&&supportLive()&&Boolean(support.selected);sec.hidden=!allowed;if(!allowed)return;
+ $('support-thread-status').textContent=support.threadMessage||t('Сообщения сохраняются по порядку, без редактирования.','Messages are stored in order without edits.');
+ const rows=$('support-thread-rows');rows.replaceChildren();
+ for(const h of support.thread){const card=document.createElement('article');card.className='cms-block';const meta=document.createElement('p'),body=document.createElement('p');meta.className='muted';meta.textContent=(h.sender==='staff'?t('Поддержка','Support'):t('Пользователь','User'))+(h.actor_name?' · '+h.actor_name:'')+(h.actor_id?' · '+h.actor_id:'')+' · '+h.sent_at;body.textContent=h.body;body.style.whiteSpace='pre-wrap';card.append(meta,body);rows.append(card)}
+ const live=!support.busy;$('support-thread-reload').disabled=!live;$('support-thread-reload').onclick=()=>loadSupportThread();
+ $('support-thread-prev').disabled=!live||support.threadPage===0;$('support-thread-prev').onclick=()=>{support.threadPage--;return loadSupportThread()};
+ $('support-thread-next').disabled=!live||!support.threadNext;$('support-thread-next').onclick=()=>{support.threadPage++;return loadSupportThread()};
+}
+async function loadSupportThread(){
+ if(!MESSAGES_BACKEND_VERIFIED||!supportLive()||support.busy||!support.selected||route()!=='support')return;
+ const mark=++generation,who=access.user.id,ticket=support.selected.ticket_id;
+ support.busy=true;support.threadMessage=t('Загрузка…','Loading…');render();
+ const r=await authController.supportMessages(ticket,support.threadPage,who);
+ if(suspended||mark!==generation||route()!=='support'||access.user?.id!==who||support.selected?.ticket_id!==ticket)return;
+ support.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ support.thread=r.state==='ok'?r.rows:[];support.threadNext=r.state==='ok'&&r.hasNext;support.threadMessage=r.state==='ok'?(r.rows.length?'':t('Новых сообщений нет.','No additional messages.')):supportMsg(r.state);render();
+}
+
+function qualityCanView(){return QUALITY_BACKEND_VERIFIED&&supportLive()&&access.keys.has('roles.manage')}
+function qualityCanUse(){return qualityCanView()&&support.selected?.status==='resolved'}
+function bindQuality(){
+ const panel=$('quality-panel');if(!panel)return;
+ const allowed=qualityCanView();panel.hidden=!allowed;
+ if(!allowed)return;
+ if(!qualityCanUse()){$('quality-status').textContent=t('Выберите закрытое обращение в списке выше.','Select a resolved ticket from the list above.');$('quality-load').disabled=true;$('quality-details').hidden=true;return;}
+ const x=support.quality,live=!support.busy&&!support.uncertain;
+ $('quality-status').textContent=support.qualityMessage;
+ $('quality-load').disabled=!live;$('quality-load').onclick=()=>{support.qualityPage=0;return loadQuality()};
+ $('quality-details').hidden=!x;if(!x)return;
+ $('quality-resolver').textContent=t('Закрыл обращение: ','Resolved by: ')+(x.resolver_name?x.resolver_name+' · ':'')+(x.resolver_id||t('Не установлен','Unknown'));
+ $('quality-date').textContent=t('Дата закрытия: ','Resolved at: ')+x.resolved_at;
+ $('quality-history-count').textContent=x.total?t('Записей: ','Records: ')+x.total:t('История изменений не была записана. Текст итогового ответа выше.','No change history recorded. Final reply shown above.');
+ const hist=$('quality-history');hist.replaceChildren();
+ for(const h of x.history){
+  const card=document.createElement('article');card.className='cms-block';
+  const lines=[(h.actor_name?h.actor_name+' · ':'')+(h.actor_id||t('Не установлен','Unknown'))+' · '+h.occurred_at,supportStatusLabel(h.old_status)+' → '+supportStatusLabel(h.new_status),t('Первый ответ на тот момент: ','First reply at that time: ')+(h.reply||'—')];
+  for(const value of lines){const p=document.createElement('p');p.style.whiteSpace='pre-wrap';p.style.overflowWrap='anywhere';p.textContent=value;card.append(p)}hist.append(card);
+ }
+ $('quality-prev').disabled=!live||support.qualityPage===0;$('quality-prev').onclick=()=>{support.qualityPage--;return loadQuality()};
+ $('quality-next').disabled=!live||(support.qualityPage+1)*25>=x.total;$('quality-next').onclick=()=>{support.qualityPage++;return loadQuality()};
+ $('quality-existing').textContent=x.evaluation?t('Оценка: ','Rating: ')+x.evaluation.score+'/5 · '+x.evaluation.reviewed_at+(x.evaluation.note?' · '+x.evaluation.note:''):'';
+ $('quality-form').hidden=Boolean(x.evaluation);if(x.evaluation)return;
+ const score=$('quality-score'),note=$('quality-note');score.value=support.qualityScore;note.value=support.qualityNote;
+ score.disabled=note.disabled=!live||support.qualityReady;
+ const update=()=>{$('quality-prepare').disabled=!live||!support.qualityScore||support.qualityReady};
+ score.onchange=()=>{support.qualityScore=score.value;update()};note.oninput=()=>{support.qualityNote=note.value};update();
+ $('quality-prepare').onclick=()=>{if(!live||!support.qualityScore)return;support.qualityReady=true;render()};
+ $('quality-confirm-panel').hidden=!support.qualityReady;
+ $('quality-confirm-text').textContent=t('Подтвердите оценку: ','Confirm rating: ')+support.qualityScore+'/5 '+support.qualityNote;
+ $('quality-confirm').disabled=!live||!support.qualityReady;$('quality-confirm').onclick=()=>rateQuality();
+ $('quality-cancel').disabled=!live;$('quality-cancel').onclick=()=>{support.qualityReady=false;render()};
+}
+async function loadQuality(){
+ if(!qualityCanUse()||support.busy||route()!=='support')return;
+ const mark=++generation,who=access.user.id,ticket=support.selected.ticket_id;
+ support.busy=true;support.qualityReady=false;support.qualityMessage=t('Загрузка…','Loading…');render();
+ const r=await authController.supportQualityRead(ticket,support.qualityPage,who);
+ if(suspended||mark!==generation||route()!=='support'||access.user?.id!==who||support.selected?.ticket_id!==ticket)return;
+ support.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ support.quality=r.state==='ok'?r.data:null;support.qualityMessage=r.state==='ok'?'':supportMsg(r.state);render();
+}
+async function rateQuality(){
+ if(!qualityCanUse()||support.busy||support.uncertain||!support.qualityReady||!support.quality||support.quality.evaluation)return;
+ const mark=++generation,who=access.user.id,ticket=support.selected.ticket_id,score=Number(support.qualityScore),note=support.qualityNote;
+ support.busy=true;support.qualityReady=false;render();
+ const r=await authController.supportQualityRate(ticket,score,note,who);
+ if(suspended||mark!==generation||route()!=='support'||access.user?.id!==who||support.selected?.ticket_id!==ticket)return;
+ support.busy=false;support.quality=null;support.qualityScore='';support.qualityNote='';
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){support.qualityMessage=supportMsg(r.state);render();return}
+ await loadQuality();
+}
+
 async function loadSupport(preserveMessage=''){
  if(!supportLive()||support.busy||route()!=='support')return;
  const mark=++generation, who=access.user.id, selected=support.selected?.ticket_id;
@@ -144,7 +226,7 @@ async function loadSupport(preserveMessage=''){
  support.busy=false;
  if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
  if(r.state!=='ok'){support.message=r.state;support.rows=[];selectSupport(null);render();return}
- support.rows=r.rows;support.next=r.hasNext;selectSupport(r.rows.find(row=>row.ticket_id===selected));support.message=preserveMessage||'ok';render();
+ support.rows=r.rows;support.next=r.hasNext;selectSupport(r.rows.find(row=>row.ticket_id===selected));support.message=preserveMessage||'ok';render();if(MESSAGES_BACKEND_VERIFIED&&support.selected)await loadSupportThread();
 }
 async function updateSupport(){
  const row=support.selected;if(!supportLive()||support.busy||support.uncertain||route()!=='support'||!row||row.status==='resolved')return;
@@ -378,7 +460,7 @@ async function refresh(reloadRows=true){
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    access=next;render();if(access.state==='authorized'&&reloadRows!==false)loadRows();

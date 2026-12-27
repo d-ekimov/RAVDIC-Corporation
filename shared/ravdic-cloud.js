@@ -9,7 +9,7 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
     // Public Turnstile site key only. Google and existing-account login are approved; shared signup policy is unchanged.
     authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:true}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'
@@ -118,7 +118,7 @@
     if(route==='/auth/v1/token')return [...url.searchParams.keys()].join(',')==='grant_type'&&['password','pkce','refresh_token'].includes(url.searchParams.get('grant_type'));
     if(route==='/auth/v1/logout')return url.search==='?scope=local';
     if(/^\/auth\/v1\/factors\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:challenge|verify)$/i.test(route))return !url.search;
-    return !url.search&&(new Set(['/rest/v1/rpc/ravdic_get_my_permissions','/rest/v1/rpc/ravdic_get_users','/rest/v1/rpc/ravdic_get_audit_log']).has(route)||(config.cmsEnabled===true&&new Set(['/rest/v1/rpc/ravdic_cms_admin_read','/rest/v1/rpc/ravdic_cms_change']).has(route))||(config.supportEnabled===true&&new Set(['/rest/v1/rpc/ravdic_create_support_ticket','/rest/v1/rpc/ravdic_get_my_support_tickets','/rest/v1/rpc/ravdic_get_support_tickets','/rest/v1/rpc/ravdic_update_support_ticket']).has(route))||(config.overviewEnabled===true&&new Set(['/rest/v1/rpc/ravdic_admin_user_overview','/rest/v1/rpc/ravdic_admin_product_access_overview']).has(route))||(config.rolesEnabled===true&&new Set(['/rest/v1/rpc/ravdic_assign_role','/rest/v1/rpc/ravdic_revoke_role']).has(route))||(config.productAccessEnabled===true&&new Set(['/rest/v1/rpc/ravdic_admin_product_access_details','/rest/v1/rpc/ravdic_admin_product_access_change']).has(route)));
+    return !url.search&&(new Set(['/rest/v1/rpc/ravdic_get_my_permissions','/rest/v1/rpc/ravdic_get_users','/rest/v1/rpc/ravdic_get_audit_log']).has(route)||(config.cmsEnabled===true&&new Set(['/rest/v1/rpc/ravdic_cms_admin_read','/rest/v1/rpc/ravdic_cms_change']).has(route))||(config.supportEnabled===true&&new Set(['/rest/v1/rpc/ravdic_create_support_ticket','/rest/v1/rpc/ravdic_get_my_support_tickets','/rest/v1/rpc/ravdic_get_support_tickets','/rest/v1/rpc/ravdic_update_support_ticket']).has(route))||(config.overviewEnabled===true&&new Set(['/rest/v1/rpc/ravdic_admin_user_overview','/rest/v1/rpc/ravdic_admin_product_access_overview']).has(route))||(config.rolesEnabled===true&&new Set(['/rest/v1/rpc/ravdic_assign_role','/rest/v1/rpc/ravdic_revoke_role']).has(route))||(config.productAccessEnabled===true&&new Set(['/rest/v1/rpc/ravdic_admin_product_access_details','/rest/v1/rpc/ravdic_admin_product_access_change']).has(route))||(config.supportQualityEnabled===true&&new Set(['/rest/v1/rpc/ravdic_admin_support_quality_read','/rest/v1/rpc/ravdic_admin_support_quality_rate']).has(route))||(config.supportMessagesEnabled===true&&new Set(['/rest/v1/rpc/ravdic_get_my_support_messages','/rest/v1/rpc/ravdic_get_support_messages','/rest/v1/rpc/ravdic_append_my_support_message']).has(route)));
   }
   function guardFetch(gen){
     const fetcher=env.fetch||globalThis.fetch;
@@ -134,7 +134,7 @@
       const storageWrite=!readMethod(method)&&route.startsWith('/storage/v1/');
       const profileWrite=!readMethod(method)&&route.startsWith('/rest/v1/ravdic_profiles');
       const authWrite=sensitive(route,method);
-      const guardedRpcWrites=new Set(['ravdic_cms_change','ravdic_create_support_ticket','ravdic_update_support_ticket','ravdic_assign_role','ravdic_revoke_role','ravdic_admin_product_access_change'].map(name=>'/rest/v1/rpc/'+name)),rpcWrite=guardedRpcWrites.has(route);
+      const guardedRpcWrites=new Set(['ravdic_cms_change','ravdic_create_support_ticket','ravdic_update_support_ticket','ravdic_assign_role','ravdic_revoke_role','ravdic_admin_product_access_change','ravdic_admin_support_quality_rate','ravdic_append_my_support_message'].map(name=>'/rest/v1/rpc/'+name)),rpcWrite=guardedRpcWrites.has(route);
       const disabledAdminWrites=new Set(['ravdic_grant_product_access','ravdic_restrict_product_access',...(config.rolesEnabled===true?[]:['ravdic_assign_role','ravdic_revoke_role'])].map(name=>'/rest/v1/rpc/'+name));
       if(disabledAdminWrites.has(route))throw safeError('admin mutation unavailable');
       if(authWrite||storageWrite||profileWrite||rpcWrite){

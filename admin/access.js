@@ -145,6 +145,34 @@
       }finally{supportBusy=false;}
     }
 
+
+
+    async function supportMessages(ticket,page,actor){
+      if(!uuid(ticket)||!Number.isInteger(page)||page<0||page>4000)return {state:'invalid'};
+      const r=await scopedCall(options.verifiedSupportMessagesBackend===true,'support.manage','ravdic_get_support_messages',{p_ticket_id:ticket,p_limit:25,p_offset:page*25},actor,false);
+      if(r.state!=='ok')return r;
+      if(!Array.isArray(r.data)||r.data.length>25||r.data.some(x=>!x||!uuid(x.message_id)||!['user','staff'].includes(x.sender)||typeof x.body!=='string'||x.body.length>4000||!supportTimestamp(x.sent_at)||x.actor_id!==null&&!uuid(x.actor_id)||x.actor_name!==null&&typeof x.actor_name!=='string'))return {state:'unavailable'};
+      return {state:'ok',rows:r.data,hasNext:r.data.length===25};
+    }
+    const allowQuality=options.verifiedSupportQualityBackend===true;
+    let qualityTicket=null,qualityVersion=-1,qualityBusy=false;
+    async function supportQualityRead(ticket,page,actor){
+      qualityTicket=null;qualityVersion=-1;
+      if(!uuid(ticket)||!Number.isInteger(page)||page<0||page>4000)return {state:'invalid'};
+      const marker=version;
+      const r=await scopedCall(allowQuality,'roles.manage','ravdic_admin_support_quality_read',{p_ticket_id:ticket,p_limit:25,p_offset:page*25},actor,false);
+      if(r.state!=='ok')return r;
+      const x=r.data;
+      if(marker!==version||!x||x.ticket_id!==ticket||!supportTimestamp(x.resolved_at)||x.resolver_id!==null&&!uuid(x.resolver_id)||x.resolver_name!==null&&typeof x.resolver_name!=='string'||!Number.isSafeInteger(x.total)||x.total<0||!Array.isArray(x.history)||x.history.length>25||x.history.some(h=>!h||!uuid(h.event_id)||h.actor_id!==null&&!uuid(h.actor_id)||h.actor_name!==null&&typeof h.actor_name!=='string'||!supportTimestamp(h.occurred_at)||!supportStates.includes(h.old_status)||!supportStates.includes(h.new_status)||h.reply!==null&&typeof h.reply!=='string'||h.previous_reply!==null&&typeof h.previous_reply!=='string')||x.evaluation!==null&&(!x.evaluation||!Number.isInteger(x.evaluation.score)||x.evaluation.score<1||x.evaluation.score>5||!supportTimestamp(x.evaluation.reviewed_at)||x.evaluation.note!==null&&typeof x.evaluation.note!=='string'))return {state:'unavailable'};
+      if(x.evaluation===null){qualityTicket=ticket;qualityVersion=marker;}
+      return {state:'ok',data:x};
+    }
+    async function supportQualityRate(ticket,score,note,actor){
+      if(!allowQuality||qualityBusy||qualityTicket!==ticket||qualityVersion!==version||!uuid(ticket)||!Number.isInteger(score)||score<1||score>5||typeof note!=='string'||note.length>1000)return {state:'invalid'};
+      qualityTicket=null;qualityVersion=-1;qualityBusy=true;
+      try{const r=await scopedCall(true,'roles.manage','ravdic_admin_support_quality_rate',{p_ticket_id:ticket,p_score:score,p_note:note.trim()||null},actor,true);
+      if(r.state!=='ok')return r;return r.data===true?{state:'ok'}:{state:'uncertain'};}finally{qualityBusy=false;}
+    }
     const allowRoles=options.verifiedRoleBackend===true;
     const allowProducts=options.verifiedProductBackend===true;
     const allowProductAccess=options.verifiedProductAccessBackend===true;
@@ -275,7 +303,7 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams});
 });
