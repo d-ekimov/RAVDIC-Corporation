@@ -9,7 +9,7 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,profileTextEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
     // Public Turnstile site key only. Google and existing-account login are approved; shared signup policy is unchanged.
     authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:true}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'
@@ -108,12 +108,25 @@
     // PostgREST exact equality, including PostgreSQL timestamp with offset/microseconds.
     return /^eq\.\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(params.get('updated_at'));
   }
+
+  function validProfileTextBody(init,input){
+    // Production release accepts only the five reviewed own-profile fields.
+    const raw=init?.body;if(typeof raw!=='string'||raw.length>5000)return false;
+    let x;try{x=JSON.parse(raw)}catch{return false}
+    const keys=['display_name','username','bio','language','timezone'];
+    const len=v=>Array.from(v).length;
+    return x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k))&&
+      typeof x.display_name==='string'&&len(x.display_name.trim())>=1&&len(x.display_name.trim())<=80&&
+      (x.username===null||typeof x.username==='string'&&/^[a-z0-9_]{3,24}$/.test(x.username))&&
+      typeof x.bio==='string'&&len(x.bio)<=500&&['ru','en'].includes(x.language)&&typeof x.timezone==='string'&&len(x.timezone)>=1&&len(x.timezone)<=100;
+  }
   // First reviewed release is intentionally limited to existing-account authentication and reads.
   // This is a client-side safety belt; the database must still enforce authorization.
   function coreRouteAllowed(method,url,route){
     if(route!==url.pathname||url.hash)return false;
     const reads=new Set(['/auth/v1/user','/auth/v1/factors','/rest/v1/ravdic_profiles','/rest/v1/ravdic_user_products','/rest/v1/ravdic_wallets','/rest/v1/ravdic_wallet_ledger']);
     if(readMethod(method))return reads.has(route)||(config.cmsEnabled===true&&route==='/rest/v1/ravdic_cms_publications');
+    if(method==='PATCH'&&config.profileTextEnabled===true&&route==='/rest/v1/ravdic_profiles')return true;
     if(method!=='POST')return false;
     if(route==='/auth/v1/token')return [...url.searchParams.keys()].join(',')==='grant_type'&&['password','pkce','refresh_token'].includes(url.searchParams.get('grant_type'));
     if(route==='/auth/v1/logout')return url.search==='?scope=local';
@@ -145,7 +158,7 @@
         if(!activeMutation||!token||activeMutation.gen!==gen||activeMutation.epoch!==authEpoch||Date.now()>=activeMutation.expires||h.get('authorization')!=='Bearer '+token||saved?.access_token!==token||saved?.user?.id!==activeMutation.owner)
           throw safeError('session mutation blocked');
         if(storageWrite&&!validAvatarWrite(url,raw,method,h,activeMutation.owner))throw safeError('storage mutation blocked');
-        if(profileWrite&&!validProfileWrite(url,raw,method,activeMutation.owner))throw safeError('profile mutation blocked');
+        if(profileWrite&&(!validProfileWrite(url,raw,method,activeMutation.owner)||(config.liveEnabled&&(!config.profileTextEnabled||!validProfileTextBody(init,input)))))throw safeError('profile mutation blocked');
       }
       return fetcher.call(env,input,init);
     };
