@@ -3,3 +3,7 @@
 .profile-avatar{display:block;width:96px;height:96px;max-width:100%;object-fit:cover;border-radius:16px;margin:8px 0}
 
 .field textarea{display:block;width:100%;min-width:0;min-height:96px;resize:vertical;border:1px solid #c4add366;border-radius:12px;background:#ffffff0a;color:white;font:inherit;padding:12px 13px}
+
+/* Keep the Turnstile frame centered, separate from the primary action. */
+.auth-captcha{display:flex;justify-content:center;align-items:center;width:100%;min-width:0;margin:18px 0 6px}
+@media(max-width:390px){.auth-card{padding-inline:16px}}

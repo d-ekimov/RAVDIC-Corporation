@@ -56,3 +56,13 @@ test('core release hides registration/recovery and refuses direct routes without
  const before=inits;await assert.rejects(x.eval('saveProfile')({},x.eval('epoch'),{},'stamp'));assert.equal(inits,before);
  bridge.config.authUi=Object.freeze({turnstileSiteKey:'synthetic-site-key',googleEnabled:false});x.eval('window.RAVDIC_AUTH_UI_CONFIG={reviewedPublicAvatar:true,reviewedEmailSecurity:true,crossDeviceEmailVerified:true,reviewedSupportBackend:true}');x.eval('window.RAVDIC_AUTH_UI_CONFIG.googleEnabled=true');assert.equal(x.eval('config().googleEnabled'),false);assert.equal(x.eval('config().turnstileSiteKey'),'synthetic-site-key');assert.equal(x.eval('avatarReady()'),false);assert.equal(x.eval('emailSecurityReady()'),false);assert.equal(x.eval('supportReady()'),false);
 });
+
+test('Turnstile is mounted below the submit button, centered, and compact on narrow forms',async()=>{
+ const x=boot();await tick();
+ const css=fs.readFileSync('auth/assets/ui.css','utf8');
+ assert.match(css,/\.auth-captcha\{[^}]*display:flex;justify-content:center;[^}]*margin:18px 0 6px/);
+ for(const [width,expected] of [[420,'normal'],[300,'normal'],[299,'compact'],[254,'compact']]){
+  const result=x.eval(`(()=>{let mounted,params;window.RAVDIC_AUTH_UI_CONFIG={turnstileSiteKey:'synthetic-layout-key'};document.createElement=()=>({clientWidth:${width}});window.turnstile={render:(box,options)=>{params={box,options};return 1;}};const feedback={};const form={querySelector:s=>s==='.feedback'?feedback:null,insertBefore:(box,target)=>{mounted={box,target}}};mountCaptcha(form,epoch);return {className:mounted.box.className,beforeFeedback:mounted.target===feedback,width:params.box.clientWidth,size:params.options.size,key:params.options.sitekey,callback:typeof params.options.callback};})()`);
+  assert.equal(result.className,'auth-captcha');assert.equal(result.beforeFeedback,true);assert.equal(result.width,width);assert.equal(result.size,expected);assert.equal(result.key,'synthetic-layout-key');assert.equal(result.callback,'function');
+ }
+});
