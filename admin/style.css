@@ -56,3 +56,5 @@
 #quality-panel[hidden],#quality-details[hidden],#quality-form[hidden],#quality-confirm-panel[hidden]{display:none!important}
 
 #support-thread[hidden]{display:none!important}#support-thread p{white-space:pre-wrap;overflow-wrap:anywhere}#support-thread article{margin:12px 0}
+
+#bonus-confirm-panel[hidden]{display:none!important}#bonus-confirm-panel p,#bonus-receipt{overflow-wrap:anywhere;white-space:pre-wrap}

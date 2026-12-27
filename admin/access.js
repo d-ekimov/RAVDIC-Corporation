@@ -284,6 +284,54 @@
         return {state:'ok',changed:r.data};
       }finally{productBusy=false}
     }
+
+    const allowBonus=options.verifiedBonusBackend===true;
+    let bonusTargetsMap=new Map(),bonusActor=null,bonusMarker=-1,bonusTarget=null,bonusRows=new Map(),bonusBusy=false;
+    const bonusConfirmations=new WeakMap();
+    const bonusAmount=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value)&&BigInt(value)<=9223372036854775807n;
+    async function bonusTargets(page,actor){
+      bonusTargetsMap.clear();bonusActor=null;bonusTarget=null;bonusRows.clear();bonusMarker=-1;
+      if(!allowBonus||!Number.isInteger(page)||page<0||page>199)return {state:'unavailable'};
+      const marker=version,auth=await check(cloud);
+      if(marker!==version||auth.state!=='authorized'||auth.user.id!==actor||!auth.keys.has('finance.adjustments_manage')||!auth.keys.has('finance.wallets_read')||!auth.keys.has('users.read'))return {state:'forbidden'};
+      const r=await scopedCall(true,'users.read','ravdic_get_users',{p_limit:50,p_offset:page*50},actor,false);
+      if(r.state!=='ok')return r;
+      if(marker!==version||!Array.isArray(r.data)||r.data.length>50)return {state:'stale'};
+      const rows=r.data.filter(row=>safeRoleRow(row,actor)).map(row=>({user_id:row.user_id,display_name:typeof row.display_name==='string'?row.display_name:'',email:typeof row.email==='string'?row.email:''}));
+      bonusTargetsMap=new Map(rows.map(row=>[row.user_id,row]));bonusActor=actor;bonusMarker=marker;
+      return {state:'ok',rows,hasNext:r.data.length===50};
+    }
+    async function bonusDetails(user,actor){
+      bonusTarget=null;bonusRows.clear();
+      if(!allowBonus||bonusActor!==actor||bonusMarker!==version||!bonusTargetsMap.has(user))return {state:'invalid'};
+      const marker=version;
+      const r=await scopedCall(true,'finance.wallets_read','ravdic_admin_bonus_read',{p_user:user},actor,false);
+      if(r.state!=='ok')return r;
+      if(marker!==version||!Array.isArray(r.data)||r.data.length>100||r.data.some(x=>!x||typeof x.currency_code!=='string'||!/^[A-Z]{3}$/.test(x.currency_code)||!Number.isInteger(x.minor_units)||x.minor_units<0||x.minor_units>4||!['bonus_minor','bonus_reserved_minor','cash_minor','cash_reserved_minor'].every(k=>bonusAmount(x[k]))))return {state:'unavailable'};
+      if(new Set(r.data.map(x=>x.currency_code)).size!==r.data.length)return {state:'unavailable'};
+      bonusTarget=user;bonusRows=new Map(r.data.map(row=>[row.currency_code,row]));return {state:'ok',rows:r.data};
+    }
+    function prepareBonus(input,actor){
+      if(!allowBonus||bonusActor!==actor||bonusMarker!==version||!input||input.user_id!==bonusTarget||!bonusTargetsMap.has(input.user_id))return null;
+      const currency=bonusRows.get(input.currency_code);
+      if(!currency||!bonusAmount(input.amount_minor)||input.amount_minor==='0'||typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500||!uuid(input.request_id))return null;
+      const handle=Object.freeze(Object.create(null)),args={p_user:input.user_id,p_currency:input.currency_code,p_amount_minor:input.amount_minor,p_request:input.request_id,p_reason:input.reason.trim()};
+      bonusConfirmations.set(handle,{actor,marker:version,expires:Date.now()+60000,args});return handle;
+    }
+    async function confirmBonus(handle,actor){
+      if(!allowBonus||bonusBusy)return {state:'unavailable'};
+      const info=bonusConfirmations.get(handle);if(!info)return {state:'invalid'};bonusConfirmations.delete(handle);
+      if(info.actor!==actor||info.marker!==version||Date.now()>=info.expires||bonusTarget!==info.args.p_user)return {state:'stale'};
+      bonusBusy=true;try{
+        const r=await scopedCall(true,'finance.adjustments_manage','ravdic_admin_bonus_grant',info.args,actor,true);
+        bonusTarget=null;bonusRows.clear();
+        if(r.state!=='ok')return r;
+        const x=r.data;
+        if(!x||!uuid(x.adjustment_id)||x.currency_code!==info.args.p_currency||x.amount_minor!==info.args.p_amount_minor||!bonusAmount(x.bonus_after_minor)||typeof x.already_applied!=='boolean')return {state:'uncertain'};
+        return {state:'ok',receipt:x};
+      }finally{bonusBusy=false}
+    }
+
     async function overviewRead(kind,page,expectedUser){
       const enable=options.verifiedOverviewBackend===true;
       if(!['users','products'].includes(kind)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
@@ -303,7 +351,7 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams});
 });

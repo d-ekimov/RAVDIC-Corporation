@@ -7,6 +7,7 @@ const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
 const QUALITY_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportQualityEnabled===true;
 const MESSAGES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportMessagesEnabled===true;
+const BONUS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.bonusEnabled===true;
 const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
 const PRODUCT_MANAGEMENT_VERIFIED=window.RAVDICCloud?.config?.productAccessEnabled===true;
 const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
@@ -21,7 +22,7 @@ const copy={
 const entry=new URL('../auth/login/',document.currentScript.src);
 function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new URL('./',document.currentScript?.src||location.href).href);return out.href;}
 function route(){let id=location.hash.slice(1);return sections.some(s=>s[0]===id)?id:'home';}
-function statusNotice(){const label=access.state==='authorized'&&PRODUCT_MANAGEMENT_VERIFIED?t('Доступ подтверждён. Новости, поддержка, роли и продуктовые доступы доступны по разрешениям; финансовые операции отключены.','Access verified. News, support, roles and product access follow permissions; finances stay disabled.'):access.state==='authorized'&&ROLE_BACKEND_VERIFIED?t('Доступ подтверждён. Новости, поддержка и роли доступны по разрешениям; финансовые операции и управление продуктовым доступом отключены.','Access verified. News, support and roles follow permissions; finances and product access changes stay disabled.'):access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
+function statusNotice(){const label=access.state==='authorized'&&BONUS_BACKEND_VERIFIED?t('Доступ подтверждён. Начисление бонусов доступно по разрешениям; реальные платежи отключены.','Access verified. Bonus grants follow permissions; real payments disabled.'):access.state==='authorized'&&PRODUCT_MANAGEMENT_VERIFIED?t('Доступ подтверждён. Новости, поддержка, роли и продуктовые доступы доступны по разрешениям; финансовые операции отключены.','Access verified. News, support, roles and product access follow permissions; finances stay disabled.'):access.state==='authorized'&&ROLE_BACKEND_VERIFIED?t('Доступ подтверждён. Новости, поддержка и роли доступны по разрешениям; финансовые операции и управление продуктовым доступом отключены.','Access verified. News, support and roles follow permissions; finances and product access changes stay disabled.'):access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
 const cmsSiteKeys=['corporation','games','robotics','apps','web'];
 const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],date:''});
 const cmsInitial=()=>({form:cmsNew(),dirty:false,rows:[],history:[],busy:false,uncertain:false,page:0,hpage:0,next:false,hnext:false,published:null,message:'',preview:false});
@@ -387,6 +388,61 @@ async function loadOverview(){
  overview.busy=false;render();
 }
 
+
+const bonusInitial=()=>({rows:[],target:null,page:0,next:false,currencies:[],currency:'',amount:'',reason:'',handle:null,confirmText:'',busy:false,uncertain:false,message:'',receipt:''});
+let bonus=bonusInitial();
+function bonusCanUse(){return BONUS_BACKEND_VERIFIED&&!suspended&&access.state==='authorized'&&['users.read','finance.wallets_read','finance.adjustments_manage','roles.manage'].every(k=>access.keys.has(k))&&Boolean(authController)}
+function bonusFormat(raw,units){const s=String(raw).padStart(units+1,'0');return units?s.slice(0,-units)+(lang==='ru'?',':'.')+s.slice(-units):s}
+function bonusMinor(value,units){if(typeof value!=='string'||!Number.isInteger(units)||units<0||units>4)return null;const m=value.trim().match(/^(0|[1-9][0-9]{0,18})(?:[.,]([0-9]+))?$/);if(!m||m[2]&&m[2].length>units)return null;const n=BigInt(m[1]+(m[2]||'').padEnd(units,'0'));return n>0n&&n<=9223372036854775807n?n.toString():null}
+function bonusClear(){bonus.handle=null;bonus.confirmText=''}
+function bonusBind(){
+ const status=$('bonus-status');if(!status)return;
+ const allowed=bonusCanUse(),live=allowed&&!bonus.busy,editable=live&&!bonus.uncertain&&!bonus.handle;
+ status.textContent=!allowed?t('Доступно только владельцу с 2FA.','Owner with 2FA only.'):bonus.busy?t('Запрос выполняется.','Request in progress.'):bonus.message||t('Выберите пользователя и валюту.','Choose a user and currency.');
+ const target=$('bonus-target');target.replaceChildren();let opt=document.createElement('option');opt.value='';opt.textContent=t('Выберите пользователя','Choose user');target.append(opt);
+ for(const row of bonus.rows){opt=document.createElement('option');opt.value=row.user_id;opt.textContent=(row.display_name||row.email||row.user_id)+' · '+row.user_id;target.append(opt)}target.value=bonus.target?.user_id||'';target.disabled=!editable;target.onchange=()=>{bonus.target=bonus.rows.find(r=>r.user_id===target.value)||null;bonus.currencies=[];bonus.currency='';bonus.amount='';bonus.reason='';bonus.receipt='';bonusClear();render();if(bonus.target)void bonusLoadDetails()};
+ const currency=$('bonus-currency');currency.replaceChildren();opt=document.createElement('option');opt.value='';opt.textContent=t('Выберите валюту','Choose currency');currency.append(opt);for(const row of bonus.currencies){opt=document.createElement('option');opt.value=row.currency_code;opt.textContent=row.currency_code;currency.append(opt)}currency.value=bonus.currency;currency.disabled=!editable||!bonus.target;currency.onchange=()=>{bonus.currency=currency.value;bonus.amount='';bonusClear();render()};
+ const row=bonus.currencies.find(x=>x.currency_code===bonus.currency);
+ $('bonus-current').textContent=row?t('Бонусы: ','Bonus: ')+bonusFormat(row.bonus_minor,row.minor_units)+' '+row.currency_code+' · '+t('Денежные средства: ','Cash: ')+bonusFormat(row.cash_minor,row.minor_units)+' '+row.currency_code:'';
+ const amount=$('bonus-amount'),reason=$('bonus-reason');amount.value=bonus.amount;reason.value=bonus.reason;amount.disabled=reason.disabled=!editable||!row;
+ const update=()=>{$('bonus-prepare').disabled=!editable||!row||!bonusMinor(bonus.amount,row.minor_units)||!bonus.reason.trim()||bonus.reason.length>500};
+ amount.oninput=()=>{bonus.amount=amount.value;update()};reason.oninput=()=>{bonus.reason=reason.value;update()};update();
+ $('bonus-reload').disabled=!live||Boolean(bonus.handle);$('bonus-reload').onclick=()=>bonusLoadTargets();
+ $('bonus-prev').disabled=!editable||bonus.page===0;$('bonus-prev').onclick=()=>{bonus.page--;return bonusLoadTargets()};
+ $('bonus-next').disabled=!editable||!bonus.next;$('bonus-next').onclick=()=>{bonus.page++;return bonusLoadTargets()};
+ $('bonus-prepare').onclick=()=>{if(!editable||!row||!bonus.target)return;const minor=bonusMinor(bonus.amount,row.minor_units);if(!minor)return;const handle=authController.prepareBonus({user_id:bonus.target.user_id,currency_code:row.currency_code,amount_minor:minor,reason:bonus.reason,request_id:window.crypto.randomUUID()},access.user.id);if(!handle)return;bonus.handle=handle;bonus.confirmText=(bonus.target.display_name||bonus.target.email||bonus.target.user_id)+' ('+bonus.target.user_id+') · +'+bonusFormat(minor,row.minor_units)+' '+row.currency_code+' · '+bonus.reason;render()};
+ $('bonus-confirm-panel').hidden=!bonus.handle;$('bonus-confirm-text').textContent=bonus.confirmText;$('bonus-confirm').disabled=!live||!bonus.handle;$('bonus-confirm').onclick=()=>bonusSubmit();$('bonus-cancel').disabled=!live;$('bonus-cancel').onclick=()=>{bonusClear();render()};
+ $('bonus-receipt').textContent=bonus.receipt;
+}
+async function bonusLoadTargets(){
+ if(!bonusCanUse()||bonus.busy||route()!=='finance')return;
+ const mark=++generation,actor=access.user.id;bonus.busy=true;bonusClear();bonus.target=null;bonus.currencies=[];bonus.currency='';bonus.amount='';bonus.reason='';bonus.uncertain=false;render();
+ const r=await authController.bonusTargets(bonus.page,actor);
+ if(suspended||mark!==generation||route()!=='finance'||access.user?.id!==actor)return;
+ bonus.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ bonus.rows=r.state==='ok'?r.rows:[];bonus.next=r.state==='ok'&&r.hasNext;bonus.message=r.state==='ok'?'':roleMsg(r.state);render();
+}
+async function bonusLoadDetails(){
+ if(!bonusCanUse()||bonus.busy||!bonus.target||route()!=='finance')return;
+ const mark=++generation,actor=access.user.id,target=bonus.target.user_id;bonus.busy=true;render();
+ const r=await authController.bonusDetails(target,actor);
+ if(suspended||mark!==generation||route()!=='finance'||access.user?.id!==actor||bonus.target?.user_id!==target)return;
+ bonus.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ bonus.currencies=r.state==='ok'?r.rows:[];bonus.message=r.state==='ok'?'':roleMsg(r.state);render();
+}
+async function bonusSubmit(){
+ if(!bonusCanUse()||bonus.busy||!bonus.handle||!bonus.target)return;
+ const mark=++generation,actor=access.user.id,handle=bonus.handle,row=bonus.currencies.find(x=>x.currency_code===bonus.currency);
+ bonusClear();bonus.busy=true;render();
+ const r=await authController.confirmBonus(handle,actor);
+ if(suspended||mark!==generation||route()!=='finance'||access.user?.id!==actor)return;
+ bonus.busy=false;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){bonus.uncertain=true;bonus.message=t('Начисление не подтверждено. Не повторяйте: обновите список и проверьте баланс и журнал.','Grant not confirmed. Do not retry: reload and check the balance and audit.');render();return}
+ bonus.receipt=t('Начислено: ','Granted: ')+bonusFormat(r.receipt.amount_minor,row.minor_units)+' '+row.currency_code+' · '+t('Бонусный остаток после начисления: ','Bonus balance after grant: ')+bonusFormat(r.receipt.bonus_after_minor,row.minor_units)+' · '+r.receipt.adjustment_id;
+ bonus.amount='';bonus.reason='';render();await bonusLoadDetails();
+}
+
 function render(){
  document.documentElement.lang=lang;
  const authorized=access.state==='authorized', id=authorized?route():'home', section=sections.find(s=>s[0]===id);
@@ -410,6 +466,7 @@ function render(){
  }
  if(access.state==='authorized'&&cmsRoute(id))bindCms();
  if(access.state==='authorized'&&id==='support')bindSupport();
+ if(access.state==='authorized'&&id==='finance'&&BONUS_BACKEND_VERIFIED)bonusBind();
  if(access.state==='authorized'&&id==='roles')bindRoles();
  if(access.state==='authorized'&&id==='products')bindProductEditor();
  if(access.state==='authorized'&&overviewRoute(id))bindOverview();
@@ -432,7 +489,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();render();
+ access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -440,6 +497,7 @@ async function loadRows(){
  if(suspended||access.state!=='authorized')return;
  if(cmsRoute(kind)){await loadCms(false,null);return;}
  if(kind==='support'){await loadSupport();return;}
+ if(kind==='finance'&&BONUS_BACKEND_VERIFIED){await bonusLoadTargets();return;}
  if(roleRoute(kind)){await loadRoleTargets();if(kind==='products')await loadOverview();return;}
  if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
@@ -455,12 +513,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    access=next;render();if(access.state==='authorized'&&reloadRows!==false)loadRows();
@@ -468,7 +526,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
