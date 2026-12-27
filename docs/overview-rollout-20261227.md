@@ -1,6 +1,6 @@
 # Administration overview rollout
 
-The independent frozen overviewEnabled switch is off on this branch. Activating it requires explicit rollout approval; no financial operation, role assignment, product grant or other mutation is in scope.
+The owner explicitly approved rollout on 2026-12-27. The independent frozen overviewEnabled switch is enabled; no financial operation, role assignment, product grant or other mutation is in scope.
 
 Only two verified read-only functions: account row count, new account registrations in rolling 30 days, and effective explicitly assigned product access counts. These are not unique people, actual product usage, revenue, activity, subscriptions, or server health. Unmeasured metrics stay marked as unavailable; no fabricated graph data. Each function enforces its existing permission and AAL2, no direct data grants.
 
