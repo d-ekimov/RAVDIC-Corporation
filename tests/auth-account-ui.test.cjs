@@ -77,3 +77,12 @@ test('MFA settings preserve final verified administrator factor and permit ordin
  assert.equal(f([verified,unverified],a,true,'aal2'),false);assert.equal(f([verified,{...unverified,status:'verified'}],a,true,'aal2'),true);assert.equal(f([unverified],b,true,'aal1'),true);
  assert.equal(f([verified],b,false,'aal2'),false);assert.equal(normalize({all:[verified,unverified,{id:'bad',status:'verified'}]}).length,2);
 });
+
+test('staff account link is fail-closed while role check pending and after account replacement',async()=>{
+ const b=guardBridge();b.config={environment:'production-planned',liveEnabled:true,releaseMode:'core-readonly',staffConsoleEnabled:true,staffAccountLinkEnabled:true};
+ let finish;const rpcPromise=new Promise(r=>finish=r);b.init=async()=>({auth:{},rpc:async()=>rpcPromise});
+ const x=boot({bridge:b});await tick();
+ x.eval('group="account";accountSubject="me";const stubNav={children:[],querySelector(){return this.children[0]||null},append(v){this.children.push(v)}};app.querySelector=sel=>sel===".sidebar nav"?stubNav:null;document.createElement=()=>({remove(){stubNav.children=[]}})');
+ const pending=x.eval('refreshStaffAccountLink(epoch)');await tick();assert.equal(x.eval('stubNav.children.length'),0);
+ b.swap('replacement','other');finish({data:true});await pending;assert.equal(x.eval('stubNav.children.length'),0);
+});
