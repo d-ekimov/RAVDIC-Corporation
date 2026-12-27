@@ -3,6 +3,7 @@ let access={state:'checking',user:null,keys:new Set()}, authController=null, gen
 // Core reads are approved for the read-only release; management stays disabled.
 // Other backend switches stay off until their separate acceptance and rollout.
 const VERIFIED_BACKEND=true;
+const DIAGNOSTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.diagnosticsEnabled===true;
 const CMS_MEDIA_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsMediaEnabled===true;
 const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
@@ -613,6 +614,11 @@ async function loadUserDetail(id){
  userSearch.detail=r.state==='ok'?r.data:null;userSearch.message=r.state==='ok'?t('Данные обновлены.','Data refreshed.'):t('Профиль недоступен.','Profile unavailable.');render();
 }
 
+const diagInitial=()=>({busy:false,data:null,latency:null,message:''});let diag=diagInitial(),diagGeneration=0;
+const diagCanUse=()=>DIAGNOSTICS_BACKEND_VERIFIED&&!suspended&&access.state==='authorized'&&access.keys.has('diagnostics.read')&&Boolean(authController);
+function diagBind(){const status=$('diag-status');if(!status)return;status.textContent=!diagCanUse()?t('Недостаточно прав.','Insufficient permissions.'):diag.busy?t('Проверяю…','Checking…'):diag.message||t('Нажмите «Обновить показатели».','Refresh to check metrics.');$('diag-reload').disabled=!diagCanUse()||diag.busy;$('diag-reload').onclick=diagLoad;const x=diag.data;if(!x)return;
+ const elapsed=Math.max(0,Math.floor((Date.parse(x.checked_at)-Date.parse(x.db_started_at))/3600000));const vals={'diag-db':t('Запрос выполнен','Query succeeded'),'diag-size':(Number(x.db_bytes)/1048576).toFixed(1)+' MiB','diag-uptime':Math.floor(elapsed/24)+' '+t('дн.','d')+' '+(elapsed%24)+' '+t('ч.','h'),'diag-connections':x.active_connections+' / '+x.client_connections,'diag-rls':x.rls_tables+' / '+x.public_tables,'diag-storage':x.storage_buckets+' / '+x.storage_objects,'diag-latency':diag.latency+' ms','diag-checked':new Date(x.checked_at).toLocaleString(lang==='ru'?'ru-RU':'en-GB')};for(const [id,v] of Object.entries(vals))$(id).textContent=v;}
+async function diagLoad(){if(!diagCanUse()||diag.busy||route()!=='infrastructure')return;const mark=++diagGeneration,actor=access.user.id,start=performance.now();diag.busy=true;diag.data=null;render();const r=await authController.diagnosticsRead(actor);if(suspended||mark!==diagGeneration||route()!=='infrastructure'||access.user?.id!==actor)return;diag.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}diag.data=r.state==='ok'?r.data:null;diag.latency=Math.round(performance.now()-start);diag.message=r.state==='ok'?t('Данные получены непосредственно из PostgreSQL.','Metrics retrieved directly from PostgreSQL.'):t('Источник недоступен.','Source unavailable.');render()}
 function render(){
  document.documentElement.lang=lang;
  const authorized=access.state==='authorized', id=authorized?route():'home', section=sections.find(s=>s[0]===id);
@@ -628,6 +634,7 @@ function render(){
  $('language').onclick=()=>{lang=lang==='ru'?'en':'ru';try{localStorage.setItem('ravdic-admin-language',lang)}catch{}render()};
  document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=b.dataset.period;render()});
  if(access.state==='authorized'&&id==='dialogues'&&dialogueCanUse()&&window.RAVDICDialogues){const host=$('admin-dialogues-host'),actor=access.user.id,tag=generation;window.RAVDICDialogues.mount(host,{mode:'admin',t,initialTarget:dialogueTarget,onSelection:()=>{dialogueTarget=null},isCurrent:()=>!suspended&&route()==='dialogues'&&access.user?.id===actor&&generation===tag,call:async(name,params)=>{const r=await authController.dialogueCall(name,params,actor);if(r.state!=='ok')throw Error('dialogue');return r.data}})}
+ if(access.state==='authorized'&&id==='infrastructure'&&DIAGNOSTICS_BACKEND_VERIFIED)diagBind();
  if(access.state==='authorized'&&id==='users'&&USER_SEARCH_BACKEND_VERIFIED)userSearchBind();
  if(access.state==='authorized'&&['users','audit'].includes(id)&&!(id==='users'&&USER_SEARCH_BACKEND_VERIFIED)){
   const status=$('read-status'), reload=$('read-reload'), permission=id==='users'?'users.read':'audit.read';
@@ -664,7 +671,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();render();
+ access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -676,6 +683,7 @@ async function loadRows(){
  if(kind==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED){await loadNotificationAdmin();return;}
  if(kind==='users'&&USER_SEARCH_BACKEND_VERIFIED){await userSearchLoad();return;}
  if(kind==='dialogues'&&DIALOGUES_BACKEND_VERIFIED)return;
+ if(kind==='infrastructure'&&DIAGNOSTICS_BACKEND_VERIFIED){await diagLoad();return;}
  if(roleRoute(kind)){await loadRoleTargets();if(kind==='products'){await loadOverview();if(CATALOG_BACKEND_VERIFIED)await catalogLoad();}return;}
  if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
@@ -691,12 +699,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}
@@ -706,7 +714,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
