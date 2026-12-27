@@ -231,3 +231,31 @@ test('role UI requires a distinct explicit confirmation and clears pending choic
  elem('role-key').value='admin';elem('role-key').onchange();elem('role-prepare').onclick();event.pagehide({persisted:true});assert.match(elem('view').innerHTML,/Checking session/);m.setUser(null);event.pageshow({persisted:true});await new Promise(resolve=>setImmediate(resolve));assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);assert.equal(m.calls.filter(a=>a[0]==='ravdic_assign_role').length,1);
  }
 });
+
+test('direct administration URLs hide the entire navigation until role and MFA are verified',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin');
+ const html=fs.readFileSync(path.join(base,'index.html'),'utf8'),css=fs.readFileSync(path.join(base,'style.css'),'utf8');
+ assert.match(html,/<aside id="sidebar" hidden>/);assert.match(html,/<button id="menu"[^>]+ hidden>/);assert.match(css,/#sidebar\[hidden\],#menu\[hidden\]\{display:none!important\}/);
+ for(const [args,expected,authorized] of [
+   [{user:null},/Sign in to your RAVDIC account/,false],
+   [{aal:'aal1'},/requires verified two-factor authentication/,false],
+   [{keys:['products.use']},/Administrative permissions required/,false],
+   [{keys:['users.read']},/Access verified/,true]
+ ]){
+  const m=fake(args),dom=new Map(),event={},classes=new Set();
+  const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',hidden:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+  const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#users'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(k){classes.delete(k)},toggle(k,on){if(on===undefined)on=!classes.has(k);if(on)classes.add(k);else classes.delete(k);return on}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){}},setTimeout,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:{controller},addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+  vm.createContext(ctx);
+  for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+  assert.equal(elem('sidebar').hidden,true);assert.equal(elem('menu').hidden,true);assert.equal(elem('sidebar').innerHTML,'');assert.equal(classes.has('admin-authorized'),false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(elem('view').innerHTML,expected);assert.equal(elem('sidebar').hidden,!authorized);assert.equal(elem('menu').hidden,!authorized);assert.equal(classes.has('admin-authorized'),authorized);
+  if(!authorized){
+    assert.equal(elem('sidebar').innerHTML,'');assert.doesNotMatch(elem('header').innerHTML,/#notifications|#support/);assert.equal(m.calls.length,0);
+    elem('menu').onclick();assert.equal(classes.has('menu-open'),false);
+   }else{
+    assert.match(elem('sidebar').innerHTML,/#users/);assert.match(elem('sidebar').innerHTML,/#audit/);
+    m.setUser(null);event.auth('SIGNED_OUT');assert.equal(elem('sidebar').hidden,true);assert.equal(elem('sidebar').innerHTML,'');assert.equal(classes.has('admin-authorized'),false);
+   }
+ }
+});

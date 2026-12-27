@@ -254,9 +254,11 @@ async function loadOverview(){
 
 function render(){
  document.documentElement.lang=lang;
- const id=route(), section=sections.find(s=>s[0]===id);
- $('sidebar').innerHTML=`<a class="brand" href="#home"><img src="assets/logo.png" alt=""><div><b>RAVDIC</b><small>ADMINISTRATION</small></div></a><p class="tagline">${t('Центр управления корпорацией','Corporate control center')}</p><nav>${sections.map(s=>`<a href="#${s[0]}" ${id===s[0]?'class="active" aria-current="page"':''}><span>${s[1]}</span>${t(s[2],s[3])}</a>`).join('')}</nav><section class="panel ecosystem"><h2>${t('Экосистема RAVDIC','RAVDIC ecosystem')}</h2>${[['RAVDIC Corporation','../'],...products.map(p=>[p[0],p[3]])].map(p=>`<a href="${p[1]}"><span>◇ ${p[0]}</span><small>↗</small></a>`).join('')}</section>`;
- $('header').innerHTML=`<div class="welcome"><img src="assets/logo.png" alt=""><div><h1>${id==='home'?t('Центр управления RAVDIC','RAVDIC control center'):t(section[2],section[3])}</h1><small>${t('Единый центр управления экосистемой','Unified ecosystem management')}</small></div></div><div class="tools"><a href="#notifications" aria-label="${t('Уведомления','Notifications')}">♧</a><a href="#support" aria-label="${t('Поддержка','Support')}">ⓘ</a><button id="language">◎ ${lang.toUpperCase()} ▾</button><a class="profile" id="admin-profile" href="../auth/login/"><span class="avatar">♙</span><div>${access.state==='authorized'?t('Сессия подтверждена','Session verified'):t('Войти','Sign in')}<small>${access.state==='authorized'?'AAL2':t('Доступ не проверен','Access not verified')}</small></div></a></div>`;
+ const authorized=access.state==='authorized', id=authorized?route():'home', section=sections.find(s=>s[0]===id);
+ document.body.classList.toggle('admin-authorized',authorized);
+ $('sidebar').hidden=!authorized;$('menu').hidden=!authorized;if(!authorized)closeMenu();
+ $('sidebar').innerHTML=authorized?`<a class="brand" href="#home"><img src="assets/logo.png" alt=""><div><b>RAVDIC</b><small>ADMINISTRATION</small></div></a><p class="tagline">${t('Центр управления корпорацией','Corporate control center')}</p><nav>${sections.map(s=>`<a href="#${s[0]}" ${id===s[0]?'class="active" aria-current="page"':''}><span>${s[1]}</span>${t(s[2],s[3])}</a>`).join('')}</nav><section class="panel ecosystem"><h2>${t('Экосистема RAVDIC','RAVDIC ecosystem')}</h2>${[['RAVDIC Corporation','../'],...products.map(p=>[p[0],p[3]])].map(p=>`<a href="${p[1]}"><span>◇ ${p[0]}</span><small>↗</small></a>`).join('')}</section>`:'';
+ $('header').innerHTML=`<div class="welcome"><img src="assets/logo.png" alt=""><div><h1>${id==='home'?t('Центр управления RAVDIC','RAVDIC control center'):t(section[2],section[3])}</h1><small>${t('Единый центр управления экосистемой','Unified ecosystem management')}</small></div></div><div class="tools">${authorized?`<a href="#notifications" aria-label="${t('Уведомления','Notifications')}">♧</a><a href="#support" aria-label="${t('Поддержка','Support')}">ⓘ</a>`:''}<button id="language">◎ ${lang.toUpperCase()} ▾</button><a class="profile" id="admin-profile" href="../auth/login/"><span class="avatar">♙</span><div>${access.state==='authorized'?t('Сессия подтверждена','Session verified'):t('Войти','Sign in')}<small>${access.state==='authorized'?'AAL2':t('Доступ не проверен','Access not verified')}</small></div></a></div>`;
  $('admin-profile').href=loginUrl();
  $('view').innerHTML=statusNotice()+(access.state==='authorized'?((id==='home'?home():detail(id))+(overviewRoute(id)?overviewPanel():'')):`<section class="panel"><a id="admin-signin" href="../auth/login/">${t('Перейти ко входу','Go to sign in')}</a> <button id="admin-retry">${t('Повторить проверку','Retry access check')}</button></section>`);
  if($('admin-signin'))$('admin-signin').href=loginUrl();
@@ -322,7 +324,7 @@ async function refresh(reloadRows=true){
  }catch{if(!suspended&&run===generation){access={state:'unavailable',user:null,keys:new Set()};render()}}
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
-$('menu').onclick=()=>$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')));
+$('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
 window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
