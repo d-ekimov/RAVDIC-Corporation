@@ -2,3 +2,44 @@
 
 /* Navigation is never presented before verified administrative access. */
 #sidebar[hidden],#menu[hidden]{display:none!important}body:not(.admin-authorized) main{margin-left:0}body:not(.admin-authorized) #view{max-width:760px;margin:20px auto}body:not(.admin-authorized) #view .notice{font-size:14px;padding:12px 0}
+
+/* News editor: same visual language as the administration dashboard. */
+.cms-editor{display:grid;gap:14px;min-width:0;font-size:14px}
+.cms-editor h3,.cms-editor h4,.cms-editor p{margin:0}
+.cms-editor .cms-status{color:var(--muted);padding:4px 0;overflow-wrap:anywhere}
+.cms-block{display:grid;gap:14px;padding:16px;border:1px solid #513966;border-radius:12px;background:#1a102a99;min-width:0;margin:0}
+.cms-block h3,.cms-block h4{font-size:15px;line-height:1.35;color:#e8d6fb}
+.cms-block h4{color:var(--accent);font-size:13px;font-weight:650}
+.cms-field{min-width:0;display:grid;gap:7px;color:#e6d9f3;font-weight:500;overflow-wrap:anywhere}
+.cms-field input,.cms-field select,.cms-field textarea{display:block;width:100%;min-width:0;max-width:100%;font:inherit;color:#f6f1ff;background:#2c213d;border:1px solid #76578e;border-radius:9px;padding:11px 12px;line-height:1.45}
+.cms-field textarea{min-height:180px;resize:vertical}
+.cms-field input:focus-visible,.cms-field select:focus-visible,.cms-field textarea:focus-visible,.cms-site:focus-within{outline:2px solid #d6a2ff;outline-offset:2px;border-color:#d6a2ff}
+.cms-field :disabled{opacity:.55;cursor:not-allowed}
+.cms-locales{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.cms-language{min-width:0;display:grid;gap:13px;padding:14px;border:1px solid #513966;border-radius:10px;background:#140e20}
+.cms-toolbar,.cms-pagination{display:flex;flex-wrap:wrap;align-items:center;gap:9px;min-width:0}
+.cms-toolbar>button,.cms-pagination>button{min-height:42px;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:10px 15px}
+.cms-toolbar>button:not(:disabled):hover,.cms-pagination>button:not(:disabled):hover{border-color:#d6a2ff;background:#38224e}
+.cms-toolbar>.cms-primary:not(:disabled){background:linear-gradient(100deg,#62309d,#8c3cc6);border-color:#d48aff;font-weight:650;box-shadow:inset 0 0 12px #c05dff33}
+.cms-toolbar>.cms-primary:not(:disabled):hover{background:linear-gradient(100deg,#7a3ac0,#a34ce2)}
+.cms-toolbar>.cms-publish:not(:disabled){background:linear-gradient(100deg,#176441,#257c54);border-color:#63c69b}
+.cms-toolbar>.cms-publish:not(:disabled):hover{background:#237a53}
+.cms-toolbar>.cms-unpublish:not(:disabled){color:#ffc2cb;border-color:#a5576e}
+.cms-sites{padding-top:10px}
+.cms-sites legend{color:#e8d6fb;padding:0 6px;font-weight:650}
+.cms-sites-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px}
+.cms-site{display:flex;gap:9px;align-items:center;min-height:45px;padding:10px 12px;border:1px solid #60447d;border-radius:9px;background:#20142f;cursor:pointer;overflow-wrap:anywhere}
+.cms-site:has(input:checked){background:#36214e;border-color:#c287ef}
+.cms-site input{flex:0 0 auto;width:18px;height:18px;margin:0;accent-color:#9c4cdb}
+.cms-site:has(input:disabled){opacity:.55;cursor:not-allowed}
+.cms-hint{color:var(--muted);font-size:13px;line-height:1.5}
+.cms-date{max-width:430px}
+.cms-preview{display:grid;gap:12px;overflow-wrap:anywhere}
+.cms-preview[hidden]{display:none}
+.cms-history .cms-toolbar{justify-content:space-between}
+.cms-history .tablewrap{margin:0;max-width:100%;border-radius:8px}
+.cms-history table{min-width:460px}
+.cms-history th,.cms-history td{padding:10px;overflow-wrap:anywhere}
+@media(max-width:950px){.cms-editor .cms-locales{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.cms-editor .cms-locales{grid-template-columns:1fr}.cms-block{padding:12px}.cms-language{padding:12px}.cms-toolbar>button{flex:1 1 155px}.cms-pagination>button{flex:1 1 auto}.cms-history .cms-toolbar{align-items:stretch}.cms-history .cms-pagination{flex:1 1 100%}}
+@media(max-width:400px){.cms-editor{gap:10px}.cms-block,.cms-language{padding:10px;gap:10px}.cms-field input,.cms-field select,.cms-field textarea{padding:10px}.cms-toolbar>button{flex-basis:100%}.cms-history table{min-width:400px}}
