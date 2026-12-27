@@ -464,7 +464,12 @@
       if(options.verifiedDialoguesBackend!==true||!['ravdic_dialogue_list','ravdic_dialogue_history','ravdic_dialogue_send'].includes(name)||params?.p_mode!=='admin')return {state:'unavailable'};
       return scopedCall(true,'users.read',name,params,actor,name==='ravdic_dialogue_send');
     }
-    return {check:()=>check(cloud),invalidate,read,dialogueCall,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
+    async function diagnosticsRead(actor){
+      const r=await scopedCall(options.verifiedDiagnosticsBackend===true,'diagnostics.read','ravdic_admin_diagnostics',{},actor,false);if(r.state!=='ok')return r;const x=r.data,fields=['db_bytes','client_connections','active_connections','public_tables','rls_tables','storage_buckets','storage_objects'];
+      if(!x||!fields.every(k=>typeof x[k]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(x[k]))||!supportTimestamp(x.checked_at)||!supportTimestamp(x.db_started_at)||Date.parse(x.db_started_at)>Date.parse(x.checked_at)||BigInt(x.active_connections)>BigInt(x.client_connections)||BigInt(x.rls_tables)>BigInt(x.public_tables)||BigInt(x.db_bytes)<=0n)return {state:'unavailable'};
+      return {state:'ok',data:Object.fromEntries([...fields,'checked_at','db_started_at'].map(k=>[k,x[k]]))};
+    }
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,cmsImage,mediaKey,supportOnly});
 });
