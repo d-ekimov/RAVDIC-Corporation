@@ -121,6 +121,40 @@ async function bonusWalletBalances(u,tag,p){
  return new Map(rows.map(r=>[r.currency_code,r.minor_units]));
 }
 
+
+const noticesReady=()=>cloud()?.config?.notificationsEnabled===true;
+const noticeKinds=new Set(['support_reply','support_resolved','bonus_grant','product_access']);
+const noticeKind=k=>({support_reply:t('Новый ответ поддержки','New support reply'),support_resolved:t('Обращение закрыто','Support ticket closed'),bonus_grant:t('Начислены бонусные средства','Bonus funds granted'),product_access:t('Доступ к продукту обновлён','Product access updated')})[k];
+const noticePage=k=>({support_reply:'support',support_resolved:'support',bonus_grant:'wallet',product_access:'products'})[k];
+async function noticeRead(binding,u,tag,page){
+ if(!noticesReady()||!Number.isInteger(page)||page<0||page>4000)throw Error('disabled');await currentOwner(u,tag);
+ const x=await guardedMfa(binding,u,tag,()=>client.rpc('ravdic_get_my_notifications',{p_limit:25,p_offset:page*25}));
+ if(!x||typeof x.unread!=='string'||!/^(0|[1-9][0-9]*)$/.test(x.unread)||!Array.isArray(x.rows)||x.rows.length>25||x.rows.some(r=>!r||!UUID.test(r.notification_id)||!noticeKinds.has(r.kind)||typeof r.created_at!=='string'||!Number.isFinite(Date.parse(r.created_at))||r.read_at!==null&&(typeof r.read_at!=='string'||!Number.isFinite(Date.parse(r.read_at)))))throw Error('notification_response');
+ return x;
+}
+async function noticeMark(binding,u,tag,id){
+ if(!noticesReady()||!UUID.test(id))throw Error('disabled');await currentOwner(u,tag);
+ const ok=await guardedMfa(binding,u,tag,()=>client.rpc('ravdic_mark_notification_read',{p_id:id}));if(ok!==true)throw Error('not confirmed');
+}
+async function notificationAccount(u,tag){
+ if(!noticesReady()||!['','notifications'].includes(page))return;
+ const workspace=app.querySelector('.workspace');if(!workspace)return;
+ const binding=await cloud().captureSessionBinding();await currentOwner(u,tag);if(tag!==epoch)return;
+ const home=page==='',tile=home?document.createElement('article'):workspace.querySelector('.tile');if(!tile)return;
+ if(home){tile.className='glass tile';const h=document.createElement('h2');h.textContent=t('Уведомления','Notifications');tile.append(h);workspace.append(tile);}
+ else tile.querySelector('.muted')?.remove();
+ const status=appendText(tile,'');status.setAttribute('role','status');const list=document.createElement('div');list.className='support-list';tile.append(list);
+ const controls=document.createElement('div');controls.className='between';tile.append(controls);let current=0,busy=false;
+ const prev=document.createElement('button'),next=document.createElement('button'),refresh=document.createElement('button');
+ for(const [b,l] of [[refresh,t('Обновить','Refresh')],[prev,t('Назад','Previous')],[next,t('Далее','Next')]]){b.type='button';b.textContent=l;if(!home||b===refresh)controls.append(b)}
+ function renderNotice(r){const card=document.createElement('article');card.className='support-card';const h=document.createElement('h3');h.textContent=noticeKind(r.kind);card.append(h);const stamp=appendText(card,new Date(r.created_at).toLocaleString(lang==='ru'?'ru-RU':'en-GB'));stamp.className='muted';appendText(card,r.read_at?t('Прочитано','Read'):t('Новое','New'));
+ const a=document.createElement('a');a.className='outline';a.href=url('account',noticePage(r.kind));a.textContent=t('Открыть раздел','Open section');card.append(a);
+ if(!r.read_at&&!home){const mark=document.createElement('button');mark.type='button';mark.textContent=t('Отметить прочитанным','Mark as read');card.append(mark);mark.onclick=async()=>{if(busy||active||tag!==epoch)return;busy=true;active=true;mark.disabled=true;try{await noticeMark(binding,u,tag,r.notification_id);busy=false;active=false;await load(current)}catch{if(tag===epoch)status.textContent=t('Не удалось подтвердить прочтение. Обновите список.','Read status not confirmed. Refresh the list.');}finally{busy=false;active=false;mark.disabled=false;}};}
+ return card;}
+ async function load(index){if(busy||tag!==epoch)return;busy=true;prev.disabled=next.disabled=refresh.disabled=true;try{const x=await noticeRead(binding,u,tag,index);if(tag!==epoch)return;current=index;status.textContent=t('Непрочитанных: ','Unread: ')+x.unread;list.replaceChildren();if(!home){for(const r of x.rows)list.append(renderNotice(r));if(!x.rows.length)appendText(list,t('Уведомлений нет.','No notifications.'));}else{const a=document.createElement('a');a.className='outline';a.href=url('account','notifications');a.textContent=t('Все уведомления','All notifications');list.append(a);}prev.disabled=index===0;next.disabled=x.rows.length!==25;}catch{if(tag===epoch){list.replaceChildren();status.textContent=t('Не удалось загрузить уведомления.','Unable to load notifications.');}}finally{busy=false;refresh.disabled=false;}}
+ refresh.onclick=()=>load(current);prev.onclick=()=>load(Math.max(0,current-1));next.onclick=()=>load(current+1);await load(0);
+}
+
 async function accountData(u,tag){const workspace=app.querySelector('.workspace');if(!workspace)return;let walletPrecisions=new Map();
  const add=(title)=>{const a=document.createElement('article');a.className='glass tile';const h=document.createElement('h2');h.textContent=title;a.append(h);workspace.append(a);return a;};
  if(page==='products'||page===''){const p=add(t('Мой доступ к продуктам','My product access'));try{const rows=await ownedData(u,tag,'ravdic_user_products','user_id,product_key,access_status,expires_at','granted_at');if(tag!==epoch)return;if(!rows.length)appendText(p,t('Нет записей о доступе.','No access records.'));for(const r of rows)appendText(p,String(r.product_key)+': '+String(r.access_status)+(r.expires_at?' / '+r.expires_at:''));}catch{if(tag===epoch)appendText(p,warn());}}
@@ -270,7 +304,7 @@ async function securityPanel(tag,u){
  });section.append(setup);
 }
 
-async function connect(tag){try{if(coreAuthBlocked())return;if(callbackMalformed)throw Error();if(!cloud())throw Error();client=await cloud().init();if(tag!==epoch)return; if(group==='account'){subscribe();const u=await proof();if(tag!==epoch)return;if(!u?.id||!u.email_confirmed_at){location.replace(url('auth','login'));return;}const a=await aal();if(tag!==epoch)return;if(!a?.currentLevel)throw Error();if(a.nextLevel==='aal2'&&a.currentLevel!=='aal2'){location.replace(url('auth','2fa'));return;}accountSubject=u.id;renderAccount();app.querySelector(".preview")?.remove();const bal=app.querySelectorAll(".balance");for(const item of bal)item.textContent=t("Недоступно","Unavailable");const profileForm=app.querySelector(".workspace form");if(profileForm)await profilePanel(profileForm,u,tag);await currentOwner(u,tag);const logoutBinding=await cloud().captureSessionBinding();await currentOwner(u,tag);const bar=app.querySelector('.topbar');if(bar){const who=document.createElement('span');who.className="account-email";who.textContent=u.email??'';bar.append(who);const out=document.createElement('button');out.textContent=t('Выйти','Sign out');out.onclick=async()=>{app.replaceChildren();try{checked(await cloud().signOut(logoutBinding));sessionStorage.removeItem(emailChangeFlow);location.replace(url('auth','login'));}catch{app.textContent=warn();}};bar.append(out);}if(page==="security")await securityPanel(tag,u);if(page==="connections")await connectedAccounts(u,tag);if(page==="support")await supportPanel(u,tag);await accountData(u,tag);return;}
+async function connect(tag){try{if(coreAuthBlocked())return;if(callbackMalformed)throw Error();if(!cloud())throw Error();client=await cloud().init();if(tag!==epoch)return; if(group==='account'){subscribe();const u=await proof();if(tag!==epoch)return;if(!u?.id||!u.email_confirmed_at){location.replace(url('auth','login'));return;}const a=await aal();if(tag!==epoch)return;if(!a?.currentLevel)throw Error();if(a.nextLevel==='aal2'&&a.currentLevel!=='aal2'){location.replace(url('auth','2fa'));return;}accountSubject=u.id;renderAccount();app.querySelector(".preview")?.remove();const bal=app.querySelectorAll(".balance");for(const item of bal)item.textContent=t("Недоступно","Unavailable");const profileForm=app.querySelector(".workspace form");if(profileForm)await profilePanel(profileForm,u,tag);await currentOwner(u,tag);const logoutBinding=await cloud().captureSessionBinding();await currentOwner(u,tag);const bar=app.querySelector('.topbar');if(bar){const who=document.createElement('span');who.className="account-email";who.textContent=u.email??'';bar.append(who);const out=document.createElement('button');out.textContent=t('Выйти','Sign out');out.onclick=async()=>{app.replaceChildren();try{checked(await cloud().signOut(logoutBinding));sessionStorage.removeItem(emailChangeFlow);location.replace(url('auth','login'));}catch{app.textContent=warn();}};bar.append(out);}if(page==="security")await securityPanel(tag,u);if(page==="connections")await connectedAccounts(u,tag);if(page==="support")await supportPanel(u,tag);await accountData(u,tag);await notificationAccount(u,tag);return;}
  const form=app.querySelector('form');if(!form)return;const requested=new URLSearchParams(location.search).get('return');if(requested&&!['reset','verify','authorize'].includes(page)){const safe=cloud().safeReturnUrl(requested);if(safe)sessionStorage.setItem(pendingReturn,safe);}
  const copy=app.querySelector('.preview');if(copy)copy.hidden=true;app.querySelector('.preview-link')?.remove();
  if(['verify','authorize','reset'].includes(page))await callback(tag);subscribe();

@@ -332,6 +332,15 @@
       }finally{bonusBusy=false}
     }
 
+
+    async function notificationOverview(actor){
+      const r=await scopedCall(options.verifiedNotificationsBackend===true,'audit.read','ravdic_admin_notification_overview',{},actor,false);
+      if(r.state!=='ok')return r;
+      const kinds=['support_reply','support_resolved','bonus_grant','product_access'],number=x=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x);
+      if(!Array.isArray(r.data)||r.data.length!==4||new Set(r.data.map(x=>x?.kind)).size!==4||r.data.some(x=>!x||!kinds.includes(x.kind)||!number(x.total)||!number(x.unread)))return {state:'unavailable'};
+      return {state:'ok',rows:r.data};
+    }
+
     async function overviewRead(kind,page,expectedUser){
       const enable=options.verifiedOverviewBackend===true;
       if(!['users','products'].includes(kind)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
@@ -351,7 +360,7 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams});
 });
