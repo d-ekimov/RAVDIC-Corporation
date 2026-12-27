@@ -259,3 +259,16 @@ test('direct administration URLs hide the entire navigation until role and MFA a
    }
  }
 });
+
+test('owner sees direct journal shortcut, empty audit result, and truthful reload failures',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin');
+ const m=fake({keys:['users.read','audit.read'],data:[]}),dom=new Map(),event={};let fail=false;
+ m.getClient=async()=>({rpc:async(name,params)=>{m.calls.push([name,params]);return fail?{error:{message:'untrusted failure'} }:{data:[],error:null}}});
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',disabled:false,hidden:false,setAttribute(){},querySelector(){return null},replaceChildren(){},append(){}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#home'),localStorage:{getItem(){return 'en'},setItem(){}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){}},setTimeout,window:{RAVDICCloud:{...m,init:async()=>{},onAuthStateChange:async()=>{}},RAVDICAdmin:{controller},addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+ vm.createContext(ctx);
+ for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+ await new Promise(resolve=>setImmediate(resolve));const shortcuts=vm.runInContext('actions()',ctx);assert.match(shortcuts,/href="#audit"[^>]*><span>[^<]+<\/span>Audit log/);assert.doesNotMatch(shortcuts,/Add user|Send notifications/);
+ ctx.location.hash='#audit';event.hashchange();await new Promise(resolve=>setImmediate(resolve));assert.equal(elem('read-status').textContent,'Data loaded.');assert.equal(elem('read-reload').disabled,false);assert.equal(m.calls[0][0],'ravdic_get_audit_log');
+ fail=true;await elem('read-reload').onclick();assert.match(elem('read-status').textContent,/Unable to load data/);assert.doesNotMatch(elem('read-status').textContent,/untrusted failure/);assert.equal(m.calls.length,2);
+});

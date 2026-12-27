@@ -265,7 +265,14 @@ function render(){
  if($('admin-retry'))$('admin-retry').onclick=refresh;
  $('language').onclick=()=>{lang=lang==='ru'?'en':'ru';try{localStorage.setItem('ravdic-admin-language',lang)}catch{}render()};
  document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=b.dataset.period;render()});
- if(access.state==='authorized' && currentRows && currentRows.kind===id && currentRows.state==='ok') renderRows(id,currentRows);
+ if(access.state==='authorized'&&['users','audit'].includes(id)){
+  const status=$('read-status'), reload=$('read-reload'), permission=id==='users'?'users.read':'audit.read';
+  const canRead=VERIFIED_BACKEND&&access.keys.has(permission);
+  const result=currentRows?.kind===id?currentRows:null;
+  status.textContent=!canRead?t('Недостаточно прав для просмотра.','Insufficient read permissions.'):!result?t('Загрузка данных...','Loading data...'):result.state==='ok'?t('Данные получены.','Data loaded.'):t('Не удалось получить данные. Повторите проверку.','Unable to load data. Retry the check.');
+  reload.disabled=!canRead;reload.onclick=()=>loadRows();
+  if(result?.state==='ok')renderRows(id,result);
+ }
  if(access.state==='authorized'&&cmsRoute(id))bindCms();
  if(access.state==='authorized'&&id==='support')bindSupport();
  if(access.state==='authorized'&&roleRoute(id))bindRoles();
