@@ -41,25 +41,26 @@ ALTER TABLE ravdic_ai_catalog_private.models ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA ravdic_ai_catalog_private FROM PUBLIC, anon, authenticated, service_role;
 
 -- Registry identity is versioned by a reviewed code/migration allowlist only; no admin RPC writes routes.
--- The 15 route candidates mirror AI_Studio3.0 fc4ac299... exact catalog/legacy routing, not entitlement or live spend proof.
+-- Exact 15 route candidates mirror AI_Studio3.0 43c7b3c6e1aba2cf5a55a33f55287793e338744a / deployed GenAPI v29, including actual request slugs.
+-- No alias/native pricing equivalence assumed; no entitlement, pricing, or runtime enablement. Retired IDs are not admitted.
 INSERT INTO ravdic_ai_catalog_private.routes(route_key,product_key,model_id,family_key,category,provider_key,provider_model_key,default_name,context_tokens,max_output_tokens,required_units) VALUES
-('gpt-6-sol.genapi-v1','ai_studio','gpt-6-sol','openai','text','genapi','gpt-6-sol','GPT-6 Sol',1050000,128000,ARRAY['input_token','output_token']::text[]),
-('gpt-5-6-sol.genapi-v1','ai_studio','gpt-5-6-sol','openai','text','genapi','gpt-5.6-sol','GPT-5.6 Sol',1000000,128000,ARRAY['input_token','output_token']::text[]),
-('gpt-5-6-luna.genapi-v1','ai_studio','gpt-5-6-luna','openai','text','genapi','gpt-5.6-luna','GPT-5.6 Luna',1000000,128000,ARRAY['input_token','output_token']::text[]),
-('gpt-5-6-terra.genapi-v1','ai_studio','gpt-5-6-terra','openai','text','genapi','gpt-5.6-terra','GPT-5.6 Terra',1000000,128000,ARRAY['input_token','output_token']::text[]),
-('gpt-4-1-mini.genapi-v1','ai_studio','gpt-4-1-mini','openai','text','genapi','gpt-4.1-mini','GPT-4.1 mini',1050000,33000,ARRAY['input_token','output_token']::text[]),
+(('gpt-6-sol.genapi-v1','ai_studio','gpt-6-sol','openai','text','genapi','gpt-6-sol','GPT-6 Sol',1050000,128000,ARRAY['input_token','output_token']::text[]),
+('gpt-5-6-sol.genapi-v1','ai_studio','gpt-5-6-sol','openai','text','genapi','gpt-5-6-sol','GPT-5.6 Sol',1000000,128000,ARRAY['input_token','output_token']::text[]),
+('gpt-5-6-luna.genapi-v1','ai_studio','gpt-5-6-luna','openai','text','genapi','gpt-5-6-luna','GPT-5.6 Luna',1000000,128000,ARRAY['input_token','output_token']::text[]),
+('gpt-5-6-terra.genapi-v1','ai_studio','gpt-5-6-terra','openai','text','genapi','gpt-5-6-terra','GPT-5.6 Terra',1000000,128000,ARRAY['input_token','output_token']::text[]),
+('gpt-4-1-mini.genapi-v1','ai_studio','gpt-4-1-mini','openai','text','genapi','gpt-4.1-mini','GPT-4.1 mini',1050000,4096,ARRAY['input_token','output_token']::text[]),
 ('deepseek-v4-1-flash.genapi-v1','ai_studio','deepseek-v4-1-flash','deepseek','text','genapi','deepseek-v4-1-flash','DeepSeek V4.1 Flash',1048576,384000,ARRAY['input_token','output_token']::text[]),
-('deepseek-v3-2.genapi-v1','ai_studio','deepseek-v3-2','deepseek','text','genapi','deepseek-chat','DeepSeek V3.2',128000,64000,ARRAY['input_token','output_token']::text[]),
+('deepseek-v3-2.genapi-v1','ai_studio','deepseek-v3-2','deepseek','text','genapi','deepseek-chat','DeepSeek V3.2',128000,8000,ARRAY['input_token','output_token']::text[]),
 ('deepseek-v3.genapi-v1','ai_studio','deepseek-v3','deepseek','text','genapi','deepseek-v3','DeepSeek V3',64000,16000,ARRAY['input_token','output_token']::text[]),
 ('gemini-3-7-flash.genapi-v1','ai_studio','gemini-3-7-flash','gemini','text','genapi','gemini-3-7-flash','Gemini 3.7 Flash',1000000,65000,ARRAY['input_token','output_token']::text[]),
 ('gemini-3-8-flash.genapi-v1','ai_studio','gemini-3-8-flash','gemini','text','genapi','gemini-3-8-flash','Gemini 3.8 Flash',1000000,65000,ARRAY['input_token','output_token']::text[]),
-('gemini-2-5-flash.genapi-v1','ai_studio','gemini-2-5-flash','gemini','text','genapi','gemini-2.5-flash-preview-04-17','Gemini 2.5 Flash',1050000,66000,ARRAY['input_token','output_token']::text[]),
-('grok-4-7.genapi-v1','ai_studio','grok-4-7','grok','text','genapi','grok-4.7','Grok 4.7',500000,500000,ARRAY['input_token','output_token']::text[]),
-('grok-4-1.genapi-v1','ai_studio','grok-4-1','grok','text','genapi','grok-4-1-fast-reasoning','Grok 4.1',null,null,ARRAY['input_token','output_token']::text[]),
+('gemini-2-5-flash-lite.genapi-v1','ai_studio','gemini-2-5-flash-lite','gemini','text','genapi','gemini-2-5-flash-lite','Gemini 2.5 Flash-Lite',1048576,8192,ARRAY['input_token','output_token']::text[]),
+('grok-4-7.genapi-v1','ai_studio','grok-4-7','grok','text','genapi','grok-4-7','Grok 4.7',500000,500000,ARRAY['input_token','output_token']::text[]),
+('grok-4-6.genapi-v1','ai_studio','grok-4-6','grok','text','genapi','grok-4-6','Grok 4.6',500000,128000,ARRAY['input_token','output_token']::text[]),
 ('grok-4.genapi-v1','ai_studio','grok-4','grok','text','genapi','grok-4','Grok 4',131072,null,ARRAY['input_token','output_token']::text[]),
-('grok-3.genapi-v1','ai_studio','grok-3','grok','text','genapi','grok-3-beta','Grok 3',131072,131072,ARRAY['input_token','output_token']::text[]);
+('grok-4-3.genapi-v1','ai_studio','grok-4-3','grok','text','genapi','grok-4-3','Grok 4.3',1000000,500000,ARRAY['input_token','output_token']::text[]);
 INSERT INTO ravdic_ai_catalog_private.models(product_key,model_id,route_key,name,sort_order)
-SELECT product_key,model_id,route_key,default_name, row_number() OVER(ORDER BY family_key,default_name)::integer
+SELECT product_key,model_id,route_key,default_name, array_position(ARRAY['gpt-6-sol','gpt-5-6-sol','gpt-5-6-luna','gpt-5-6-terra','gpt-4-1-mini','deepseek-v4-1-flash','deepseek-v3-2','deepseek-v3','gemini-3-7-flash','gemini-3-8-flash','gemini-2-5-flash-lite','grok-4-7','grok-4-6','grok-4','grok-4-3']::text[],model_id)
 FROM ravdic_ai_catalog_private.routes;
 INSERT INTO public.ravdic_permissions(permission_key,name_ru,name_en,category) VALUES
  ('ai_catalog.read','Каталог ИИ: просмотр','AI catalog read','ai_catalog'),

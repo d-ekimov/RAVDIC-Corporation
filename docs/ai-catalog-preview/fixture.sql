@@ -37,6 +37,30 @@ CREATE FUNCTION public.fixture_assert(p_ok boolean,p_label text) RETURNS void LA
  RAISE NOTICE 'PASS: %',p_label;
 END $$;
 \ir catalog.sql
+-- Independently compare every seed's stable ID, family, exact dispatched slug, name, limits and order.
+WITH expected(model_id,family_key,provider_model_key,default_name,context_tokens,max_output_tokens,sort_order) AS (VALUES
+ ('gpt-6-sol','openai','gpt-6-sol','GPT-6 Sol',1050000,128000,1),
+ ('gpt-5-6-sol','openai','gpt-5-6-sol','GPT-5.6 Sol',1000000,128000,2),
+ ('gpt-5-6-luna','openai','gpt-5-6-luna','GPT-5.6 Luna',1000000,128000,3),
+ ('gpt-5-6-terra','openai','gpt-5-6-terra','GPT-5.6 Terra',1000000,128000,4),
+ ('gpt-4-1-mini','openai','gpt-4.1-mini','GPT-4.1 mini',1050000,4096,5),
+ ('deepseek-v4-1-flash','deepseek','deepseek-v4-1-flash','DeepSeek V4.1 Flash',1048576,384000,6),
+ ('deepseek-v3-2','deepseek','deepseek-chat','DeepSeek V3.2',128000,8000,7),
+ ('deepseek-v3','deepseek','deepseek-v3','DeepSeek V3',64000,16000,8),
+ ('gemini-3-7-flash','gemini','gemini-3-7-flash','Gemini 3.7 Flash',1000000,65000,9),
+ ('gemini-3-8-flash','gemini','gemini-3-8-flash','Gemini 3.8 Flash',1000000,65000,10),
+ ('gemini-2-5-flash-lite','gemini','gemini-2-5-flash-lite','Gemini 2.5 Flash-Lite',1048576,8192,11),
+ ('grok-4-7','grok','grok-4-7','Grok 4.7',500000,500000,12),
+ ('grok-4-6','grok','grok-4-6','Grok 4.6',500000,128000,13),
+ ('grok-4','grok','grok-4','Grok 4',131072,null,14),
+ ('grok-4-3','grok','grok-4-3','Grok 4.3',1000000,500000,15)
+), actual AS (
+ SELECT m.model_id,r.family_key,r.provider_model_key,r.default_name,r.context_tokens,r.max_output_tokens,m.sort_order
+ FROM ravdic_ai_catalog_private.models m JOIN ravdic_ai_catalog_private.routes r ON r.route_key=m.route_key
+ WHERE m.product_key='ai_studio'
+), diff AS ((SELECT * FROM expected EXCEPT SELECT * FROM actual) UNION ALL (SELECT * FROM actual EXCEPT SELECT * FROM expected))
+SELECT public.fixture_assert(NOT EXISTS(SELECT 1 FROM diff),'all 15 exact deployed gateway IDs, slugs, limits, names and order');
+SELECT public.fixture_assert(NOT EXISTS(SELECT 1 FROM ravdic_ai_catalog_private.routes WHERE model_id IN ('grok-3','grok-4-1','gemini-2-5-flash')),'retired variants not admitted (historical records unaffected)');
 INSERT INTO public.ravdic_role_permissions VALUES('catalog_editor','ai_catalog.read'),('catalog_editor','ai_catalog.manage'),('viewer','ai_catalog.read');
 -- Synthetic approved second route demonstrates switching/rebinding; never a production route.
 INSERT INTO ravdic_ai_catalog_private.routes VALUES
@@ -67,7 +91,10 @@ DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_read(); RAISE EXCEPTION 'OAut
 SELECT set_config('request.jwt.claims','{"aal":"aal2"}',false);
 SELECT public.fixture_assert(jsonb_array_length(public.ravdic_ai_catalog_admin_read()->'models')=15,'owner reads catalog');
 SELECT public.fixture_assert(position('provider_model_key' IN public.ravdic_ai_catalog_admin_read()::text)=0 AND position('gpt-5.6-sol' IN public.ravdic_ai_catalog_admin_read()::text)=0,'admin DTO does not expose raw routing keys');
-DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('https://evil.example'); RAISE EXCEPTION 'Unknown route accepted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: arbitrary route rejected'; END $$;
+DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('grok-3.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired route rejected'; END $;
+DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('grok-4-1.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired 4.1 route rejected'; END $;
+DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('gemini-2-5-flash.genapi-v1'); RAISE EXCEPTION 'Retired route admitted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: retired Gemini route rejected'; END $;
+DO $ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('https://evil.example'); RAISE EXCEPTION 'Unknown route accepted'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS: arbitrary route rejected'; END $$;
 SELECT public.fixture_assert(public.ravdic_ai_catalog_admin_create('synthetic-model.test')='synthetic-model','create only catalog-listed route');
 DO $$ BEGIN PERFORM public.ravdic_ai_catalog_admin_create('synthetic-model.test'); RAISE EXCEPTION 'duplicate created'; EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS: duplicate stable ID rejected'; END $$;
 

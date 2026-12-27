@@ -1,0 +1,151 @@
+{
+  "sourceCommit": "43c7b3c6e1aba2cf5a55a33f55287793e338744a",
+  "sourceFiles": [
+    "supabase/functions/genapi/text-catalog.mjs",
+    "supabase/functions/genapi/index.ts"
+  ],
+  "deployedVersion": 29,
+  "status": "isolated preview only; exact request slug is not evidence of provider tariff identity; disabled/unbound",
+  "models": [
+    {
+      "id": "gpt-6-sol",
+      "family": "openai",
+      "name": "GPT-6 Sol",
+      "context": 1050000,
+      "max": 128000,
+      "kind": "legacy",
+      "slug": "gpt-6-sol"
+    },
+    {
+      "id": "gpt-5-6-sol",
+      "family": "openai",
+      "name": "GPT-5.6 Sol",
+      "context": 1000000,
+      "max": 128000,
+      "kind": "route",
+      "slug": "gpt-5-6-sol"
+    },
+    {
+      "id": "gpt-5-6-luna",
+      "family": "openai",
+      "name": "GPT-5.6 Luna",
+      "context": 1000000,
+      "max": 128000,
+      "kind": "route",
+      "slug": "gpt-5-6-luna"
+    },
+    {
+      "id": "gpt-5-6-terra",
+      "family": "openai",
+      "name": "GPT-5.6 Terra",
+      "context": 1000000,
+      "max": 128000,
+      "kind": "route",
+      "slug": "gpt-5-6-terra"
+    },
+    {
+      "id": "gpt-4-1-mini",
+      "family": "openai",
+      "name": "GPT-4.1 mini",
+      "context": 1050000,
+      "max": 4096,
+      "kind": "route",
+      "slug": "gpt-4.1-mini"
+    },
+    {
+      "id": "deepseek-v4-1-flash",
+      "family": "deepseek",
+      "name": "DeepSeek V4.1 Flash",
+      "context": 1048576,
+      "max": 384000,
+      "kind": "legacy",
+      "slug": "deepseek-v4-1-flash"
+    },
+    {
+      "id": "deepseek-v3-2",
+      "family": "deepseek",
+      "name": "DeepSeek V3.2",
+      "context": 128000,
+      "max": 8000,
+      "kind": "route",
+      "slug": "deepseek-chat"
+    },
+    {
+      "id": "deepseek-v3",
+      "family": "deepseek",
+      "name": "DeepSeek V3",
+      "context": 64000,
+      "max": 16000,
+      "kind": "route",
+      "slug": "deepseek-v3"
+    },
+    {
+      "id": "gemini-3-7-flash",
+      "family": "gemini",
+      "name": "Gemini 3.7 Flash",
+      "context": 1000000,
+      "max": 65000,
+      "kind": "legacy",
+      "slug": "gemini-3-7-flash"
+    },
+    {
+      "id": "gemini-3-8-flash",
+      "family": "gemini",
+      "name": "Gemini 3.8 Flash",
+      "context": 1000000,
+      "max": 65000,
+      "kind": "route",
+      "slug": "gemini-3-8-flash"
+    },
+    {
+      "id": "gemini-2-5-flash-lite",
+      "family": "gemini",
+      "name": "Gemini 2.5 Flash-Lite",
+      "context": 1048576,
+      "max": 8192,
+      "kind": "route",
+      "slug": "gemini-2-5-flash-lite"
+    },
+    {
+      "id": "grok-4-7",
+      "family": "grok",
+      "name": "Grok 4.7",
+      "context": 500000,
+      "max": 500000,
+      "kind": "route",
+      "slug": "grok-4-7"
+    },
+    {
+      "id": "grok-4-6",
+      "family": "grok",
+      "name": "Grok 4.6",
+      "context": 500000,
+      "max": 128000,
+      "kind": "route",
+      "slug": "grok-4-6"
+    },
+    {
+      "id": "grok-4",
+      "family": "grok",
+      "name": "Grok 4",
+      "context": 131072,
+      "max": null,
+      "kind": "route",
+      "slug": "grok-4"
+    },
+    {
+      "id": "grok-4-3",
+      "family": "grok",
+      "name": "Grok 4.3",
+      "context": 1000000,
+      "max": 500000,
+      "kind": "route",
+      "slug": "grok-4-3"
+    }
+  ],
+  "retiredIds": [
+    "grok-3",
+    "grok-4-1",
+    "gemini-2-5-flash"
+  ]
+}
