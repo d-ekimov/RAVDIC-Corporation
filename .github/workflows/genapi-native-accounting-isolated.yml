@@ -1,0 +1,43 @@
+name: GenAPI isolated native PostgreSQL billing rehearsal
+on:
+  push:
+    branches:
+      - work/genapi-text-billing-native-040
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_PASSWORD: local-disposable-fixture-only
+          POSTGRES_DB: ravdic_native_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_native_fixture"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Run existing pure accounting candidate tests
+        run: node --test tests/genapi-text-accounting.test.cjs
+      - name: Restore selected exact native table and routine definitions
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_native_fixture -v ON_ERROR_STOP=1 < tests/native-finance/native-fixture.sql
+      - name: Native partial kernel cases
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_native_fixture -v ON_ERROR_STOP=1 < tests/native-finance/native-cases.sql
+      - name: Native concurrent duplicate provider receipt
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/native-finance/native-concurrent-receipt.sh
