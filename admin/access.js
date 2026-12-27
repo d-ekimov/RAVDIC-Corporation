@@ -146,32 +146,34 @@
     }
 
     const allowRoles=options.verifiedRoleBackend===true;
+    const allowProducts=options.verifiedProductBackend===true;
     const grantTermSafe=options.verifiedGrantTermSafety===true;
     const roleKeys=new Set(Array.isArray(options.roleKeys)?options.roleKeys.filter(k=>typeof k==='string'&&k!=='owner'&&/^[a-z0-9_]{1,60}$/.test(k)):[]);
     const productKeys=new Set(Array.isArray(options.productKeys)?options.productKeys.filter(k=>typeof k==='string'&&/^[a-z0-9_-]{1,80}$/.test(k)):[]);
     const roleActions={assign:['roles.manage','ravdic_assign_role'],revoke:['roles.manage','ravdic_revoke_role'],grant:['products.access_manage','ravdic_grant_product_access'],restrict:['products.access_manage','ravdic_restrict_product_access']};
-    let targets=new Map(),targetOwner=null,targetPage=0,targetGeneration=-1,roleBusy=false;
+    let targets=new Map(),targetOwner=null,targetPage=0,targetGeneration=-1,targetSection=null,roleBusy=false;
     const confirmations=new WeakMap();
     function safeRoleRow(row,expectedUser){
       return row&&uuid(row.user_id)&&row.user_id!==expectedUser&&Array.isArray(row.assigned_roles)&&row.assigned_roles.every(k=>typeof k==='string')&&!row.assigned_roles.includes('owner');
     }
     async function roleRead(page,section,expectedUser){
       targets.clear();targetOwner=null;targetGeneration=-1;
-      if(!allowRoles)return {state:'unavailable'};
+      if(!(section==='roles'?allowRoles:allowProducts))return {state:'unavailable'};
       if(!Number.isInteger(page)||page<0||page>199||!['roles','products'].includes(section))return {state:'invalid'};
       const permission=section==='roles'?'roles.manage':'products.access_manage', marker=version;
       const access=await check(cloud);
       if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!access.keys.has(permission)||!access.keys.has('users.read'))return {state:'forbidden'};
-      const r=await scopedCall(allowRoles,'users.read','ravdic_get_users',{p_limit:50,p_offset:page*50},expectedUser,false);
+      const r=await scopedCall(section==='roles'?allowRoles:allowProducts,'users.read','ravdic_get_users',{p_limit:50,p_offset:page*50},expectedUser,false);
       if(r.state!=='ok')return r;
       if(marker!==version||!Array.isArray(r.data)||r.data.length>50)return {state:'stale'};
       const rows=r.data.filter(row=>safeRoleRow(row,expectedUser)).map(row=>({user_id:row.user_id,display_name:typeof row.display_name==='string'?row.display_name:'',assigned_roles:row.assigned_roles.slice()}));
-      targets=new Map(rows.map(row=>[row.user_id,row]));targetOwner=expectedUser;targetPage=page;targetGeneration=marker;
+      targets=new Map(rows.map(row=>[row.user_id,row]));targetOwner=expectedUser;targetPage=page;targetGeneration=marker;targetSection=section;
       return {state:'ok',rows,hasNext:r.data.length===50};
     }
     function prepareRoleAction(input,expectedUser){
-      if(!allowRoles||targetOwner!==expectedUser||targetGeneration!==version||!input||typeof input.action!=='string'||!Object.hasOwn(roleActions,input.action)||!targets.has(input.user_id))return null;
+      if(targetOwner!==expectedUser||targetGeneration!==version||!input||typeof input.action!=='string'||!Object.hasOwn(roleActions,input.action)||!targets.has(input.user_id))return null;
       const selected=targets.get(input.user_id),action=input.action;
+      if(action==='assign'||action==='revoke'){if(!allowRoles||targetSection!=='roles')return null;}else if(!allowProducts||targetSection!=='products')return null;
       if(!safeRoleRow(selected,expectedUser))return null;
       const args={p_user_id:input.user_id};
       if(action==='assign'||action==='revoke'){
@@ -192,18 +194,19 @@
       return opaque;
     }
     async function confirmRoleAction(confirmation,expectedUser){
-      if(!allowRoles||roleBusy)return {state:'unavailable'};
+      if(roleBusy)return {state:'unavailable'};
       const info=confirmations.get(confirmation);if(!info)return {state:'invalid'};
       confirmations.delete(confirmation);
+      const allowed=info.permission==='roles.manage'?allowRoles:allowProducts;if(!allowed)return {state:'unavailable'};
       if(info.expectedUser!==expectedUser||info.marker!==version||Date.now()>=info.expires)return {state:'stale'};
       roleBusy=true;
       try{
-        const checkList=await scopedCall(allowRoles,'users.read','ravdic_get_users',{p_limit:50,p_offset:info.page*50},expectedUser,false);
+        const checkList=await scopedCall(allowed,'users.read','ravdic_get_users',{p_limit:50,p_offset:info.page*50},expectedUser,false);
         if(checkList.state!=='ok')return checkList;
         if(info.marker!==version||Date.now()>=info.expires||!Array.isArray(checkList.data))return {state:'stale'};
         const current=checkList.data.find(row=>row?.user_id===info.args.p_user_id);
         if(!safeRoleRow(current,expectedUser)||current.assigned_roles.join('\u0000')!==info.roles)return {state:'conflict'};
-        const r=await scopedCall(allowRoles,info.permission,info.rpc,info.args,expectedUser,true);
+        const r=await scopedCall(allowed,info.permission,info.rpc,info.args,expectedUser,true);
         targets.clear();targetOwner=null;
         if(r.state!=='ok')return r;
         if(typeof r.data!=='boolean')return {state:'uncertain'};
