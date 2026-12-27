@@ -1,8 +1,8 @@
 const $=id=>document.getElementById(id);
 let access={state:'checking',user:null,keys:new Set()}, authController=null, generation=0, pageIndex=0, currentRows=null, suspended=false;
-// Intentionally false: server-side AAL2 rollout and acceptance are pending.
-// Enable only in a reviewed candidate after backend migration and behavioral tests.
-const VERIFIED_BACKEND=false;
+// Core read backend verified; all live access remains globally disabled for review.
+// Other backend switches stay off until their separate acceptance and rollout.
+const VERIFIED_BACKEND=true;
 const CMS_BACKEND_VERIFIED=false;
 const SUPPORT_BACKEND_VERIFIED=false;
 const ROLE_BACKEND_VERIFIED=false;
@@ -13,7 +13,7 @@ const copy={
  mfa:['Для Administration требуется подтверждённая двухфакторная аутентификация (AAL2).','Administration requires verified two-factor authentication (AAL2).'],
  forbidden:['Нет административных разрешений.','Administrative permissions required.'],
  unavailable:['Не удалось безопасно проверить доступ. Повторите попытку.','Unable to verify access securely. Please retry.'],
- authorized:['Доступ проверен. Административные данные недоступны до проверки серверной MFA-защиты; операции записи отключены.','Access verified. Administrative data unavailable until backend MFA is verified; writes disabled.']
+ authorized:['Доступ подтверждён. Пользователи и журнал доступны для чтения по разрешениям; изменения пока отключены.','Access verified. User and audit reads follow permissions; writes remain disabled.']
 };
 const entry=new URL('../auth/login/',document.currentScript.src);
 function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new URL('./',document.currentScript?.src||location.href).href);return out.href;}
