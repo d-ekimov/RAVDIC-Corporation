@@ -253,12 +253,27 @@ async function loadMfaChoices(form,tag){
  const label=document.createElement('label'),select=document.createElement('select');label.className='field';label.textContent=t('Приложение-аутентификатор','Authenticator app');select.setAttribute('data-mfa-factor','');
  for(const [i,f] of list.entries()){const opt=document.createElement('option');opt.value=f.id;opt.textContent=factorLabel(f,i);select.append(opt)}label.append(select);form.prepend(label);
 }
+async function ownSessionsPanel(panel,u,tag){
+ if(cloud()?.config?.sessionManagementEnabled!==true)return;
+ const box=document.createElement('section'),title=document.createElement('h2');title.textContent=t('Сеансы входа','Sign-in sessions');box.append(title);panel.append(box);
+ appendText(box,t('Список сеансов, зарегистрированных в RAVDIC Cloud. Он не является списком физических устройств.','These sessions are registered in RAVDIC Cloud; this is not a physical device list.'));
+ appendText(box,t('Завершение других сеансов отменяет их возможность обновлять токены, включая другие продукты на общей авторизации. Уже выданный токен может действовать до истечения срока. Текущий сеанс останется.','Ending other sessions revokes their refresh tokens, including other products using the same Auth. Existing access tokens may work until expiry. This session remains.'));
+ const out=appendText(box,'');out.setAttribute('role','status');const list=document.createElement('div');box.append(list);
+ const buttons=document.createElement('div');buttons.className='between';box.append(buttons);const refresh=document.createElement('button'),end=document.createElement('button');refresh.type=end.type='button';refresh.textContent=t('Обновить список','Refresh list');end.textContent=t('Завершить другие сеансы','End other sessions');buttons.append(refresh,end);let busy=false;
+ const date=x=>x==null?'—':new Date(x).toLocaleString(lang==='ru'?'ru-RU':'en-GB');
+ async function load(){await currentOwner(u,tag);const b=await cloud().captureSessionBinding(),x=await guardedMfa(b,u,tag,()=>client.rpc('ravdic_my_sessions',{}));if(tag!==epoch)return;
+ if(!x||typeof x.total!=='string'||!/^[1-9][0-9]{0,19}$/.test(x.total)||!Array.isArray(x.rows)||x.rows.length>50||x.rows.filter(r=>r?.is_current===true).length!==1||x.rows.some(r=>!r||typeof r.is_current!=='boolean'||typeof r.created_at!=='string'||!Number.isFinite(Date.parse(r.created_at))||!['updated_at','not_after'].every(k=>r[k]===null||typeof r[k]==='string'&&Number.isFinite(Date.parse(r[k])))))throw Error('session list');
+ list.replaceChildren();appendText(list,t('Всего сеансов: ','Total sessions: ')+x.total);for(const r of x.rows){const card=document.createElement('article');card.className='support-card';const h=document.createElement('h3');h.textContent=r.is_current?t('Текущий сеанс','Current session'):t('Другой сеанс','Other session');card.append(h);appendText(card,t('Создан: ','Created: ')+date(r.created_at));appendText(card,t('Обновлён: ','Updated: ')+date(r.updated_at));if(r.not_after)appendText(card,t('Не позднее: ','Expires by: ')+date(r.not_after));list.append(card)}end.disabled=x.total==='1';out.textContent=t('Список обновлён.','Sessions refreshed.');}
+ refresh.onclick=async()=>{if(busy||active||tag!==epoch)return;busy=true;refresh.disabled=end.disabled=true;try{await load()}catch{if(tag===epoch){list.replaceChildren();out.textContent=t('Не удалось получить список сеансов.','Unable to retrieve sessions.')}}finally{busy=false;refresh.disabled=false}};
+ end.onclick=async()=>{if(busy||active||tag!==epoch||end.disabled)return;if(!window.confirm(t('Завершить все другие сеансы общего аккаунта RAVDIC Cloud, в том числе в других продуктах? Текущий вход сохранится.','End every other session in the shared RAVDIC Cloud account, including other products? This session stays signed in.')))return;busy=true;active=true;refresh.disabled=end.disabled=true;try{await currentOwner(u,tag);const b=await cloud().captureSessionBinding();if(await cloud().endOtherSessions(b)!==true)throw Error('unconfirmed');await currentOwner(u,tag);await load();if(tag===epoch)out.textContent=t('Другие сеансы завершены. Текущий вход сохранён.','Other sessions ended. This session stays signed in.')}catch{if(tag===epoch)out.textContent=t('Результат не подтверждён. Обновите список перед повтором.','Result not confirmed. Refresh the list before retrying.')}finally{busy=false;active=false;refresh.disabled=false}};
+ end.disabled=true;await refresh.onclick();
+}
 async function securityPanel(tag,u){
  const panel=app.querySelector('.workspace .tile');if(!panel)return;
  const level=await aal();await currentOwner(u,tag);if(tag!==epoch)return;
  panel.replaceChildren();appendText(panel,t('Двухфакторная защита: ','Two-factor authentication: ')+(level?.currentLevel==='aal2'?'AAL2':t('Не подтверждена','Not verified')));
  if(!mfaSettingsReady()){appendText(panel,t('Изменение настроек безопасности пока недоступно.','Security changes are not enabled yet.'));return;}
- await sensitiveSettings(panel,u,tag);if(tag!==epoch)return;
+ await sensitiveSettings(panel,u,tag);if(tag!==epoch)return;await ownSessionsPanel(panel,u,tag);if(tag!==epoch)return;
  const api=authSdk(),binding=await cloud().captureSessionBinding(),listed=totpFactors(await guardedMfa(binding,u,tag,()=>api.mfa.listFactors()));
  if(tag!==epoch)return;const privileged=await mfaPrivileged(u,tag);if(tag!==epoch)return;
  const section=document.createElement('section'),out=appendText(section,'');out.setAttribute('role','status');panel.append(section);

@@ -1,5 +1,7 @@
 # Account extensions: private support, settings and future device registry
 
+> **Актуальный статус 27.12.2026:** [итог опубликованной интеграции и проверок](production-review-20261227-ru.md). Дальнейший текст — исходный исторический план, а не текущий статус.
+
 **Status: local candidate/design only.** No deployment, no production or staging writes. Main is the intended future target (RAVDIC Cloud). Existing Staging remains unused. The current schema has no dedicated RAVDIC support, notification delivery or device registration tables. This document distinguishes implemented local rehearsal from future proposed designs. Do not show demo data as actual account state.
 
 ## 1. Minimal support ticket candidate
