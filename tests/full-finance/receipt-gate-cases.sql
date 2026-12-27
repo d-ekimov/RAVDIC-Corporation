@@ -1,0 +1,30 @@
+\set ON_ERROR_STOP on
+DO $guard$ BEGIN IF current_database()<>'ravdic_full_finance_fixture' OR inet_server_addr() IS NOT NULL THEN RAISE EXCEPTION 'fixture-only database required'; END IF; END $guard$;
+CREATE FUNCTION pg_temp.check_true(ok boolean,label text) RETURNS void LANGUAGE plpgsql AS $f$ BEGIN IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED: %',label; END IF; RAISE NOTICE 'PASS: %',label; END $f$;
+CREATE FUNCTION pg_temp.receipt_request(name text) RETURNS uuid LANGUAGE sql AS $f$ SELECT request_id FROM public.ravdic_usage_requests WHERE idempotency_key=name $f$;
+CREATE FUNCTION pg_temp.good_usage() RETURNS jsonb LANGUAGE sql IMMUTABLE AS $f$ SELECT '{"inputTokens":"10","outputTokens":"2","totalTokens":"12","cachedInputTokens":"0","reasoningOutputTokens":"1"}'::jsonb $f$;
+DO $f$ DECLARE k text; req uuid; BEGIN
+ FOREACH k IN ARRAY ARRAY['fixture-gate-one','fixture-gate-two','fixture-gate-three','fixture-gate-four','fixture-gate-race-a','fixture-gate-race-b'] LOOP
+  req:=public.ravdic_create_usage_request('10000000-0000-4000-8000-000000000002',(SELECT service_id FROM public.ravdic_billing_services WHERE service_key='fixture.text'),'RUB',k);
+  IF NOT ravdic_ai_receipt_private.bind_request(req,repeat('a',64),'test-model','fixture-normalized-v1') THEN RAISE EXCEPTION 'expected new binding'; END IF;
+  PERFORM public.ravdic_reserve_usage_request(req,1,clock_timestamp()+interval '1 hour');
+  IF NOT public.ravdic_begin_usage_execution(req) THEN RAISE EXCEPTION 'expected new claim'; END IF;
+ END LOOP;
+END $f$;
+SELECT pg_temp.check_true(NOT ravdic_ai_receipt_private.bind_request(pg_temp.receipt_request('fixture-gate-one'),repeat('a',64),'test-model','fixture-normalized-v1'),'same request binding replay returns existing');
+DO $f$ BEGIN BEGIN PERFORM ravdic_ai_receipt_private.bind_request(pg_temp.receipt_request('fixture-gate-one'),repeat('b',64),'test-model','fixture-normalized-v1');RAISE EXCEPTION 'binding conflict accepted';EXCEPTION WHEN invalid_parameter_value THEN IF SQLERRM<>'Request binding conflict' THEN RAISE;END IF;END;RAISE NOTICE 'PASS: changed request digest rejected';END $f$;
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-one'),'synthetic','fixture-receipt-original','test-model','fixture-normalized-v1',pg_temp.good_usage())='candidate_for_review','first exact receipt retained, not an authorization to settle');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-one'),'synthetic','fixture-receipt-original','test-model','fixture-normalized-v1',pg_temp.good_usage())='identical_replay','identical receipt replay is recognized');
+SELECT pg_temp.check_true((SELECT count(*)=1 FROM public.ravdic_usage_provider_reports WHERE external_report_id='fixture-receipt-original'),'same evidence does not duplicate');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-one'),'synthetic','fixture-receipt-original','test-model','fixture-normalized-v1','{"inputTokens":"11","outputTokens":"2","totalTokens":"13","cachedInputTokens":"0","reasoningOutputTokens":"1"}')='review_required','same ID, conflicting normalized receipt enters review');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.status(pg_temp.receipt_request('fixture-gate-one'))='review_required','conflict prevents candidate status even on original replay');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-two'),'synthetic','fixture-receipt-original','test-model','fixture-normalized-v1',pg_temp.good_usage())='review_required','global synthetic provider receipt collision detected across requests');
+SELECT pg_temp.check_true((SELECT count(*)=1 FROM ravdic_ai_receipt_private.claims WHERE external_report_id='fixture-receipt-original'),'global receipt ownership retained once');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.status(pg_temp.receipt_request('fixture-gate-two'))='review_required','second request also quarantined');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-three'),'synthetic','fixture-bad-route','wrong-route','fixture-normalized-v1',pg_temp.good_usage())='review_required','route substitution denied');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-four'),'synthetic','fixture-bad-usage','test-model','fixture-normalized-v1','{"inputTokens":10,"outputTokens":"2","totalTokens":"12","cachedInputTokens":"0","reasoningOutputTokens":"1"}')='review_required','raw numeric / unverified shape fails closed');
+SELECT pg_temp.check_true(ravdic_ai_receipt_private.record_receipt(pg_temp.receipt_request('fixture-gate-four'),'synthetic','fixture-bad-scalar','test-model','fixture-normalized-v1','7')='review_required','non-object usage fails closed');
+SELECT pg_temp.check_true((SELECT count(*)=0 FROM public.ravdic_usage_settlements s JOIN public.ravdic_usage_requests r USING (request_id) WHERE r.idempotency_key LIKE 'fixture-gate-%'),'receipt gate never settles or charges money');
+SELECT pg_temp.check_true((SELECT count(*)=0 FROM public.ravdic_usage_items i JOIN public.ravdic_usage_requests r USING (request_id) WHERE r.idempotency_key LIKE 'fixture-gate-%'),'no usage item written by unpriced receipt gate');
+SELECT pg_temp.check_true(NOT has_schema_privilege('authenticated','ravdic_ai_receipt_private','USAGE') AND NOT has_schema_privilege('anon','ravdic_ai_receipt_private','USAGE') AND NOT has_schema_privilege('service_role','ravdic_ai_receipt_private','USAGE'),'no ordinary or service-role schema grant');
+SELECT pg_temp.check_true(NOT has_function_privilege('authenticated','ravdic_ai_receipt_private.record_receipt(uuid,text,text,text,text,jsonb)','EXECUTE') AND NOT has_function_privilege('service_role','ravdic_ai_receipt_private.record_receipt(uuid,text,text,text,text,jsonb)','EXECUTE'),'receipt entrypoint is not callable by clients or service role');

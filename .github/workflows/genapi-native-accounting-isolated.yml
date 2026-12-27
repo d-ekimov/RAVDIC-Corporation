@@ -71,3 +71,15 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash tests/full-finance/concurrent-reserve.sh
+      - name: Install local-only durable receipt gate candidate
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/receipt-gate.sql
+      - name: Test receipt identity, replay, mismatch and quarantine
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/receipt-gate-cases.sql
+      - name: Concurrent cross-request receipt collision
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/full-finance/concurrent-receipt-gate.sh
