@@ -9,7 +9,7 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:false,url:'https://zzjfceazpjpavnyyigek.supabase.co',
     // Public Turnstile site key only. Google and existing-account login are approved; shared signup policy is unchanged.
     authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:true}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'
@@ -118,7 +118,7 @@
     if(route==='/auth/v1/token')return [...url.searchParams.keys()].join(',')==='grant_type'&&['password','pkce','refresh_token'].includes(url.searchParams.get('grant_type'));
     if(route==='/auth/v1/logout')return url.search==='?scope=local';
     if(/^\/auth\/v1\/factors\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:challenge|verify)$/i.test(route))return !url.search;
-    return !url.search&&(new Set(['/rest/v1/rpc/ravdic_get_my_permissions','/rest/v1/rpc/ravdic_get_users','/rest/v1/rpc/ravdic_get_audit_log']).has(route)||(config.cmsEnabled===true&&new Set(['/rest/v1/rpc/ravdic_cms_admin_read','/rest/v1/rpc/ravdic_cms_change']).has(route))||(config.supportEnabled===true&&new Set(['/rest/v1/rpc/ravdic_create_support_ticket','/rest/v1/rpc/ravdic_get_my_support_tickets','/rest/v1/rpc/ravdic_get_support_tickets','/rest/v1/rpc/ravdic_update_support_ticket']).has(route)));
+    return !url.search&&(new Set(['/rest/v1/rpc/ravdic_get_my_permissions','/rest/v1/rpc/ravdic_get_users','/rest/v1/rpc/ravdic_get_audit_log']).has(route)||(config.cmsEnabled===true&&new Set(['/rest/v1/rpc/ravdic_cms_admin_read','/rest/v1/rpc/ravdic_cms_change']).has(route))||(config.supportEnabled===true&&new Set(['/rest/v1/rpc/ravdic_create_support_ticket','/rest/v1/rpc/ravdic_get_my_support_tickets','/rest/v1/rpc/ravdic_get_support_tickets','/rest/v1/rpc/ravdic_update_support_ticket']).has(route))||(config.overviewEnabled===true&&new Set(['/rest/v1/rpc/ravdic_admin_user_overview','/rest/v1/rpc/ravdic_admin_product_access_overview']).has(route)));
   }
   function guardFetch(gen){
     const fetcher=env.fetch||globalThis.fetch;

@@ -6,7 +6,7 @@ const VERIFIED_BACKEND=true;
 const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
 const ROLE_BACKEND_VERIFIED=false;
-const OVERVIEW_BACKEND_VERIFIED=false;
+const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
 const copy={
  checking:['Проверяем сессию…','Checking session…'],
  'signed-out':['Войдите в аккаунт RAVDIC.','Sign in to your RAVDIC account.'],
@@ -230,10 +230,11 @@ function overviewPermissions(){return access.state==='authorized'&&(['users.read
 function bindOverview(){
  const status=$('overview-status');if(!status)return;
  const enabled=OVERVIEW_BACKEND_VERIFIED&&overviewPermissions()&&!suspended;
- const labels={off:['Серверные показатели ещё не проверены.','Overview backend not verified.'],denied:['Недостаточно разрешений.','Insufficient permissions.'],loading:['Проверяем показатели…','Loading overview…'],ready:['Показаны только разрешённые подтверждённые агрегаты.','Only permitted, verified aggregates displayed.']};
- status.textContent=t(...labels[!overviewPermissions()?'denied':!enabled?'off':overview.busy?'loading':'ready']);
+ const labels={off:['Серверные показатели ещё не проверены.','Overview backend not verified.'],denied:['Недостаточно разрешений.','Insufficient permissions.'],loading:['Проверяем показатели…','Loading overview…'],ready:['Показаны только разрешённые подтверждённые агрегаты.','Only permitted, verified aggregates displayed.'],partial:['Некоторые показатели недоступны. Обновите данные.','Some metrics are unavailable. Reload the data.']};
+ status.textContent=t(...labels[!overviewPermissions()?'denied':!enabled?'off':overview.busy?'loading':[overview.users,overview.products].some(x=>x&&x.state!=='ok')?'partial':'ready']);
  const row=overview.users?.state==='ok'?overview.users.rows[0]:null;
  $('overview-total').textContent=row?.total_accounts??'—';$('overview-new').textContent=row?.new_registrations??'—';$('overview-window').textContent=row?`${row.window_start||'—'} – ${row.window_end||'—'}`:'';
+ for(const [id,value] of [['metric-total',row?.total_accounts],['metric-registrations',row?.new_registrations]]){const el=$(id);if(el)el.textContent=value??'—';const note=$(id+'-note');if(note)note.textContent=value!=null?t('Подтверждённые данные','Verified data'):overview.busy?t('Загрузка…','Loading…'):t('Недоступно','Unavailable')}
  const list=$('overview-products');list.replaceChildren();if(overview.products?.state==='ok')for(const r of overview.products.rows){const tr=document.createElement('tr');for(const v of [r.product_name||r.product_key,r.product_status,r.eligible_assigned_accounts,r.as_of]){const td=document.createElement('td');td.textContent=v??'—';tr.append(td)}list.append(tr)}
  $('overview-reload').disabled=!enabled||overview.busy;$('overview-reload').onclick=()=>loadOverview();
  $('overview-prev').disabled=!enabled||overview.busy||overview.page===0;$('overview-prev').onclick=()=>{overview.page--;return loadOverview()};
@@ -261,7 +262,7 @@ function render(){
  $('sidebar').innerHTML=authorized?`<a class="brand" href="#home"><img src="assets/logo.png" alt=""><div><b>RAVDIC</b><small>ADMINISTRATION</small></div></a><p class="tagline">${t('Центр управления корпорацией','Corporate control center')}</p><nav>${sections.map(s=>`<a href="#${s[0]}" ${id===s[0]?'class="active" aria-current="page"':''}><span>${s[1]}</span>${t(s[2],s[3])}</a>`).join('')}</nav><section class="panel ecosystem"><h2>${t('Экосистема RAVDIC','RAVDIC ecosystem')}</h2>${[['RAVDIC Corporation','../'],...products.map(p=>[p[0],p[3]])].map(p=>`<a href="${p[1]}"><span>◇ ${p[0]}</span><small>↗</small></a>`).join('')}</section>`:'';
  $('header').innerHTML=`<div class="welcome"><img src="assets/logo.png" alt=""><div><h1>${id==='home'?t('Центр управления RAVDIC','RAVDIC control center'):t(section[2],section[3])}</h1><small>${t('Единый центр управления экосистемой','Unified ecosystem management')}</small></div></div><div class="tools">${authorized?`<a href="#notifications" aria-label="${t('Уведомления','Notifications')}">♧</a><a href="#support" aria-label="${t('Поддержка','Support')}">ⓘ</a>`:''}<button id="language">◎ ${lang.toUpperCase()} ▾</button><a class="profile" id="admin-profile" href="../auth/login/"><span class="avatar">♙</span><div>${access.state==='authorized'?t('Сессия подтверждена','Session verified'):t('Войти','Sign in')}<small>${access.state==='authorized'?'AAL2':t('Доступ не проверен','Access not verified')}</small></div></a></div>`;
  $('admin-profile').href=loginUrl();
- $('view').innerHTML=statusNotice()+(access.state==='authorized'?((id==='home'?home():detail(id))+(overviewRoute(id)?overviewPanel():'')):`<section class="panel"><a id="admin-signin" href="../auth/login/">${t('Перейти ко входу','Go to sign in')}</a> <button id="admin-retry">${t('Повторить проверку','Retry access check')}</button></section>`);
+ $('view').innerHTML=statusNotice()+(access.state==='authorized'?((id==='home'?home():detail(id))+(overviewRoute(id)&&id!=='home'?overviewPanel():'')):`<section class="panel"><a id="admin-signin" href="../auth/login/">${t('Перейти ко входу','Go to sign in')}</a> <button id="admin-retry">${t('Повторить проверку','Retry access check')}</button></section>`);
  if($('admin-signin'))$('admin-signin').href=loginUrl();
  if($('admin-retry'))$('admin-retry').onclick=refresh;
  $('language').onclick=()=>{lang=lang==='ru'?'en':'ru';try{localStorage.setItem('ravdic-admin-language',lang)}catch{}render()};
