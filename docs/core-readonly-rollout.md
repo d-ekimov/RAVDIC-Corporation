@@ -1,6 +1,6 @@
 # First release: read-only RAVDIC core
 
-Status: candidate only; the working site and shared Auth settings are unchanged. The global live gate and Google button remain disabled pending review.
+Status: maintainer approved the first read-only release with Google and the existing shared signup policy left open. This branch activates the bounded core configuration; the public deployment must still be verified.
 
 ## Scope
 
@@ -12,7 +12,7 @@ Status: candidate only; the working site and shared Auth settings are unchanged.
 
 ## Shared Auth decision (required before enabling Google)
 
-The RAVDIC and AI Studio applications share an Auth project. Hiding the RAVDIC registration form is **not** a server-side restriction on new accounts. Google OAuth may create a new account if the shared Auth policy allows it. A global signup restriction can affect AI Studio, including its mobile application. Do not silently change shared signup settings or claim this is an existing-account-only release until the policy is checked and the owner chooses the intended behavior. Leave Google off until that review.
+The RAVDIC and AI Studio applications share an Auth project. Hiding the RAVDIC registration form is **not** a server-side restriction on new accounts. Google OAuth may create a new account if the shared Auth policy allows it. A global signup restriction can affect AI Studio, including its mobile application. Do not silently change shared signup settings or claim this is an existing-account-only release until the policy is checked and the owner chooses the intended behavior. The maintainer selected keeping the existing signup setting enabled. New Google users may join as ordinary accounts; the server signup trigger assigns the ordinary user role. No shared Auth setting is changed.
 
 ## Release sequence
 
@@ -25,5 +25,5 @@ The RAVDIC and AI Studio applications share an Auth project. Hiding the RAVDIC r
 
 ## Evidence
 
-The closed owner preview passed real sign-in/MFA and the user-list UI; server read denial was independently verified for an ordinary AAL2 account. The revised guest and synthetic authenticated views show the expected menu, journal, profile, and security states. The synthetic network test exercises the narrow core allowlist with activation simulated in memory. Preview permissions and listeners were removed. The public deployment and Google signup policy remain unverified.
+The closed owner preview passed real sign-in/MFA and the user-list UI; server read denial was independently verified for an ordinary AAL2 account. The revised guest and synthetic authenticated views show the expected menu, journal, profile, and security states. The synthetic network test exercises the narrow core allowlist with activation simulated in memory. Preview permissions and listeners were removed. The signup switch was verified enabled and the incoming-account trigger verified to assign the ordinary user role. Public deployment and fresh browser acceptance remain to be verified.
 

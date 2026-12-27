@@ -1,6 +1,13 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const create=require('../shared/ravdic-cloud.js');
+const actualCreate=require('../shared/ravdic-cloud.js');
+// Legacy full-feature adapter tests use an explicitly disabled, in-memory copy; no real network is invoked.
+const fsFixture=require('node:fs'),ModuleFixture=require('node:module'),fixtureFile=require.resolve('../shared/ravdic-cloud.js');
+const fixtureSource=fsFixture.readFileSync(fixtureFile,'utf8');
+const disabledSource=fixtureSource.replace("releaseMode:'core-readonly',liveEnabled:true","releaseMode:'core-readonly',liveEnabled:false");
+assert.notEqual(disabledSource,fixtureSource);
+const disabledModule=new ModuleFixture(fixtureFile,module);disabledModule.filename=fixtureFile;disabledModule.paths=module.paths;disabledModule._compile(disabledSource,fixtureFile);
+const create=disabledModule.exports;
 const A='11111111-1111-4111-8111-111111111111', B='22222222-2222-4222-8222-222222222222';
 function store(){const entries=new Map();return {getItem:k=>entries.get(k)??null,setItem:(k,v)=>entries.set(k,String(v)),removeItem:k=>entries.delete(k)};}
 function fixture(env,createApi=create){
@@ -23,7 +30,7 @@ test('network failures do not expose raw error or infer session success',async()
 test('pending profile read is invalidated on subject replacement',async()=>{const f=fixture();await f.api.init({createClient:f.make});let resolve;f.delay(new Promise(done=>resolve=done));const pending=f.api.getProfile();await new Promise(r=>setImmediate(r));f.setOwner(B);resolve();await assert.rejects(pending);});
 test('auth event is deferred and does not provide raw tokens, local logout clears owner',async()=>{const f=fixture();await f.api.init({createClient:f.make});const ev=[];const subscription=await f.api.onAuthStateChange((...args)=>ev.push(args));f.emit('TOKEN_REFRESHED');assert.deepEqual(ev,[]);await new Promise(r=>setTimeout(r,10));assert.deepEqual(ev,[['TOKEN_REFRESHED',A]]);assert.equal(await f.api.signOut(),true);assert.equal(await f.api.getVerifiedUser(),null);subscription.unsubscribe();await new Promise(r=>setTimeout(r,10));});
 
-test('browser runtime cannot inject a factory or start live production by default',async()=>{const vm=require('node:vm');const fs=require('node:fs');const context=vm.createContext({location:{origin:'https://d-ekimov.github.io'}});vm.runInContext(fs.readFileSync(require.resolve('../shared/ravdic-cloud.js'),'utf8'),context);let invoked=false;await assert.rejects(context.RAVDICCloud.init({createClient:()=>{invoked=true}}),/outside tests/);await assert.rejects(context.RAVDICCloud.init(),e=>e.code==='RAVDIC_LIVE_DISABLED');assert.equal(invoked,false);});
+test('browser runtime cannot inject a factory in the active release; disabled rollback still refuses network',async()=>{const vm=require('node:vm');const context=vm.createContext({location:{origin:'https://d-ekimov.github.io'}});vm.runInContext(fixtureSource,context);let invoked=false;await assert.rejects(context.RAVDICCloud.init({createClient:()=>{invoked=true}}),/outside tests/);assert.equal(context.RAVDICCloud.config.liveEnabled,true);assert.equal(invoked,false);const rollback=vm.createContext({location:{origin:'https://d-ekimov.github.io'}});vm.runInContext(disabledSource,rollback);await assert.rejects(rollback.RAVDICCloud.init(),e=>e.code==='RAVDIC_LIVE_DISABLED');});
 
 test('opaque one-use binding, exact token expectation, fetch guard and replacement',async()=>{const f=fixture();await f.api.init({createClient:f.make});const a=f.opts.auth,fetch=f.opts.global.fetch;const path='https://zzjfceazpjpavnyyigek.supabase.co/auth/v1/user';const req={method:'PUT',headers:{Authorization:'Bearer synthetic'}};
  a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));
@@ -67,13 +74,9 @@ test('support create and staff update exact POST require bound owner, staff auth
 });
 
 test('core release activation allows only existing-account auth and exact read routes',async()=>{
- const fs=require('node:fs'),Module=require('node:module');
- const file=require.resolve('../shared/ravdic-cloud.js'),src=fs.readFileSync(file,'utf8');
- assert.match(src,/releaseMode:'core-readonly',liveEnabled:false/);
- const mod=new Module(file,module);mod.filename=file;mod.paths=module.paths;
- mod._compile(src.replace("releaseMode:'core-readonly',liveEnabled:false","releaseMode:'core-readonly',liveEnabled:true"),file);
- const f=fixture(undefined,mod.exports);await f.api.init({createClient:f.make});
- assert.equal(f.api.config.liveEnabled,true);assert.equal(f.api.config.releaseMode,'core-readonly');assert.equal(f.api.config.authUi.googleEnabled,false);assert.equal(Object.isFrozen(f.api.config.authUi),true);
+ assert.match(fixtureSource,/releaseMode:'core-readonly',liveEnabled:true/);
+ const f=fixture(undefined,actualCreate);await f.api.init({createClient:f.make});
+ assert.equal(f.api.config.liveEnabled,true);assert.equal(f.api.config.releaseMode,'core-readonly');assert.equal(f.api.config.authUi.googleEnabled,true);assert.equal(Object.isFrozen(f.api.config.authUi),true);
  const api='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch;
  for(const [method,path] of [['GET','/auth/v1/user'],['GET','/auth/v1/factors'],['GET','/rest/v1/ravdic_profiles?user_id=eq.'+A],['GET','/rest/v1/ravdic_user_products'],['GET','/rest/v1/ravdic_wallets'],['GET','/rest/v1/ravdic_wallet_ledger'],['POST','/auth/v1/token?grant_type=password'],['POST','/auth/v1/token?grant_type=pkce'],['POST','/auth/v1/token?grant_type=refresh_token'],['POST','/rest/v1/rpc/ravdic_get_my_permissions'],['POST','/rest/v1/rpc/ravdic_get_users'],['POST','/rest/v1/rpc/ravdic_get_audit_log']])await send(api+path,{method});
  assert.equal(f.sent.length,12);

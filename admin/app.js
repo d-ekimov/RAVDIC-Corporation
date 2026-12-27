@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id);
 let access={state:'checking',user:null,keys:new Set()}, authController=null, generation=0, pageIndex=0, currentRows=null, suspended=false;
-// Core read backend verified; all live access remains globally disabled for review.
+// Core reads are approved for the read-only release; management stays disabled.
 // Other backend switches stay off until their separate acceptance and rollout.
 const VERIFIED_BACKEND=true;
 const CMS_BACKEND_VERIFIED=false;
