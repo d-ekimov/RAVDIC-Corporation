@@ -66,3 +66,5 @@ test('Turnstile is mounted below the submit button, centered, and compact on nar
   assert.equal(result.className,'auth-captcha');assert.equal(result.beforeFeedback,true);assert.equal(result.width,width);assert.equal(result.size,expected);assert.equal(result.key,'synthetic-layout-key');assert.equal(result.callback,'function');
  }
 });
+
+test('core support uses independent reviewed release flag, no profile or security expansion',async()=>{const b=guardBridge();b.config={environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,supportEnabled:false};const x=boot({bridge:b});await tick();x.eval('window.RAVDIC_AUTH_UI_CONFIG={reviewedSupportBackend:true}');assert.equal(x.eval('supportReady()'),false);b.config.supportEnabled=true;assert.equal(x.eval('supportReady()'),true);assert.equal(x.eval('avatarReady()'),false);assert.equal(x.eval('emailSecurityReady()'),false);});

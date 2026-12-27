@@ -4,7 +4,7 @@ let access={state:'checking',user:null,keys:new Set()}, authController=null, gen
 // Other backend switches stay off until their separate acceptance and rollout.
 const VERIFIED_BACKEND=true;
 const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
-const SUPPORT_BACKEND_VERIFIED=false;
+const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
 const ROLE_BACKEND_VERIFIED=false;
 const OVERVIEW_BACKEND_VERIFIED=false;
 const copy={
@@ -18,7 +18,7 @@ const copy={
 const entry=new URL('../auth/login/',document.currentScript.src);
 function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new URL('./',document.currentScript?.src||location.href).href);return out.href;}
 function route(){let id=location.hash.slice(1);return sections.some(s=>s[0]===id)?id:'home';}
-function statusNotice(){const label=access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
+function statusNotice(){const label=access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
 const cmsSiteKeys=['corporation','games','robotics','apps','web'];
 const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],date:''});
 const cmsInitial=()=>({form:cmsNew(),dirty:false,rows:[],history:[],busy:false,uncertain:false,page:0,hpage:0,next:false,hnext:false,published:null,message:'',preview:false});
@@ -111,7 +111,8 @@ function supportMsg(code){
  const labels={off:['Сервер поддержки ещё не проверен; обращения и операции отключены.','Support backend not verified; tickets and updates disabled.'],denied:['Нет разрешения support.manage.','Missing support.manage permission.'],ok:['Данные обновлены.','Data refreshed.'],saved:['Изменение сохранено в кабинете.','Update saved in the account.'],noop:['Изменений нет.','No changes.'],invalid:['Проверьте статус и ответ. Для решения требуется ответ.','Check status and reply. Resolving requires a reply.'],conflict:['Обращение изменилось или закрыто. Обновите список.','Ticket changed or closed. Reload the list.'],uncertain:['Результат не подтверждён. Не повторяйте: обновите список.','Result not confirmed. Do not retry; reload the list.'],unavailable:['Данные недоступны.','Data unavailable.'],busy:['Запрос выполняется…','Request in progress…']};
  return t(...(labels[code]||labels.unavailable));
 }
-function selectSupport(row){support.selected=row||null;support.reply='';support.newStatus='in_progress';support.uncertain=false}
+const supportStatusLabel=status=>({open:t('Открыто','Open'),in_progress:t('В работе','In progress'),resolved:t('Решено','Resolved')})[status]||'-';
+function selectSupport(row){support.selected=row||null;support.reply='';support.newStatus=row?.status==='resolved'?'resolved':'in_progress';support.uncertain=false}
 function bindSupport(){
  const status=$('support-status');if(!status)return;
  status.textContent=supportMsg(!supportCanUse()?'denied':support.busy?'busy':support.message||(!SUPPORT_BACKEND_VERIFIED?'off':'ok'));
@@ -120,14 +121,14 @@ function bindSupport(){
  $('support-reload').disabled=!live;$('support-reload').onclick=()=>loadSupport();
  $('support-prev').disabled=!live||support.page===0;$('support-prev').onclick=()=>{support.page--;return loadSupport()};
  $('support-next').disabled=!live||!support.next;$('support-next').onclick=()=>{support.page++;return loadSupport()};
- const list=$('support-tickets');list.replaceChildren();const blank=document.createElement('option');blank.value='';blank.textContent=t('Выберите обращение','Select ticket');list.append(blank);
- for(const row of support.rows){const opt=document.createElement('option');opt.value=row.ticket_id;opt.textContent=(typeof row.subject==='string'?row.subject:row.ticket_id)+' · '+row.status;list.append(opt)}
+ const list=$('support-tickets');list.replaceChildren();const blank=document.createElement('option');blank.value='';blank.textContent=support.rows.length?t('Выберите обращение','Select ticket'):t('Нет обращений','No tickets');list.append(blank);
+ for(const row of support.rows){const opt=document.createElement('option');opt.value=row.ticket_id;opt.textContent=(typeof row.subject==='string'?row.subject:row.ticket_id)+' · '+supportStatusLabel(row.status);list.append(opt)}
  list.value=support.selected?.ticket_id||'';list.disabled=!live||support.uncertain;list.onchange=()=>{selectSupport(support.rows.find(row=>row.ticket_id===list.value));support.message='';render()};
  const row=support.selected;
  $('support-ticket').hidden=!row;
  $('support-subject').textContent=row?.subject||'';
  $('support-body').textContent=row?.body||'';
- $('support-meta').textContent=row?`${row.ticket_id} · ${row.status} · ${row.updated_at}`:'';
+ $('support-meta').textContent=row?`${row.ticket_id} · ${supportStatusLabel(row.status)} · ${row.updated_at}`:'';
  $('support-existing').textContent=row?.staff_reply||'—';
  $('support-new-status').value=support.newStatus;$('support-new-status').disabled=!editable;$('support-new-status').onchange=e=>{support.newStatus=e.target.value};
  $('support-reply').value=support.reply;$('support-reply').disabled=!editable;$('support-reply').oninput=e=>{support.reply=e.target.value};

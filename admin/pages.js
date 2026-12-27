@@ -27,15 +27,15 @@ const cmsPanel=()=>panel(t('Новости и публикации','News & publ
  `);
 
 const supportPanel=()=>panel(t('Поддержка','Support'),`
- <p class="muted" id="support-status" role="status"></p>
+ <div class="support-editor"><p class="muted" id="support-status" role="status"></p>
  <p class="muted">${t('Ответ сохраняется в кабинете пользователя. Внешние сообщения не отправляются.','Reply is saved in the user account. No external message is sent.')}</p>
- <label>${t('Статус','Status')} <select id="support-filter"><option value="">${t('Все','All')}</option><option value="open">${t('Открыт','Open')}</option><option value="in_progress">${t('В работе','In progress')}</option><option value="resolved">${t('Решён','Resolved')}</option></select></label>
- <div class="actions"><button type="button" id="support-reload">${t('Обновить','Reload')}</button><button type="button" id="support-prev">${t('Назад','Previous')}</button><button type="button" id="support-next">${t('Далее','Next')}</button></div>
- <label>${t('Обращения','Tickets')} <select id="support-tickets"></select></label>
- <section class="panel" id="support-ticket" hidden><h3 id="support-subject"></h3><small id="support-meta"></small><p id="support-body" style="white-space:pre-wrap"></p><h3>${t('Текущий ответ','Current reply')}</h3><p id="support-existing" style="white-space:pre-wrap"></p>
- <label>${t('Новый статус','New status')} <select id="support-new-status"><option value="in_progress">${t('В работе','In progress')}</option><option value="resolved">${t('Решён','Resolved')}</option></select></label>
- <label>${t('Ответ (оставьте пустым, чтобы сохранить прежний)','Reply (leave blank to preserve existing reply)')} <textarea id="support-reply" maxlength="4000" rows="5"></textarea></label>
- <button type="button" id="support-save">${t('Сохранить ответ и статус','Save reply and status')}</button></section>
+ <div class="cms-block"><label class="cms-field">${t('Статус','Status')} <select id="support-filter"><option value="">${t('Все','All')}</option><option value="open">${t('Открыт','Open')}</option><option value="in_progress">${t('В работе','In progress')}</option><option value="resolved">${t('Решён','Resolved')}</option></select></label>
+ <div class="cms-toolbar"><button type="button" id="support-reload">${t('Обновить','Reload')}</button><button type="button" id="support-prev">${t('Назад','Previous')}</button><button type="button" id="support-next">${t('Далее','Next')}</button></div>
+ <label class="cms-field">${t('Обращения','Tickets')} <select id="support-tickets"></select></label></div>
+ <section class="cms-block support-detail" id="support-ticket" hidden><h3 id="support-subject"></h3><small id="support-meta"></small><p id="support-body" style="white-space:pre-wrap"></p><h3>${t('Текущий ответ','Current reply')}</h3><p id="support-existing" style="white-space:pre-wrap"></p>
+ <label class="cms-field">${t('Новый статус','New status')} <select id="support-new-status"><option value="in_progress">${t('В работе','In progress')}</option><option value="resolved">${t('Решён','Resolved')}</option></select></label>
+ <label class="cms-field">${t('Ответ (оставьте пустым, чтобы сохранить прежний)','Reply (leave blank to preserve existing reply)')} <textarea id="support-reply" maxlength="4000" rows="5"></textarea></label>
+ <div class="cms-toolbar"><button class="cms-primary" type="button" id="support-save">${t('Сохранить ответ и статус','Save reply and status')}</button></div></section></div>
  `);
 
 const rolePanel=section=>panel(section==='roles'?t('Роли пользователя','User roles'):t('Доступ пользователя к продуктам','User product access'),`

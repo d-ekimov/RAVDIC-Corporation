@@ -4,7 +4,9 @@ const actualCreate=require('../shared/ravdic-cloud.js');
 // Legacy full-feature adapter tests use an explicitly disabled, in-memory copy; no real network is invoked.
 const fsFixture=require('node:fs'),ModuleFixture=require('node:module'),fixtureFile=require.resolve('../shared/ravdic-cloud.js');
 const fixtureSource=fsFixture.readFileSync(fixtureFile,'utf8');
-const closedCmsSource=fixtureSource.replace('cmsEnabled:true','cmsEnabled:false');
+const closedSupportSource=fixtureSource.replace('supportEnabled:true','supportEnabled:false');
+assert.notEqual(closedSupportSource,fixtureSource);const closedSupportModule=new ModuleFixture(fixtureFile,module);closedSupportModule.filename=fixtureFile;closedSupportModule.paths=module.paths;closedSupportModule._compile(closedSupportSource,fixtureFile);const closedSupportCreate=closedSupportModule.exports;
+const closedCmsSource=closedSupportSource.replace('cmsEnabled:true','cmsEnabled:false');
 assert.notEqual(closedCmsSource,fixtureSource);
 const closedCmsModule=new ModuleFixture(fixtureFile,module);closedCmsModule.filename=fixtureFile;closedCmsModule.paths=module.paths;closedCmsModule._compile(closedCmsSource,fixtureFile);
 const closedCmsCreate=closedCmsModule.exports;
@@ -98,7 +100,7 @@ test('core release activation allows only existing-account auth and exact read r
 test('CMS release gate allows only published reads and the two CMS RPCs; writes stay session-bound',async()=>{
  const src=fixtureSource;
  assert.match(src,/cmsEnabled:true/);
- const f=fixture(undefined,actualCreate);await f.api.init({createClient:f.make});
+ const f=fixture(undefined,closedSupportCreate);await f.api.init({createClient:f.make});
  assert.equal(f.api.config.cmsEnabled,true);
  const base='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch,a=f.opts.auth;
  a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));
@@ -113,3 +115,5 @@ test('CMS release gate allows only published reads and the two CMS RPCs; writes 
  });
  assert.equal(f.sent.length,3);
 });
+
+test('support release exact four RPCs only, explicit rollback closed',async()=>{assert.match(fixtureSource,/supportEnabled:true/);const f=fixture(undefined,actualCreate),closed=fixture(undefined,closedSupportCreate);await f.api.init({createClient:f.make});await closed.api.init({createClient:closed.make});assert.equal(closed.api.config.supportEnabled,false);assert.equal(f.api.config.supportEnabled,true);assert.ok(Object.isFrozen(f.api.config));const base='https://zzjfceazpjpavnyyigek.supabase.co/rest/v1/',post={method:'POST',headers:{Authorization:'Bearer synthetic'}},send=f.opts.global.fetch,a=f.opts.auth;a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));for(const name of ['ravdic_get_my_support_tickets','ravdic_get_support_tickets']){await assert.rejects(closed.opts.global.fetch(base+'rpc/'+name,post));await send(base+'rpc/'+name,post)}for(const name of ['ravdic_create_support_ticket','ravdic_update_support_ticket']){const path=base+'rpc/'+name;await assert.rejects(send(path,post));await f.api.withVerifiedSession(await f.api.captureSessionBinding(),async()=>{await assert.rejects(send(path+'?x=1',post));await send(path,post)})}await assert.rejects(send(base+'ravdic_support_tickets',{method:'GET'}));await assert.rejects(send(base+'rpc/ravdic_adjust_wallet',post));assert.equal(f.sent.length,4)});

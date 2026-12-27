@@ -43,3 +43,5 @@
 @media(max-width:950px){.cms-editor .cms-locales{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.cms-editor .cms-locales{grid-template-columns:1fr}.cms-block{padding:12px}.cms-language{padding:12px}.cms-toolbar>button{flex:1 1 155px}.cms-pagination>button{flex:1 1 auto}.cms-history .cms-toolbar{align-items:stretch}.cms-history .cms-pagination{flex:1 1 100%}}
 @media(max-width:400px){.cms-editor{gap:10px}.cms-block,.cms-language{padding:10px;gap:10px}.cms-field input,.cms-field select,.cms-field textarea{padding:10px}.cms-toolbar>button{flex-basis:100%}.cms-history table{min-width:400px}}
+
+.support-editor{display:grid;gap:14px;min-width:0}.support-editor p,.support-detail h3{margin:0}.support-detail[hidden]{display:none}.support-detail{overflow-wrap:anywhere}.support-detail #support-body,.support-detail #support-existing{padding:13px;border:1px solid #513966;border-radius:10px;background:#140e20}.support-detail .cms-field textarea{min-height:145px}
