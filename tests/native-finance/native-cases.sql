@@ -101,7 +101,7 @@ END $$;
 -- Exact native settlement CHECK equation only; no actual settlement/capture or wallet record is involved.
 INSERT INTO public.ravdic_usage_closures(request_id,status,cost_atoms,markup_atoms) VALUES
 ('00000000-0000-4000-8000-000000000021','completed',93750000000,5000000000);
-DO $ DECLARE failed_constraint text; BEGIN
+DO $$ DECLARE failed_constraint text; BEGIN
  BEGIN
   INSERT INTO public.ravdic_usage_settlements(request_id,user_id,currency_code,hold_id,amount_minor,minor_factor_atoms,usage_atoms,remainder_before_atoms,remainder_after_atoms)
   VALUES('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000099','RUB','00000000-0000-4000-8000-000000000031',0,10000000000000,98750000000,0,1);
