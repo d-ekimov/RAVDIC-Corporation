@@ -4,7 +4,11 @@ const actualCreate=require('../shared/ravdic-cloud.js');
 // Legacy full-feature adapter tests use an explicitly disabled, in-memory copy; no real network is invoked.
 const fsFixture=require('node:fs'),ModuleFixture=require('node:module'),fixtureFile=require.resolve('../shared/ravdic-cloud.js');
 const fixtureSource=fsFixture.readFileSync(fixtureFile,'utf8');
-const disabledSource=fixtureSource.replace("releaseMode:'core-readonly',liveEnabled:true","releaseMode:'core-readonly',liveEnabled:false");
+const closedCmsSource=fixtureSource.replace('cmsEnabled:true','cmsEnabled:false');
+assert.notEqual(closedCmsSource,fixtureSource);
+const closedCmsModule=new ModuleFixture(fixtureFile,module);closedCmsModule.filename=fixtureFile;closedCmsModule.paths=module.paths;closedCmsModule._compile(closedCmsSource,fixtureFile);
+const closedCmsCreate=closedCmsModule.exports;
+const disabledSource=closedCmsSource.replace("releaseMode:'core-readonly',liveEnabled:true","releaseMode:'core-readonly',liveEnabled:false");
 assert.notEqual(disabledSource,fixtureSource);
 const disabledModule=new ModuleFixture(fixtureFile,module);disabledModule.filename=fixtureFile;disabledModule.paths=module.paths;disabledModule._compile(disabledSource,fixtureFile);
 const create=disabledModule.exports;
@@ -75,7 +79,7 @@ test('support create and staff update exact POST require bound owner, staff auth
 
 test('core release activation allows only existing-account auth and exact read routes',async()=>{
  assert.match(fixtureSource,/releaseMode:'core-readonly',liveEnabled:true/);
- const f=fixture(undefined,actualCreate);await f.api.init({createClient:f.make});
+ const f=fixture(undefined,closedCmsCreate);await f.api.init({createClient:f.make});
  assert.equal(f.api.config.liveEnabled,true);assert.equal(f.api.config.releaseMode,'core-readonly');assert.equal(f.api.config.authUi.googleEnabled,true);assert.equal(Object.isFrozen(f.api.config.authUi),true);
  const api='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch;
  for(const [method,path] of [['GET','/auth/v1/user'],['GET','/auth/v1/factors'],['GET','/rest/v1/ravdic_profiles?user_id=eq.'+A],['GET','/rest/v1/ravdic_user_products'],['GET','/rest/v1/ravdic_wallets'],['GET','/rest/v1/ravdic_wallet_ledger'],['POST','/auth/v1/token?grant_type=password'],['POST','/auth/v1/token?grant_type=pkce'],['POST','/auth/v1/token?grant_type=refresh_token'],['POST','/rest/v1/rpc/ravdic_get_my_permissions'],['POST','/rest/v1/rpc/ravdic_get_users'],['POST','/rest/v1/rpc/ravdic_get_audit_log']])await send(api+path,{method});
@@ -93,9 +97,8 @@ test('core release activation allows only existing-account auth and exact read r
 
 test('CMS release gate allows only published reads and the two CMS RPCs; writes stay session-bound',async()=>{
  const src=fixtureSource;
- assert.match(src,/cmsEnabled:false/);
- const m=new ModuleFixture(fixtureFile,module);m.filename=fixtureFile;m.paths=module.paths;m._compile(src.replace('cmsEnabled:false','cmsEnabled:true'),fixtureFile);
- const f=fixture(undefined,m.exports);await f.api.init({createClient:f.make});
+ assert.match(src,/cmsEnabled:true/);
+ const f=fixture(undefined,actualCreate);await f.api.init({createClient:f.make});
  assert.equal(f.api.config.cmsEnabled,true);
  const base='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch,a=f.opts.auth;
  a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));

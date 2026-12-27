@@ -1,4 +1,4 @@
-/* RAVDIC Cloud: Reviewed core read-only release; administrative mutations and public email registration remain unavailable. Official Supabase JS pinned to 2.121.0.
+/* RAVDIC Cloud: Reviewed core read-only release with the approved CMS exception; other administrative mutations and public email registration remain unavailable. Official Supabase JS pinned to 2.121.0.
  * A session is not an authorization decision: backend RLS/RPC must check it.
  * Do not enable Production by editing URL parameters or browser storage.
  */
@@ -9,7 +9,7 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:false,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
     // Public Turnstile site key only. Google and existing-account login are approved; shared signup policy is unchanged.
     authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:true}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'

@@ -1,6 +1,6 @@
 # CMS incremental rollout checklist
 
-Status: candidate only. Current main remains the accepted read-only account/admin release; `cmsEnabled:false` until the maintainer approves opening this additional capability. All other feature gates stay closed.
+Status: maintainer approved activating CMS only. The reviewed CMS grants have been enabled and verified; this branch enables the single CMS flag for Pages release. All other feature gates stay closed.
 
 ## Acceptance evidence (local, no real records)
 - Two independent loopback browser rehearsals used the actual CMS interface and PGlite/PostgreSQL in memory with synthetic Auth claims and audit writer. The exact previously installed closed CMS SQL and client-enable SQL were applied only in the isolated database.
@@ -8,7 +8,7 @@ Status: candidate only. Current main remains the accepted read-only account/admi
 - Second run with the independent CMS feature flag: draft, publish, no misleading empty placeholder, unpublish and one genuine empty-state message. Counts: 1 draft, 3 history entries, 0 remaining publications, 3 audit entries. Both temporary servers stopped.
 - 82 automated synthetic/static checks pass, including the existing core activation path and the optional CMS network policy. This is not a real hosted write or independently verified live SMTP/Storage integration.
 
-## Approved scope for a later activation
+## Approved scope
 - Public visitors read only published snapshots selected by site and time. No public draft/history reads, admin data, raw HTML, external media, schedules replacing a visible article, or broad Storage permissions.
 - Only a verified AAL2 session with `news.publish` may read admin drafts/history or save, publish, and unpublish. Existing ordinary users cannot gain permission from user-editable metadata. Each success writes revision history and an audit event atomically.
 - Candidate network and UI gate `cmsEnabled` is separate from all support, roles, product assignment, financial, profile, security, and aggregate gates. No changes to the shared signup policy, AI Studio, Staging, accounts, or existing balances.
