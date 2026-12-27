@@ -8,6 +8,7 @@ const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true
 const QUALITY_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportQualityEnabled===true;
 const MESSAGES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportMessagesEnabled===true;
 const BONUS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.bonusEnabled===true;
+const NOTIFICATIONS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.notificationsEnabled===true;
 const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
 const PRODUCT_MANAGEMENT_VERIFIED=window.RAVDICCloud?.config?.productAccessEnabled===true;
 const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
@@ -443,6 +444,24 @@ async function bonusSubmit(){
  bonus.amount='';bonus.reason='';render();await bonusLoadDetails();
 }
 
+
+let notificationAdmin={rows:[],busy:false,message:''};
+function notificationAdminCanUse(){return NOTIFICATIONS_BACKEND_VERIFIED&&!suspended&&access.state==='authorized'&&access.keys.has('roles.manage')&&access.keys.has('audit.read')&&Boolean(authController)}
+function bindNotificationAdmin(){
+ const status=$('notice-admin-status');if(!status)return;
+ const allowed=notificationAdminCanUse();status.textContent=!allowed?t('Доступно только владельцу с 2FA.','Owner with 2FA only.'):notificationAdmin.busy?t('Загрузка…','Loading…'):notificationAdmin.message||t('Реальные события.','Actual events.');
+ $('notice-admin-reload').disabled=!allowed||notificationAdmin.busy;$('notice-admin-reload').onclick=()=>loadNotificationAdmin();
+ const labels={support_reply:t('Ответ поддержки','Support reply'),support_resolved:t('Закрытие обращения','Ticket closure'),bonus_grant:t('Начисление бонусов','Bonus grant'),product_access:t('Изменение доступа','Product access change')};
+ const body=$('notice-admin-rows');body.replaceChildren();for(const row of notificationAdmin.rows){const tr=document.createElement('tr');for(const v of [labels[row.kind],row.total,row.unread]){const td=document.createElement('td');td.textContent=v;tr.append(td)}body.append(tr)}
+}
+async function loadNotificationAdmin(){
+ if(!notificationAdminCanUse()||notificationAdmin.busy||route()!=='notifications')return;
+ const mark=++generation,actor=access.user.id;notificationAdmin.busy=true;render();
+ const r=await authController.notificationOverview(actor);if(suspended||mark!==generation||route()!=='notifications'||access.user?.id!==actor)return;
+ notificationAdmin.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ notificationAdmin.rows=r.state==='ok'?r.rows:[];notificationAdmin.message=r.state==='ok'?t('Данные обновлены.','Data refreshed.'):t('Данные недоступны.','Data unavailable.');render();
+}
+
 function render(){
  document.documentElement.lang=lang;
  const authorized=access.state==='authorized', id=authorized?route():'home', section=sections.find(s=>s[0]===id);
@@ -467,6 +486,7 @@ function render(){
  if(access.state==='authorized'&&cmsRoute(id))bindCms();
  if(access.state==='authorized'&&id==='support')bindSupport();
  if(access.state==='authorized'&&id==='finance'&&BONUS_BACKEND_VERIFIED)bonusBind();
+ if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
  if(access.state==='authorized'&&id==='products')bindProductEditor();
  if(access.state==='authorized'&&overviewRoute(id))bindOverview();
@@ -489,7 +509,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();render();
+ access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -498,6 +518,7 @@ async function loadRows(){
  if(cmsRoute(kind)){await loadCms(false,null);return;}
  if(kind==='support'){await loadSupport();return;}
  if(kind==='finance'&&BONUS_BACKEND_VERIFIED){await bonusLoadTargets();return;}
+ if(kind==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED){await loadNotificationAdmin();return;}
  if(roleRoute(kind)){await loadRoleTargets();if(kind==='products')await loadOverview();return;}
  if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
@@ -513,12 +534,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    access=next;render();if(access.state==='authorized'&&reloadRows!==false)loadRows();
@@ -526,7 +547,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
