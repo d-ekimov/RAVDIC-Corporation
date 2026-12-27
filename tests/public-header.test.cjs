@@ -15,11 +15,11 @@ class Element {
   focus(){}
 }
 const flush=()=>new Promise(r=>setImmediate(r));
-function fixture({user=null,profile=null,permissions=[]}={}){
+function fixture({user=null,profile=null,permissions=[],staffConsoleEnabled=false}={}){
   const button=new Element('button'), body=new Element('body'), head=new Element('head');
   let session=user, p=profile, keys=permissions, onChange, navigated=''; const windowEvents={};
   const location={href:'https://d-ekimov.github.io/RAVDIC-Corporation/apps/',assign:u=>{navigated=u}};
-  const api={config:{url:'https://mznkyfqxeroohoauxshe.supabase.co'},init:async()=>{},
+  const api={config:{url:'https://mznkyfqxeroohoauxshe.supabase.co',staffConsoleEnabled},init:async()=>{},
     getVerifiedUser:async()=>session,getProfile:async()=>p,getPermissions:async()=>keys,
     safeReturnUrl:(u)=>u, captureSessionBinding:async()=>({owner:session?.id}), assertSessionBinding:async(b)=>b.owner===session?.id?session:null, onAuthStateChange:async cb=>{onChange=cb}, signOut:async(b)=>{if(b?.owner!==session?.id)throw Error('stale');session=null;onChange?.('SIGNED_OUT') }};
   const document={currentScript:{src:'https://d-ekimov.github.io/RAVDIC-Corporation/ravdic-auth.js'},documentElement:{lang:'en'},body,head,readyState:'complete',
@@ -33,3 +33,4 @@ test('signed in renders own avatar and permission-gated admin link',async()=>{co
 test('other user profile and untrusted avatar do not render',async()=>{const f=fixture({user:{id:'u1'},profile:{user_id:'u2',avatar_url:'https://example.test/a.png'},permissions:[{permission_key:'profile.manage_own'}]});await flush();assert.ok(!f.button.children.some(c=>c.tagName==='img'));assert.ok(!f.menu.children.some(e=>e.href?.endsWith('/admin/')));f.change({id:'u3'},{user_id:'u3',avatar_url:'https://example.test/u3.png'},[]);await flush();assert.ok(!f.button.children.some(c=>c.tagName==='img'))});
 test('session replacement drops admin rights and logout closes menu',async()=>{const f=fixture({user:{id:'u1'},permissions:[{permission_key:'audit.read'}]});await flush();assert.ok(f.menu.children.some(e=>e.href?.endsWith('/admin/')));f.change({id:'u2'},null,[]);await flush();assert.ok(!f.menu.children.some(e=>e.href?.endsWith('/admin/')));f.button.onclick();const out=f.menu.children.find(e=>e.textContent==='Sign out');await out.listeners.click();await flush();assert.equal(f.button.title,'Sign in');assert.equal(f.menu.hidden,true)});
 test('pagehide clears old menu before BFCache and re-verifies on resume',async()=>{const f=fixture({user:{id:'u1'},permissions:[{permission_key:'audit.read'}]});await flush();assert.ok(f.menu.children.some(e=>e.href?.endsWith('/admin/')));f.button.onclick();f.hide();assert.equal(f.button.title,'Sign in');assert.equal(f.menu.hidden,true);assert.equal(f.menu.children.length,0);f.change({id:'u2'},null,[]);await flush();assert.equal(f.button.title,'Sign in');f.show();await flush();assert.equal(f.button.title,'My account');assert.ok(!f.menu.children.some(e=>e.href?.endsWith('/admin/')))});
+test('support-only public menu goes to dedicated staff console, full admin stays separate',async()=>{const f=fixture({user:{id:'u1'},staffConsoleEnabled:true,permissions:[{permission_key:'support.manage'},{permission_key:'support.create'}]});await flush();assert.ok(f.menu.children.some(e=>e.href?.endsWith('/support-staff/')));assert.ok(!f.menu.children.some(e=>e.href?.endsWith('/admin/')));f.change({id:'u1'},null,[{permission_key:'support.manage'},{permission_key:'roles.manage'}]);await flush();assert.ok(f.menu.children.some(e=>e.href?.endsWith('/admin/')));assert.ok(!f.menu.children.some(e=>e.href?.endsWith('/support-staff/')));});

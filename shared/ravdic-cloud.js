@@ -9,7 +9,7 @@
   'use strict';
   env=env||globalThis;
   const config=Object.freeze({
-    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,profileTextEnabled:true,avatarEnabled:true,mfaSettingsEnabled:true,notificationsEnabled:true,financeReadEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
+    environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,cmsEnabled:true,supportEnabled:true,overviewEnabled:true,rolesEnabled:true,productAccessEnabled:true,supportQualityEnabled:true,supportMessagesEnabled:true,bonusEnabled:true,profileTextEnabled:true,avatarEnabled:true,mfaSettingsEnabled:true,notificationsEnabled:true,financeReadEnabled:true,staffConsoleEnabled:true,url:'https://zzjfceazpjpavnyyigek.supabase.co',
     // Public Turnstile site key only. Google and existing-account login are approved; shared signup policy is unchanged.
     authUi:Object.freeze({turnstileSiteKey:'0x4AAAAAAFjpWgRYIgGwKivv',googleEnabled:true}),
     sdkVersion:'2.121.0',sdkUrl:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm'
@@ -17,7 +17,7 @@
   const publishableKey='sb_publishable_uZhcc1D66aEzG5xqoe1jcg_Ts7NZI3V';
   const storageKey='ravdic-production-auth-v1', tabStorageKey=storageKey+'-tab', preferenceKey=storageKey+'-remember';
   const prefix='/RAVDIC-Corporation/';
-  const allowed=new Set(['','games/','robotics/','apps/','web/','account/','admin/'].map(path=>prefix+path));
+  const allowed=new Set(['','games/','robotics/','apps/','web/','account/','admin/','support-staff/'].map(path=>prefix+path));
   let singleton=null, initializing=null, authEpoch=0, lastOwner=undefined, generation=0, clientMode=null, clientStorageKey=null, testMake=null, trackSub=null, activeMutation=null;
   const listeners=new Set(), bindings=new WeakMap();
   function store(which){

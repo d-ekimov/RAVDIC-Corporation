@@ -58,3 +58,5 @@
 #support-thread[hidden]{display:none!important}#support-thread p{white-space:pre-wrap;overflow-wrap:anywhere}#support-thread article{margin:12px 0}
 
 #bonus-confirm-panel[hidden]{display:none!important}#bonus-confirm-panel p,#bonus-receipt{overflow-wrap:anywhere;white-space:pre-wrap}
+
+body.staff-console main{margin-left:0!important;max-width:1280px;margin-right:auto!important;margin-left:auto!important}body.staff-console #view{max-width:1120px;margin-left:auto;margin-right:auto}body.staff-console #sidebar,body.staff-console #menu{display:none!important}
