@@ -362,6 +362,34 @@
       return {state:'ok',rows:r.data,hasNext:r.data.length===50};
     }
 
+
+    const catalogStatuses=['planned','development','alpha','beta','released','maintenance','archived'];
+    const catalogKeys=new Set(['ai_studio','evo_robotics','evoai','ravdic_games','ravdic_labs','ravdic_account']);
+    let catalogRows=new Map(),catalogActor=null,catalogMarker=-1,catalogBusy=false;
+    const catalogConfirmations=new WeakMap();
+    async function catalogRead(actor){
+      catalogRows.clear();catalogActor=null;catalogMarker=-1;
+      const marker=version,r=await scopedCall(options.verifiedCatalogBackend===true,'products.manage','ravdic_admin_catalog_read',{},actor,false);
+      if(r.state!=='ok')return r;
+      if(marker!==version||!Array.isArray(r.data)||r.data.length>6||new Set(r.data.map(x=>x?.product_key)).size!==r.data.length||r.data.some(x=>!x||!catalogKeys.has(x.product_key)||typeof x.name!=='string'||typeof x.description_ru!=='string'||typeof x.description_en!=='string'||!catalogStatuses.includes(x.status)||typeof x.is_public!=='boolean'||x.editable!==(x.product_key!=='ravdic_account')))return {state:'unavailable'};
+      catalogRows=new Map(r.data.map(x=>[x.product_key,x]));catalogActor=actor;catalogMarker=marker;return {state:'ok',rows:r.data};
+    }
+    function prepareCatalog(input,actor){
+      if(options.verifiedCatalogBackend!==true||catalogActor!==actor||catalogMarker!==version||!input)return null;
+      const old=catalogRows.get(input.product_key);
+      if(!old?.editable||!plain(input.name,100)||typeof input.description_ru!=='string'||input.description_ru.length>2000||/[<>]/.test(input.description_ru)||typeof input.description_en!=='string'||input.description_en.length>2000||/[<>]/.test(input.description_en)||!catalogStatuses.includes(input.status)||typeof input.is_public!=='boolean')return null;
+      const expected=Object.fromEntries(['name','description_ru','description_en','status','is_public'].map(k=>[k,old[k]]));
+      const args={p_key:old.product_key,p_expected:expected,p_name:input.name.trim(),p_description_ru:input.description_ru,p_description_en:input.description_en,p_status:input.status,p_is_public:input.is_public};
+      if(expected.name===args.p_name&&expected.description_ru===args.p_description_ru&&expected.description_en===args.p_description_en&&expected.status===args.p_status&&expected.is_public===args.p_is_public)return null;
+      const handle=Object.freeze(Object.create(null));catalogConfirmations.set(handle,{actor,marker:version,expires:Date.now()+60000,args});return handle;
+    }
+    async function confirmCatalog(handle,actor){
+      if(options.verifiedCatalogBackend!==true||catalogBusy)return {state:'unavailable'};
+      const info=catalogConfirmations.get(handle);if(!info)return {state:'invalid'};catalogConfirmations.delete(handle);
+      if(info.actor!==actor||info.marker!==version||Date.now()>=info.expires)return {state:'stale'};
+      catalogBusy=true;try{const r=await scopedCall(true,'products.manage','ravdic_admin_catalog_change',info.args,actor,true);catalogRows.clear();catalogActor=null;catalogMarker=-1;if(r.state!=='ok')return r;return typeof r.data==='boolean'?{state:'ok',changed:r.data}:{state:'uncertain'};}finally{catalogBusy=false}
+    }
+
     async function overviewRead(kind,page,expectedUser){
       const enable=options.verifiedOverviewBackend===true;
       if(!['users','products'].includes(kind)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
@@ -381,7 +409,7 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,supportOnly});
 });
