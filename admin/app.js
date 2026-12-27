@@ -13,6 +13,9 @@ const FINANCE_READ_BACKEND_VERIFIED=window.RAVDICCloud?.config?.financeReadEnabl
 const STAFF_CONSOLE=document.body?.dataset?.staffConsole==='true';
 const STAFF_CONSOLE_VERIFIED=window.RAVDICCloud?.config?.staffConsoleEnabled===true;
 const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true;
+const DIALOGUES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.dialoguesEnabled===true;
+let dialogueTarget=null;
+const dialogueCanUse=()=>DIALOGUES_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('users.read');
 const USER_SEARCH_BACKEND_VERIFIED=window.RAVDICCloud?.config?.userSearchEnabled===true;
 const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
 const PRODUCT_MANAGEMENT_VERIFIED=window.RAVDICCloud?.config?.productAccessEnabled===true;
@@ -27,7 +30,7 @@ const copy={
 };
 const entry=new URL('../auth/login/',document.currentScript.src);
 function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new URL('./',location.href).href);return out.href;}
-function route(){if(STAFF_CONSOLE)return 'support';let id=location.hash.slice(1);return sections.some(s=>s[0]===id)?id:'home';}
+function route(){if(STAFF_CONSOLE)return 'support';let id=location.hash.slice(1);return sections.some(s=>s[0]===id)&&(id!=='dialogues'||dialogueCanUse())?id:'home';}
 function statusNotice(){if(STAFF_CONSOLE)return '<div class="notice" role="status">'+(access.state==='authorized'?t('Доступ подтверждён. Рабочий кабинет службы поддержки.','Access verified. Support staff workspace.'):(access.state==='forbidden'?t('Требуются полномочия службы поддержки.','Support staff permission required.'):access.state==='mfa'?t('Для кабинета поддержки нужна двухфакторная аутентификация (AAL2).','Support staff workspace requires two-factor authentication (AAL2).'):t(...(copy[access.state]||copy.unavailable))))+'</div>';const label=access.state==='authorized'&&BONUS_BACKEND_VERIFIED?t('Доступ подтверждён. Начисление бонусов доступно по разрешениям; реальные платежи отключены.','Access verified. Bonus grants follow permissions; real payments disabled.'):access.state==='authorized'&&PRODUCT_MANAGEMENT_VERIFIED?t('Доступ подтверждён. Новости, поддержка, роли и продуктовые доступы доступны по разрешениям; финансовые операции отключены.','Access verified. News, support, roles and product access follow permissions; finances stay disabled.'):access.state==='authorized'&&ROLE_BACKEND_VERIFIED?t('Доступ подтверждён. Новости, поддержка и роли доступны по разрешениям; финансовые операции и управление продуктовым доступом отключены.','Access verified. News, support and roles follow permissions; finances and product access changes stay disabled.'):access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
 const cmsSiteKeys=['corporation','games','robotics','apps','web'];
 const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],date:''});
@@ -456,7 +459,7 @@ function bindNotificationAdmin(){
  const status=$('notice-admin-status');if(!status)return;
  const allowed=notificationAdminCanUse();status.textContent=!allowed?t('Доступно только владельцу с 2FA.','Owner with 2FA only.'):notificationAdmin.busy?t('Загрузка…','Loading…'):notificationAdmin.message||t('Реальные события.','Actual events.');
  $('notice-admin-reload').disabled=!allowed||notificationAdmin.busy;$('notice-admin-reload').onclick=()=>loadNotificationAdmin();
- const labels={support_reply:t('Ответ поддержки','Support reply'),support_resolved:t('Закрытие обращения','Ticket closure'),bonus_grant:t('Начисление бонусов','Bonus grant'),product_access:t('Изменение доступа','Product access change')};
+ const labels={support_reply:t('Ответ поддержки','Support reply'),support_resolved:t('Закрытие обращения','Ticket closure'),bonus_grant:t('Начисление бонусов','Bonus grant'),product_access:t('Изменение доступа','Product access change'),admin_message:t('Сообщение администрации','Administration message'),user_dialogue_reply:t('Ответ пользователя','User reply')};
  const body=$('notice-admin-rows');body.replaceChildren();for(const row of notificationAdmin.rows){const tr=document.createElement('tr');for(const v of [labels[row.kind],row.total,row.unread]){const td=document.createElement('td');td.textContent=v;tr.append(td)}body.append(tr)}
 }
 async function loadNotificationAdmin(){
@@ -571,7 +574,7 @@ function userSearchBind(){
  $('user-search-prev').disabled=!live||userSearch.page===0;$('user-search-prev').onclick=()=>{userSearch.page--;return userSearchLoad()};
  $('user-search-next').disabled=!live||!userSearch.next;$('user-search-next').onclick=()=>{userSearch.page++;return userSearchLoad()};
  const body=$('user-search-rows');body.replaceChildren();
- for(const user of userSearch.rows){const tr=document.createElement('tr');for(const v of [(user.display_name||'—')+' · '+user.user_id,user.username,user.email,user.assigned_roles.map(readableRole).join(', '),user.email_verified?t('Подтверждена','Verified'):t('Не подтверждена','Unverified'),new Date(user.registered_at).toLocaleString(lang==='ru'?'ru-RU':'en-GB')]){const td=document.createElement('td');td.textContent=v??'—';tr.append(td)}const td=document.createElement('td');if(userDetailCanUse()){const b=document.createElement('button');b.type='button';b.textContent=t('Профиль','Profile');b.disabled=!live;b.onclick=()=>loadUserDetail(user.user_id);td.append(b)}tr.append(td);body.append(tr)}
+ for(const user of userSearch.rows){const tr=document.createElement('tr');for(const v of [(user.display_name||'—')+' · '+user.user_id,user.username,user.email,user.assigned_roles.map(readableRole).join(', '),user.email_verified?t('Подтверждена','Verified'):t('Не подтверждена','Unverified'),new Date(user.registered_at).toLocaleString(lang==='ru'?'ru-RU':'en-GB')]){const td=document.createElement('td');td.textContent=v??'—';tr.append(td)}const td=document.createElement('td');if(userDetailCanUse()){const b=document.createElement('button');b.type='button';b.textContent=t('Профиль','Profile');b.disabled=!live;b.onclick=()=>loadUserDetail(user.user_id);td.append(b)}if(dialogueCanUse()&&user.user_id!==access.user?.id){const b=document.createElement('button');b.type='button';b.textContent=t('Написать','Message');b.disabled=!live;b.onclick=()=>{dialogueTarget=user;location.hash='#dialogues'};td.append(b)}tr.append(td);body.append(tr)}
  if(!userSearch.rows.length&&allowed&&!userSearch.busy&&userSearch.message===t('Данные обновлены.','Data refreshed.')){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent=t('Пользователи не найдены.','No matching users.');tr.append(td);body.append(tr)}
  const detail=$('user-detail-panel'),x=userSearch.detail;detail.hidden=!x||!userDetailCanUse();if(detail.hidden)return;
  const fields=$('user-detail-fields');fields.replaceChildren();
@@ -603,7 +606,7 @@ function render(){
  const authorized=access.state==='authorized', id=authorized?route():'home', section=sections.find(s=>s[0]===id);
  document.body.classList.toggle('admin-authorized',authorized);
  document.body.classList.toggle('staff-console',STAFF_CONSOLE);$('sidebar').hidden=!authorized||STAFF_CONSOLE;$('menu').hidden=!authorized||STAFF_CONSOLE;if(!authorized||STAFF_CONSOLE)closeMenu();
- $('sidebar').innerHTML=authorized&&!STAFF_CONSOLE?`<a class="brand" href="#home"><img src="assets/logo.png" alt=""><div><b>RAVDIC</b><small>ADMINISTRATION</small></div></a><p class="tagline">${t('Центр управления корпорацией','Corporate control center')}</p><nav>${sections.map(s=>`<a href="#${s[0]}" ${id===s[0]?'class="active" aria-current="page"':''}><span>${s[1]}</span>${t(s[2],s[3])}</a>`).join('')}</nav><section class="panel ecosystem"><h2>${t('Экосистема RAVDIC','RAVDIC ecosystem')}</h2>${[['RAVDIC Corporation','../'],...products.map(p=>[p[0],p[3]])].map(p=>`<a href="${p[1]}"><span>◇ ${p[0]}</span><small>↗</small></a>`).join('')}</section>`:'';
+ $('sidebar').innerHTML=authorized&&!STAFF_CONSOLE?`<a class="brand" href="#home"><img src="assets/logo.png" alt=""><div><b>RAVDIC</b><small>ADMINISTRATION</small></div></a><p class="tagline">${t('Центр управления корпорацией','Corporate control center')}</p><nav>${sections.filter(s=>s[0]!=='dialogues'||dialogueCanUse()).map(s=>`<a href="#${s[0]}" ${id===s[0]?'class="active" aria-current="page"':''}><span>${s[1]}</span>${t(s[2],s[3])}</a>`).join('')}</nav><section class="panel ecosystem"><h2>${t('Экосистема RAVDIC','RAVDIC ecosystem')}</h2>${[['RAVDIC Corporation','../'],...products.map(p=>[p[0],p[3]])].map(p=>`<a href="${p[1]}"><span>◇ ${p[0]}</span><small>↗</small></a>`).join('')}</section>`:'';
  $('header').innerHTML=STAFF_CONSOLE?`<div class="welcome"><img src="../admin/assets/logo.png" alt=""><div><h1>RAVDIC SUPPORT</h1><small>${t('Рабочий кабинет службы поддержки','Support staff workspace')}</small></div></div><div class="tools">${authorized?`<a href="../account/profile/">${t('Мой профиль','My profile')}</a><button type="button" id="staff-signout">${t('Выйти','Sign out')}</button>`:''}<button id="language">◎ ${lang.toUpperCase()} ▾</button><a class="profile" id="admin-profile" href="../auth/login/"><span class="avatar">♙</span><div>${authorized?t('Сессия подтверждена','Session verified'):t('Войти','Sign in')}<small>${authorized?'AAL2':t('Доступ не проверен','Access not verified')}</small></div></a></div>`:`<div class="welcome"><img src="assets/logo.png" alt=""><div><h1>${id==='home'?t('Центр управления RAVDIC','RAVDIC control center'):t(section[2],section[3])}</h1><small>${t('Единый центр управления экосистемой','Unified ecosystem management')}</small></div></div><div class="tools">${authorized?`<a href="#notifications" aria-label="${t('Уведомления','Notifications')}">♧</a><a href="#support" aria-label="${t('Поддержка','Support')}">ⓘ</a>`:''}<button id="language">◎ ${lang.toUpperCase()} ▾</button><a class="profile" id="admin-profile" href="../auth/login/"><span class="avatar">♙</span><div>${access.state==='authorized'?t('Сессия подтверждена','Session verified'):t('Войти','Sign in')}<small>${access.state==='authorized'?'AAL2':t('Доступ не проверен','Access not verified')}</small></div></a></div>`;
  $('admin-profile').href=loginUrl();
  if(STAFF_CONSOLE&&$('staff-signout'))$('staff-signout').onclick=async()=>{if(access.state!=='authorized')return;try{const binding=await window.RAVDICCloud.captureSessionBinding();await window.RAVDICCloud.signOut(binding);clearGate();location.replace(loginUrl())}catch{await refresh(false)}};
@@ -612,6 +615,7 @@ function render(){
  if($('admin-retry'))$('admin-retry').onclick=refresh;
  $('language').onclick=()=>{lang=lang==='ru'?'en':'ru';try{localStorage.setItem('ravdic-admin-language',lang)}catch{}render()};
  document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=b.dataset.period;render()});
+ if(access.state==='authorized'&&id==='dialogues'&&dialogueCanUse()&&window.RAVDICDialogues){const host=$('admin-dialogues-host'),actor=access.user.id,tag=generation;window.RAVDICDialogues.mount(host,{mode:'admin',t,initialTarget:dialogueTarget,onSelection:()=>{dialogueTarget=null},isCurrent:()=>!suspended&&route()==='dialogues'&&access.user?.id===actor&&generation===tag,call:async(name,params)=>{const r=await authController.dialogueCall(name,params,actor);if(r.state!=='ok')throw Error('dialogue');return r.data}})}
  if(access.state==='authorized'&&id==='users'&&USER_SEARCH_BACKEND_VERIFIED)userSearchBind();
  if(access.state==='authorized'&&['users','audit'].includes(id)&&!(id==='users'&&USER_SEARCH_BACKEND_VERIFIED)){
   const status=$('read-status'), reload=$('read-reload'), permission=id==='users'?'users.read':'audit.read';
@@ -648,7 +652,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();render();
+ access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -659,6 +663,7 @@ async function loadRows(){
  if(kind==='finance'&&(BONUS_BACKEND_VERIFIED||FINANCE_READ_BACKEND_VERIFIED)){if(BONUS_BACKEND_VERIFIED)await bonusLoadTargets();if(FINANCE_READ_BACKEND_VERIFIED)await financeLoad(true);return;}
  if(kind==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED){await loadNotificationAdmin();return;}
  if(kind==='users'&&USER_SEARCH_BACKEND_VERIFIED){await userSearchLoad();return;}
+ if(kind==='dialogues'&&DIALOGUES_BACKEND_VERIFIED)return;
  if(roleRoute(kind)){await loadRoleTargets();if(kind==='products'){await loadOverview();if(CATALOG_BACKEND_VERIFIED)await catalogLoad();}return;}
  if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
@@ -673,13 +678,13 @@ async function refresh(reloadRows=true){
  if(suspended)return;
  const run=++generation;
  authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};
+ access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;
  currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}
@@ -689,7 +694,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
