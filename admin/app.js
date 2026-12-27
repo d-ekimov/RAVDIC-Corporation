@@ -6,7 +6,7 @@ const VERIFIED_BACKEND=true;
 const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportEnabled===true;
 const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
-const PRODUCT_MANAGEMENT_VERIFIED=false;
+const PRODUCT_MANAGEMENT_VERIFIED=window.RAVDICCloud?.config?.productAccessEnabled===true;
 const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
 const copy={
  checking:['Проверяем сессию…','Checking session…'],
@@ -19,7 +19,7 @@ const copy={
 const entry=new URL('../auth/login/',document.currentScript.src);
 function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new URL('./',document.currentScript?.src||location.href).href);return out.href;}
 function route(){let id=location.hash.slice(1);return sections.some(s=>s[0]===id)?id:'home';}
-function statusNotice(){const label=access.state==='authorized'&&ROLE_BACKEND_VERIFIED?t('Доступ подтверждён. Новости, поддержка и роли доступны по разрешениям; финансовые операции и управление продуктовым доступом отключены.','Access verified. News, support and roles follow permissions; finances and product access changes stay disabled.'):access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
+function statusNotice(){const label=access.state==='authorized'&&PRODUCT_MANAGEMENT_VERIFIED?t('Доступ подтверждён. Новости, поддержка, роли и продуктовые доступы доступны по разрешениям; финансовые операции отключены.','Access verified. News, support, roles and product access follow permissions; finances stay disabled.'):access.state==='authorized'&&ROLE_BACKEND_VERIFIED?t('Доступ подтверждён. Новости, поддержка и роли доступны по разрешениям; финансовые операции и управление продуктовым доступом отключены.','Access verified. News, support and roles follow permissions; finances and product access changes stay disabled.'):access.state==='authorized'&&SUPPORT_BACKEND_VERIFIED?t('Доступ подтверждён. Новости и поддержка доступны по разрешениям; другие изменения отключены.','Access verified. News and support follow permissions; other mutations stay disabled.'):access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
 const cmsSiteKeys=['corporation','games','robotics','apps','web'];
 const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],date:''});
 const cmsInitial=()=>({form:cmsNew(),dirty:false,rows:[],history:[],busy:false,uncertain:false,page:0,hpage:0,next:false,hnext:false,published:null,message:'',preview:false});
@@ -164,10 +164,10 @@ const verifiedRoleKeys=['admin','developer','support','user'];
 const readableRole=k=>({admin:t('Администратор','Administrator'),developer:t('Разработчик','Developer'),support:t('Поддержка','Support'),user:t('Пользователь','User'),owner:t('Владелец','Owner')})[k]||k;
 // ravdic_account is catalogued but deliberately excluded here: core-account access is not managed by this control.
 const verifiedProductKeys=['ai_studio','evo_robotics','evoai','ravdic_games','ravdic_labs'];
-const roleInitial=()=>({rows:[],target:null,page:0,next:false,busy:false,uncertain:false,message:'',action:null,key:'',status:'suspended',confirmed:null,confirmText:''});
+const roleInitial=()=>({rows:[],target:null,page:0,next:false,busy:false,uncertain:false,message:'',action:null,key:'',status:'suspended',confirmed:null,confirmText:'',productRows:[],productAction:'',productStatus:'',productDate:''});
 let roles=roleInitial();
 const roleRoute=id=>id==='roles'||id==='products';
-function roleCanUse(){const id=route();return !suspended&&access.state==='authorized'&&roleRoute(id)&&access.keys.has('users.read')&&access.keys.has(id==='roles'?'roles.manage':'products.access_manage')}
+function roleCanUse(){const id=route();return !suspended&&access.state==='authorized'&&roleRoute(id)&&access.keys.has('users.read')&&access.keys.has(id==='roles'?'roles.manage':'products.access_manage')&&(id!=='products'||access.keys.has('roles.manage'))}
 function roleGate(){return route()==='roles'?ROLE_BACKEND_VERIFIED:PRODUCT_MANAGEMENT_VERIFIED}
 function roleLive(){return roleCanUse()&&roleGate()&&Boolean(authController)}
 function roleMsg(code){
@@ -213,7 +213,7 @@ async function loadRoleTargets(keep=''){
  roles.busy=false;
  if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
  if(r.state!=='ok'){roles.message=r.state;roles.rows=[];roles.target=null;render();return}
- roles.rows=r.rows;roles.next=r.hasNext;roles.target=r.rows.find(row=>row.user_id===selected)||null;roles.uncertain=false;roles.message=keep||'ok';roles.key='';render()
+ roles.rows=r.rows;roles.next=r.hasNext;roles.target=r.rows.find(row=>row.user_id===selected)||null;roles.uncertain=false;roles.message=keep||'ok';roles.key='';roles.productRows=[];roles.productAction='';roles.productStatus='';roles.productDate='';render();if(id==='products'&&roles.target)await loadProductDetails(keep)
 }
 async function confirmRole(){
  if(!roleLive()||roles.busy||roles.uncertain||!roles.confirmed)return;
@@ -223,6 +223,54 @@ async function confirmRole(){
  roles.busy=false;
  if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
  if(r.state!=='ok'){roles.uncertain=['conflict','uncertain'].includes(r.state);roles.message=r.state;render();return}
+ await loadRoleTargets(r.changed?'saved':'noop');
+}
+
+const productAccessLabel=k=>({active:t('Активный','Active'),early_access:t('Ранний доступ','Early access'),suspended:t('Приостановлен','Suspended'),revoked:t('Отозван','Revoked'),released:t('Выпущен','Released'),development:t('В разработке','Development'),planned:t('Запланирован','Planned'),archived:t('Архив','Archived')})[k]||k;
+function bindProductEditor(){
+ const status=$('product-access-status');if(!status)return;
+ status.textContent=roleMsg(!roleCanUse()?'denied':roles.busy?'busy':roles.message||(!roleGate()?'off':'ok'));
+ const live=roleLive()&&!roles.busy,blocked=roles.uncertain||Boolean(roles.confirmed),select=$('product-target');
+ function option(parent,value,label){const option=document.createElement('option');option.value=value;option.textContent=label;parent.append(option)}
+ select.replaceChildren();option(select,'',t('Выберите пользователя','Select user'));for(const r of roles.rows)option(select,r.user_id,r.display_name||r.user_id);
+ select.value=roles.target?.user_id||'';select.disabled=!live||blocked;select.onchange=()=>{roles.target=roles.rows.find(r=>r.user_id===select.value)||null;roles.key='';roles.productRows=[];roles.productAction='';roles.productDate='';roles.productStatus='';forgetRoleConfirmation();render();if(roles.target)void loadProductDetails()};
+ $('product-reload').disabled=!live||Boolean(roles.confirmed);$('product-reload').onclick=()=>loadRoleTargets();
+ $('product-prev').disabled=!live||blocked||roles.page===0;$('product-prev').onclick=()=>{roles.page--;return loadRoleTargets()};
+ $('product-next').disabled=!live||blocked||!roles.next;$('product-next').onclick=()=>{roles.page++;return loadRoleTargets()};
+ const key=$('product-key');key.replaceChildren();option(key,'',t('Выберите продукт','Select product'));for(const r of roles.productRows)option(key,r.product_key,r.product_name+' · '+productAccessLabel(r.product_status));
+ key.value=roles.key;key.disabled=!live||blocked||!roles.target||!roles.productRows.length;key.onchange=()=>{roles.key=key.value;roles.productAction='';roles.productDate='';roles.productStatus='';forgetRoleConfirmation();render()};
+ const row=roles.productRows.find(r=>r.product_key===roles.key);
+ $('product-current').textContent=row?row.access_status?t('Текущий доступ: ','Current access: ') +productAccessLabel(row.access_status)+' · '+(row.expires_at?t('До: ','Until: ')+new Date(row.expires_at).toLocaleString():t('Бессрочно','Permanent')):t('Доступ не назначен.','No access assigned.'):'';
+ const act=$('product-action');act.value=roles.productAction;act.disabled=!live||blocked||!row;act.onchange=()=>{roles.productAction=act.value;roles.productStatus='';roles.productDate='';forgetRoleConfirmation();render()};
+ const state=$('product-state');state.replaceChildren();option(state,'',t('Выберите статус','Select status'));for(const [v,label] of (roles.productAction==='restrict'?[['suspended',t('Приостановлен','Suspended')],['revoked',t('Отозван','Revoked')]]:[['active',t('Активный','Active')],['early_access',t('Ранний доступ','Early access')]]))option(state,v,label);
+ state.value=roles.productStatus;state.disabled=!live||blocked||!roles.productAction;state.onchange=()=>{roles.productStatus=state.value;forgetRoleConfirmation();render()};
+ const date=$('product-date');$('product-date-field').hidden=roles.productAction!=='grant_until';date.value=roles.productDate;date.disabled=!live||blocked||roles.productAction!=='grant_until';date.oninput=()=>{roles.productDate=date.value;forgetRoleConfirmation()};
+ const review=$('product-review');review.disabled=!live||blocked||!row||!roles.productAction||!roles.productStatus;review.onclick=()=>{
+  if(!roleLive()||roles.busy||roles.uncertain||!row||roles.confirmed)return;
+  let expiry=null;if(roles.productAction==='grant_until'){const d=new Date(roles.productDate);if(!roles.productDate||!Number.isFinite(d.getTime())||d.getTime()<=Date.now()){roles.message='invalid';render();return;}expiry=d.toISOString()}
+  const handle=authController.prepareProductAction({user_id:roles.target.user_id,product_key:row.product_key,action:roles.productAction,access_status:roles.productStatus,expires_at:expiry},access.user.id);
+  if(!handle){roles.message='invalid';render();return}
+  roles.confirmed=handle;roles.confirmText=[roles.target.display_name||roles.target.user_id,'('+roles.target.user_id+')',row.product_name,productAccessLabel(roles.productStatus),roles.productAction==='grant_permanent'?t('БЕССРОЧНО','PERMANENT'):roles.productAction==='grant_until'?t('До ','Until ')+new Date(expiry).toLocaleString()+' ('+expiry+')':t('Срок сохраняется','Term preserved')].join(' · ');render();
+ };
+ $('product-confirm-panel').hidden=!roles.confirmed;$('product-confirm-text').textContent=roles.confirmText;
+ const confirm=$('product-confirm');confirm.textContent=roles.productAction==='grant_permanent'?t('Подтвердить бессрочный доступ','Confirm permanent access'):t('Подтвердить изменение','Confirm change');confirm.disabled=!live||!roles.confirmed;confirm.onclick=()=>confirmProduct();
+ $('product-cancel').disabled=!roles.confirmed||roles.busy;$('product-cancel').onclick=()=>{forgetRoleConfirmation();render()};
+}
+async function loadProductDetails(keep=''){
+ if(!roleLive()||roles.busy||route()!=='products'||!roles.target)return;
+ const mark=++generation,who=access.user.id,target=roles.target.user_id;roles.busy=true;roles.productRows=[];forgetRoleConfirmation();render();
+ const r=await authController.productDetails(target,who);
+ if(suspended||mark!==generation||route()!=='products'||access.user?.id!==who||roles.target?.user_id!==target)return;
+ roles.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ roles.productRows=r.state==='ok'?r.rows:[];roles.message=r.state==='ok'?(keep||'ok'):r.state;render();
+}
+async function confirmProduct(){
+ if(!roleLive()||route()!=='products'||roles.busy||roles.uncertain||!roles.confirmed)return;
+ const handle=roles.confirmed,mark=++generation,who=access.user.id;forgetRoleConfirmation();roles.busy=true;render();
+ const r=await authController.confirmProductAction(handle,who);
+ if(suspended||mark!==generation||route()!=='products'||access.user?.id!==who)return;
+ roles.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ if(r.state!=='ok'){roles.uncertain=['conflict','uncertain'].includes(r.state);roles.message=r.state;render();return;}
  await loadRoleTargets(r.changed?'saved':'noop');
 }
 
@@ -280,7 +328,8 @@ function render(){
  }
  if(access.state==='authorized'&&cmsRoute(id))bindCms();
  if(access.state==='authorized'&&id==='support')bindSupport();
- if(access.state==='authorized'&&roleRoute(id))bindRoles();
+ if(access.state==='authorized'&&id==='roles')bindRoles();
+ if(access.state==='authorized'&&id==='products')bindProductEditor();
  if(access.state==='authorized'&&overviewRoute(id))bindOverview();
 }
 function renderRows(kind,result){
@@ -329,7 +378,7 @@ async function refresh(reloadRows=true){
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    access=next;render();if(access.state==='authorized'&&reloadRows!==false)loadRows();
