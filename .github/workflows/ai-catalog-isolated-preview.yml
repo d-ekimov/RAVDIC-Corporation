@@ -27,6 +27,10 @@ jobs:
         env:
           PGPASSWORD: catalog-fixture-only
         run: psql --host 127.0.0.1 --port 5432 --username postgres --dbname catalog_fixture --set ON_ERROR_STOP=1 --file docs/ai-catalog-preview/fixture.sql
+      - name: Test isolated manual price evidence and no publication
+        env:
+          PGPASSWORD: catalog-fixture-only
+        run: psql --host 127.0.0.1 --port 5432 --username postgres --dbname catalog_fixture --set ON_ERROR_STOP=1 --file docs/ai-catalog-preview/price-evidence-cases.sql
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
