@@ -147,6 +147,7 @@
 
     const allowRoles=options.verifiedRoleBackend===true;
     const allowProducts=options.verifiedProductBackend===true;
+    const allowProductAccess=options.verifiedProductAccessBackend===true;
     const grantTermSafe=options.verifiedGrantTermSafety===true;
     const roleKeys=new Set(Array.isArray(options.roleKeys)?options.roleKeys.filter(k=>typeof k==='string'&&k!=='owner'&&/^[a-z0-9_]{1,60}$/.test(k)):[]);
     const productKeys=new Set(Array.isArray(options.productKeys)?options.productKeys.filter(k=>typeof k==='string'&&/^[a-z0-9_-]{1,80}$/.test(k)):[]);
@@ -173,7 +174,7 @@
     function prepareRoleAction(input,expectedUser){
       if(targetOwner!==expectedUser||targetGeneration!==version||!input||typeof input.action!=='string'||!Object.hasOwn(roleActions,input.action)||!targets.has(input.user_id))return null;
       const selected=targets.get(input.user_id),action=input.action;
-      if(action==='assign'||action==='revoke'){if(!allowRoles||targetSection!=='roles')return null;}else if(!allowProducts||targetSection!=='products')return null;
+      if(action==='assign'||action==='revoke'){if(!allowRoles||targetSection!=='roles')return null;}else if(!allowProducts||allowProductAccess||targetSection!=='products')return null;
       if(!safeRoleRow(selected,expectedUser))return null;
       const args={p_user_id:input.user_id};
       if(action==='assign'||action==='revoke'){
@@ -214,6 +215,47 @@
       }finally{roleBusy=false;}
     }
 
+    let productTarget=null,productRows=new Map(),productGeneration=-1,productBusy=false;
+    const productConfirmations=new WeakMap();
+    async function productDetails(userId,actor){
+      productTarget=null;productRows.clear();productGeneration=-1;
+      if(!allowProductAccess||targetSection!=='products'||targetOwner!==actor||targetGeneration!==version||!targets.has(userId))return {state:'unavailable'};
+      const marker=version;
+      const r=await scopedCall(true,'products.access_manage','ravdic_admin_product_access_details',{p_user_id:userId},actor,false);
+      if(r.state!=='ok')return r;
+      if(marker!==version||targetOwner!==actor||!Array.isArray(r.data)||r.data.length>productKeys.size||r.data.some(x=>!x||!productKeys.has(x.product_key)||typeof x.product_name!=='string'||typeof x.product_status!=='string'||x.access_status!==null&&!['active','early_access','suspended','revoked'].includes(x.access_status)||x.updated_at!==null&&!supportTimestamp(x.updated_at)||(x.access_status===null)!==(x.updated_at===null)||x.expires_at!==null&&!supportTimestamp(x.expires_at)||x.access_status===null&&x.expires_at!==null))return {state:'unavailable'};
+      const fields=['product_key','product_name','product_status','access_status','expires_at','updated_at'];
+      const rows=r.data.map(x=>Object.fromEntries(fields.map(k=>[k,x[k]])));
+      if(new Set(rows.map(x=>x.product_key)).size!==rows.length)return {state:'unavailable'};
+      productTarget=userId;productRows=new Map(rows.map(x=>[x.product_key,x]));productGeneration=version;
+      return {state:'ok',rows};
+    }
+    function prepareProductAction(input,actor){
+      if(!allowProductAccess||targetSection!=='products'||targetOwner!==actor||targetGeneration!==version||productGeneration!==version||!input||productTarget!==input.user_id||!targets.has(input.user_id))return null;
+      const row=productRows.get(input.product_key),action=input.action;
+      if(!row||!['grant_until','grant_permanent','restrict'].includes(action))return null;
+      let expiry=null;
+      if(action==='restrict'){
+        if(!row.access_status||!['suspended','revoked'].includes(input.access_status)||row.access_status==='revoked'&&input.access_status==='suspended'||input.expires_at!=null)return null;
+      }else{
+        if(row.product_status==='archived'||!['active','early_access'].includes(input.access_status))return null;
+        if(action==='grant_until'){if(!supportTimestamp(input.expires_at)||Date.parse(input.expires_at)<=Date.now())return null;expiry=input.expires_at;}
+        else if(input.expires_at!=null)return null;
+      }
+      const handle=Object.freeze(Object.create(null)),args={p_user_id:input.user_id,p_product_key:input.product_key,p_action:action,p_expected_updated_at:row.updated_at,p_access_status:input.access_status,p_expires_at:expiry};
+      productConfirmations.set(handle,{actor,marker:version,expires:Date.now()+60000,args});return handle;
+    }
+    async function confirmProductAction(handle,actor){
+      if(!allowProductAccess||productBusy)return {state:'unavailable'};
+      const info=productConfirmations.get(handle);if(!info)return {state:'invalid'};productConfirmations.delete(handle);
+      if(info.actor!==actor||info.marker!==version||Date.now()>=info.expires||productTarget!==info.args.p_user_id)return {state:'stale'};
+      productBusy=true;try{
+        const r=await scopedCall(true,'products.access_manage','ravdic_admin_product_access_change',info.args,actor,true);
+        productTarget=null;productRows.clear();productGeneration=-1;
+        if(r.state!=='ok')return r;if(typeof r.data!=='boolean')return {state:'uncertain'};
+        return {state:'ok',changed:r.data};
+      }finally{productBusy=false}
+    }
     async function overviewRead(kind,page,expectedUser){
       const enable=options.verifiedOverviewBackend===true;
       if(!['users','products'].includes(kind)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
@@ -233,7 +275,7 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,roleRead,prepareRoleAction,confirmRoleAction,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams});
 });
