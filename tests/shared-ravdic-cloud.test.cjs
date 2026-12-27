@@ -4,7 +4,11 @@ const actualCreate=require('../shared/ravdic-cloud.js');
 // Legacy full-feature adapter tests use an explicitly disabled, in-memory copy; no real network is invoked.
 const fsFixture=require('node:fs'),ModuleFixture=require('node:module'),fixtureFile=require.resolve('../shared/ravdic-cloud.js');
 const fixtureSource=fsFixture.readFileSync(fixtureFile,'utf8');
-const disabledSource=fixtureSource.replace("releaseMode:'core-readonly',liveEnabled:true","releaseMode:'core-readonly',liveEnabled:false");
+const closedCmsSource=fixtureSource.replace('cmsEnabled:true','cmsEnabled:false');
+assert.notEqual(closedCmsSource,fixtureSource);
+const closedCmsModule=new ModuleFixture(fixtureFile,module);closedCmsModule.filename=fixtureFile;closedCmsModule.paths=module.paths;closedCmsModule._compile(closedCmsSource,fixtureFile);
+const closedCmsCreate=closedCmsModule.exports;
+const disabledSource=closedCmsSource.replace("releaseMode:'core-readonly',liveEnabled:true","releaseMode:'core-readonly',liveEnabled:false");
 assert.notEqual(disabledSource,fixtureSource);
 const disabledModule=new ModuleFixture(fixtureFile,module);disabledModule.filename=fixtureFile;disabledModule.paths=module.paths;disabledModule._compile(disabledSource,fixtureFile);
 const create=disabledModule.exports;
@@ -75,7 +79,7 @@ test('support create and staff update exact POST require bound owner, staff auth
 
 test('core release activation allows only existing-account auth and exact read routes',async()=>{
  assert.match(fixtureSource,/releaseMode:'core-readonly',liveEnabled:true/);
- const f=fixture(undefined,actualCreate);await f.api.init({createClient:f.make});
+ const f=fixture(undefined,closedCmsCreate);await f.api.init({createClient:f.make});
  assert.equal(f.api.config.liveEnabled,true);assert.equal(f.api.config.releaseMode,'core-readonly');assert.equal(f.api.config.authUi.googleEnabled,true);assert.equal(Object.isFrozen(f.api.config.authUi),true);
  const api='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch;
  for(const [method,path] of [['GET','/auth/v1/user'],['GET','/auth/v1/factors'],['GET','/rest/v1/ravdic_profiles?user_id=eq.'+A],['GET','/rest/v1/ravdic_user_products'],['GET','/rest/v1/ravdic_wallets'],['GET','/rest/v1/ravdic_wallet_ledger'],['POST','/auth/v1/token?grant_type=password'],['POST','/auth/v1/token?grant_type=pkce'],['POST','/auth/v1/token?grant_type=refresh_token'],['POST','/rest/v1/rpc/ravdic_get_my_permissions'],['POST','/rest/v1/rpc/ravdic_get_users'],['POST','/rest/v1/rpc/ravdic_get_audit_log']])await send(api+path,{method});
@@ -89,4 +93,23 @@ test('core release activation allows only existing-account auth and exact read r
   for(const [method,path] of [['POST','/auth/v1/signup'],['POST','/auth/v1/recover'],['POST','/auth/v1/verify'],['POST','/auth/v1/resend'],['PUT','/auth/v1/user'],['POST','/auth/v1/factors'],['DELETE','/auth/v1/factors/'+A],['POST','/auth/v1/logout?scope=global'],['PATCH','/rest/v1/ravdic_profiles?user_id=eq.'+A],['POST','/storage/v1/object/avatars/'+A+'/file.png'],['POST','/rest/v1/rpc/ravdic_cms_change'],['POST','/rest/v1/rpc/ravdic_create_support_ticket'],['POST','/rest/v1/rpc/ravdic_assign_role'],['POST','/rest/v1/rpc/ravdic_adjust_wallet'],['POST','/rest/v1/rpc/ravdic_admin_user_overview'],['GET','/rest/v1/ravdic_audit_log'],['GET','/rest/v1/ravdic_user_roles'],['POST','/auth/v1/token?grant_type=pkce&grant_type=password'],['POST','/rest/v1/rpc/ravdic_get_users?unexpected=true'],['GET','/rest/v1/%72avdic_profiles']])await assert.rejects(send(api+path,{...auth,method}),path);
  });
  assert.equal(f.sent.length,15);
+});
+
+test('CMS release gate allows only published reads and the two CMS RPCs; writes stay session-bound',async()=>{
+ const src=fixtureSource;
+ assert.match(src,/cmsEnabled:true/);
+ const f=fixture(undefined,actualCreate);await f.api.init({createClient:f.make});
+ assert.equal(f.api.config.cmsEnabled,true);
+ const base='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch,a=f.opts.auth;
+ a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));
+ await send(base+'/rest/v1/ravdic_cms_publications?sites=cs.%7Bweb%7D',{method:'GET'});
+ await send(base+'/rest/v1/rpc/ravdic_cms_admin_read',{method:'POST'});
+ const auth={method:'POST',headers:{Authorization:'Bearer synthetic'}};
+ await assert.rejects(send(base+'/rest/v1/rpc/ravdic_cms_change',auth));
+ const bind=await f.api.captureSessionBinding('synthetic');
+ await f.api.withVerifiedSession(bind,async()=>{
+  await send(base+'/rest/v1/rpc/ravdic_cms_change',auth);
+  for(const [method,p] of [['POST','/rest/v1/ravdic_cms_publications'],['GET','/rest/v1/ravdic_cms_drafts'],['POST','/rest/v1/rpc/ravdic_create_support_ticket'],['POST','/rest/v1/rpc/ravdic_assign_role'],['PATCH','/rest/v1/ravdic_profiles'],['POST','/rest/v1/rpc/ravdic_adjust_wallet'],['POST','/rest/v1/rpc/ravdic_cms_change?bad=1']])await assert.rejects(send(base+p,{...auth,method}));
+ });
+ assert.equal(f.sent.length,3);
 });

@@ -6,3 +6,16 @@ function client(data,log){const chain={select(v){log.push(['select',v]);return t
 test('reads exact published-only table and selected site; rejects future, other site and media',async()=>{const log=[];const rows=await news.loadPublished(client([row(),row({sites:['games']}),row({publish_at:'2027-01-01T00:00:00Z'}),row({media_key:'unreviewed'})],log),'corporation',now);assert.equal(rows.length,1);assert.deepEqual(log[0],['from','ravdic_cms_publications']);assert.deepEqual(log.find(x=>x[0]==='contains'),['contains','sites',['corporation']]);assert.equal(log.at(-1)[1],20)});
 test('never renders HTML as code and switches language',()=>{class E{constructor(){this.children=[];this.style={}}append(...els){this.children.push(...els)}replaceChildren(){this.children=[]}set innerHTML(x){throw Error('unsafe HTML')}}const host=new E(),doc={createElement:()=>new E()};news.renderPublished(host,[row()],'ru',doc);assert.equal(host.children[0].children[2].textContent,'<script>not executable</script>');news.renderPublished(host,[row()],'en',doc);assert.equal(host.children[0].children[0].textContent,'Test')});
 test('exact site scope and disabled gate no data access',async()=>{assert.equal(news.scope('https://example.test/RAVDIC-Corporation/',{href:'https://example.test/RAVDIC-Corporation/apps/#news'}),'apps');assert.equal(news.scope('https://example.test/RAVDIC-Corporation/',{href:'https://evil.test/RAVDIC-Corporation/apps/#news'}),null);await news.mountPublicNews({config:{liveEnabled:false},getClient(){throw Error('network')}} ,'https://example.test/RAVDIC-Corporation/')});
+
+test('public CMS gate ignores mutable page flags and hides only the marked obsolete placeholder',async()=>{
+ const make=require('../shared/ravdic-cms-public.js');let reads=0;
+ const closed=make({RAVDIC_CMS_PUBLIC_CONFIG:{reviewed:true}});
+ await closed.mountPublicNews({config:{liveEnabled:true,cmsEnabled:false},getClient(){reads++;throw Error('must not fetch')}},'https://example.test/RAVDIC-Corporation/');
+ assert.equal(reads,0);
+ class E{constructor(){this.children=[];this.style={};this.dataset={};this.hidden=false;this.isConnected=true;}append(...els){this.children.push(...els)}replaceChildren(){this.children=[]}setAttribute(){}}
+ const placeholder=new E(),host=new E(),target=new E();target.querySelectorAll=sel=>sel==='[data-ravdic-cms-placeholder]'?[placeholder]:[];target.querySelector=()=>host;
+ const doc={documentElement:{lang:'ru'},getElementById:()=>target,createElement:()=>new E()};
+ const open=make({RAVDIC_CMS_PUBLIC_CONFIG:{reviewed:false},document:doc,location:{href:'https://example.test/RAVDIC-Corporation/'},addEventListener(){},MutationObserver:class{observe(){}}});
+ await open.mountPublicNews({config:{liveEnabled:true,cmsEnabled:true},getClient(){reads++;return client([row()],[])}},'https://example.test/RAVDIC-Corporation/');
+ assert.equal(reads,1);assert.equal(placeholder.hidden,true);assert.equal(host.children.length,1);
+});

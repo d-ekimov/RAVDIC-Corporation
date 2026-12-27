@@ -43,7 +43,7 @@
     }catch{return null;}
   }
   async function mountPublicNews(api,rootUrl){
-    if(!api?.config?.liveEnabled||env.RAVDIC_CMS_PUBLIC_CONFIG?.reviewed!==true)return;
+    if(!api?.config?.liveEnabled||api.config?.cmsEnabled!==true)return;
     const doc=env.document,site=scope(rootUrl,env.location);
     if(!doc||!site)return;
     let rev=0;
@@ -51,6 +51,7 @@
       const tag=++rev;
       const target=site==='corporation'?doc.getElementById('news'):env.location.hash==='#news'?doc.getElementById('main'):null;
       if(!target)return;
+      for(const placeholder of target.querySelectorAll('[data-ravdic-cms-placeholder]'))placeholder.hidden=true;
       let host=target.querySelector('[data-ravdic-cms-public]');
       if(!host){host=doc.createElement('div');host.dataset.ravdicCmsPublic='1';host.setAttribute('aria-live','polite');target.append(host);}
       try{
