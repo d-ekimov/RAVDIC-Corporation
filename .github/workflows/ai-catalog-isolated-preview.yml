@@ -34,3 +34,26 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: node --check admin/access.js && node --check admin/app.js && node --check admin/pages.js && node --check shared/ravdic-cloud.js
       - run: node --test tests/*.test.cjs
+  product-access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_PASSWORD: local-disposable-fixture-only
+          POSTGRES_DB: ravdic_product_guard_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_product_guard_fixture"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test docs/ai-product-access-preview/gateway-guard.test.mjs
+      - name: Run isolated own-session, account and entitlement checks
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" sh -c 'mkdir -p /tmp/ravdic-product-guard' && docker cp docs/ai-product-access-preview/fixture.sql "$POSTGRES_CONTAINER":/tmp/ravdic-product-guard/fixture.sql && docker cp docs/ai-product-access-preview/guard.sql "$POSTGRES_CONTAINER":/tmp/ravdic-product-guard/guard.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_product_guard_fixture -v ON_ERROR_STOP=1 -f /tmp/ravdic-product-guard/fixture.sql
