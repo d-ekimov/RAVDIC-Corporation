@@ -192,7 +192,7 @@ function render() {
                             : t.dev}
                 </h2>
 
-                <p>
+                <p ${r==='news'?'data-ravdic-cms-placeholder':''}>
                     ${r === 'about' ? t.aboutText : t.empty}
                 </p>
 

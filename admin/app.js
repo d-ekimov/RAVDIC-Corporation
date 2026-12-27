@@ -3,7 +3,7 @@ let access={state:'checking',user:null,keys:new Set()}, authController=null, gen
 // Core reads are approved for the read-only release; management stays disabled.
 // Other backend switches stay off until their separate acceptance and rollout.
 const VERIFIED_BACKEND=true;
-const CMS_BACKEND_VERIFIED=false;
+const CMS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.cmsEnabled===true;
 const SUPPORT_BACKEND_VERIFIED=false;
 const ROLE_BACKEND_VERIFIED=false;
 const OVERVIEW_BACKEND_VERIFIED=false;
@@ -18,7 +18,7 @@ const copy={
 const entry=new URL('../auth/login/',document.currentScript.src);
 function loginUrl(){const out=new URL(entry);out.searchParams.set('return',new URL('./',document.currentScript?.src||location.href).href);return out.href;}
 function route(){let id=location.hash.slice(1);return sections.some(s=>s[0]===id)?id:'home';}
-function statusNotice(){return '<div class="notice" role="status">'+t(...(copy[access.state]||copy.unavailable))+'</div>';}
+function statusNotice(){const label=access.state==='authorized'&&CMS_BACKEND_VERIFIED?t('Доступ подтверждён. Новости доступны по разрешениям; другие изменения отключены.','Access verified. News management follows permissions; other mutations stay disabled.'):t(...(copy[access.state]||copy.unavailable));return '<div class="notice" role="status">'+label+'</div>';}
 const cmsSiteKeys=['corporation','games','robotics','apps','web'];
 const cmsNew=()=>({article_id:null,revision:0,title_ru:'',title_en:'',body_ru:'',body_en:'',sites:[],date:''});
 const cmsInitial=()=>({form:cmsNew(),dirty:false,rows:[],history:[],busy:false,uncertain:false,page:0,hpage:0,next:false,hnext:false,published:null,message:'',preview:false});

@@ -90,3 +90,23 @@ test('core release activation allows only existing-account auth and exact read r
  });
  assert.equal(f.sent.length,15);
 });
+
+test('CMS release gate allows only published reads and the two CMS RPCs; writes stay session-bound',async()=>{
+ const src=fixtureSource;
+ assert.match(src,/cmsEnabled:false/);
+ const m=new ModuleFixture(fixtureFile,module);m.filename=fixtureFile;m.paths=module.paths;m._compile(src.replace('cmsEnabled:false','cmsEnabled:true'),fixtureFile);
+ const f=fixture(undefined,m.exports);await f.api.init({createClient:f.make});
+ assert.equal(f.api.config.cmsEnabled,true);
+ const base='https://zzjfceazpjpavnyyigek.supabase.co',send=f.opts.global.fetch,a=f.opts.auth;
+ a.storage.setItem(a.storageKey,JSON.stringify({access_token:'synthetic',user:{id:A}}));
+ await send(base+'/rest/v1/ravdic_cms_publications?sites=cs.%7Bweb%7D',{method:'GET'});
+ await send(base+'/rest/v1/rpc/ravdic_cms_admin_read',{method:'POST'});
+ const auth={method:'POST',headers:{Authorization:'Bearer synthetic'}};
+ await assert.rejects(send(base+'/rest/v1/rpc/ravdic_cms_change',auth));
+ const bind=await f.api.captureSessionBinding('synthetic');
+ await f.api.withVerifiedSession(bind,async()=>{
+  await send(base+'/rest/v1/rpc/ravdic_cms_change',auth);
+  for(const [method,p] of [['POST','/rest/v1/ravdic_cms_publications'],['GET','/rest/v1/ravdic_cms_drafts'],['POST','/rest/v1/rpc/ravdic_create_support_ticket'],['POST','/rest/v1/rpc/ravdic_assign_role'],['PATCH','/rest/v1/ravdic_profiles'],['POST','/rest/v1/rpc/ravdic_adjust_wallet'],['POST','/rest/v1/rpc/ravdic_cms_change?bad=1']])await assert.rejects(send(base+p,{...auth,method}));
+ });
+ assert.equal(f.sent.length,3);
+});
