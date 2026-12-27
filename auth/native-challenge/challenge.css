@@ -1,0 +1,6 @@
+html{color-scheme:dark;background:#161126;color:#fff;font:16px system-ui,sans-serif}
+body{margin:0;padding:16px}
+main{max-width:360px;margin:auto;text-align:center}
+h1{font-size:20px;margin-top:8px}
+p{color:#d9caed}
+#widget{display:flex;justify-content:center;min-height:75px}
