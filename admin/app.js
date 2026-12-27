@@ -9,6 +9,7 @@ const QUALITY_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportQualityEnabled
 const MESSAGES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.supportMessagesEnabled===true;
 const BONUS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.bonusEnabled===true;
 const NOTIFICATIONS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.notificationsEnabled===true;
+const FINANCE_READ_BACKEND_VERIFIED=window.RAVDICCloud?.config?.financeReadEnabled===true;
 const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
 const PRODUCT_MANAGEMENT_VERIFIED=window.RAVDICCloud?.config?.productAccessEnabled===true;
 const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
@@ -462,6 +463,55 @@ async function loadNotificationAdmin(){
  notificationAdmin.rows=r.state==='ok'?r.rows:[];notificationAdmin.message=r.state==='ok'?t('Данные обновлены.','Data refreshed.'):t('Данные недоступны.','Data unavailable.');render();
 }
 
+
+const financeReadInitial=()=>({snapshot:null,rows:[],kind:'wallets',page:0,next:false,busy:false,message:''});
+let financeReadState=financeReadInitial(),financeGeneration=0;
+function financeReadCanUse(){return FINANCE_READ_BACKEND_VERIFIED&&!suspended&&access.state==='authorized'&&['roles.manage','finance.reports_read','finance.wallets_read','finance.ledger_read','finance.payments_read'].every(k=>access.keys.has(k))&&Boolean(authController)}
+function financeAmount(raw,units){if(raw===null)return '—';const v=String(raw),negative=v.startsWith('-');return (negative?'-':'')+bonusFormat(negative?v.slice(1):v,units)}
+function financeStateLabel(value){
+ if(lang!=='ru')return value.replaceAll('_',' ');
+ const [s,detail]=value.split(':');const names={wallet:'Кошелёк',adjustment:'Бонусная корректировка',deposit:'Пополнение',charge:'Списание',refund:'Возврат',chargeback:'Чарджбэк',deposit_refund:'Возврат пополнения',debt_repayment:'Погашение задолженности',succeeded:'Успешно',pending:'Ожидает',failed:'Ошибка',cancelled:'Отменено',active:'Активно',released:'Снято',outstanding:'Не погашено',closed:'Закрыто',approved:'Одобрено',completed:'Завершено',reconciliation_required:'Требуется сверка',expired:'Истекло',captured:'Списано'};
+ const detailLabel={spending:'Расходование',deposit:'Пополнение',withdrawal:'Вывод'};
+ return (names[s]||s)+(detail?' · '+(detailLabel[detail]||detail):'');
+}
+function financeCheckLabel(k){
+ if(lang!=='ru')return k.replaceAll('_',' ');
+ const labels={balance_errors:'Сверка балансов',reserve_errors:'Сверка резервов',payment_credit_errors:'Платежи и зачисления',payment_refund_errors:'Возвраты платежей',refund_limit_errors:'Лимиты возвратов',debt_amount_errors:'Размер задолженности',debt_ledger_errors:'Долги и журнал',debt_restriction_errors:'Ограничения задолженности',fund_ledger_errors:'Бонусные/денежные записи',fund_balance_errors:'Раздельные остатки',fund_reserve_errors:'Раздельные резервы',fund_identity_errors:'Принадлежность средств',fund_allocation_errors:'Распределение средств',chargeback_debt_errors:'Долги по чарджбэкам',chargeback_ledger_errors:'Чарджбэки и журнал',chargeback_identity_errors:'Принадлежность чарджбэков',hold_fund_amount_errors:'Суммы резервов',hold_fund_identity_errors:'Принадлежность резервов',fund_refund_limit_errors:'Лимиты возврата средств',fund_refund_amount_errors:'Суммы возвратов',fund_refund_source_errors:'Источники возвратов',payment_loss_limit_errors:'Лимиты потерь по платежам',debt_recovery_count_errors:'Количество погашений',fund_capture_amount_errors:'Суммы списания резервов',fund_capture_source_errors:'Источники списания резервов',fund_reserve_detail_errors:'Детализация резервов',debt_recovery_amount_errors:'Суммы погашений',debt_recovery_identity_errors:'Принадлежность погашений',events_requiring_reconciliation:'События требуют сверки',refunds_requiring_reconciliation:'Возвраты требуют сверки',disputes_requiring_reconciliation:'Споры требуют сверки',dispute_events_requiring_reconciliation:'События споров требуют сверки'};
+ return labels[k]||k;
+}
+
+function financeBind(){
+ const status=$('finance-read-status');if(!status)return;
+ const allowed=financeReadCanUse(),live=allowed&&!financeReadState.busy,s=financeReadState.snapshot;
+ status.textContent=!allowed?t('Доступно только владельцу с 2FA.','Owner with 2FA only.'):financeReadState.busy?t('Загрузка…','Loading…'):financeReadState.message||t('Данные финансового контура.','Financial data.');
+ $('finance-read-reload').disabled=!live;$('finance-read-reload').onclick=()=>financeLoad(true);
+ const counts=$('finance-counts');counts.replaceChildren();
+ const labels={wallets:t('Кошельки','Wallets'),ledger:t('Операции','Ledger'),payments:t('Платежи','Payments'),refunds:t('Возвраты','Refunds'),active_holds:t('Активные резервы','Active holds'),outstanding_debts:t('Непогашенные долги','Outstanding debts'),active_restrictions:t('Активные ограничения','Active restrictions'),deposit_currencies:t('Валюты с пополнением','Deposit currencies'),spend_currencies:t('Валюты с расходованием','Spending currencies'),enabled_providers:t('Активные провайдеры','Enabled providers')};
+ if(s){for(const [k,label] of Object.entries(labels)){const line=document.createElement('p');line.textContent=label+': '+s.counts[k];counts.append(line)}}
+ function appendRow(body,values){const tr=document.createElement('tr');for(const v of values){const td=document.createElement('td');td.textContent=v==null?'—':String(v);tr.append(td)}body.append(tr)}
+ const curr=$('finance-currencies');curr.replaceChildren();if(s)for(const r of s.currencies)appendRow(curr,[r.currency_code,...['cash_minor','bonus_minor','cash_reserved_minor','bonus_reserved_minor'].map(k=>financeAmount(r[k],r.minor_units))]);
+ const errors=$('finance-errors');errors.replaceChildren();
+ if(s){const entries=Object.entries(s.checks),nonzero=entries.filter(([,v])=>v!=='0');$('finance-health').textContent=t('Проверок сверки: ','Reconciliation counters: ')+entries.length+' · '+t('Ненулевых счётчиков: ','Nonzero counters: ')+nonzero.length+' · '+new Date(s.as_of).toLocaleString(lang==='ru'?'ru-RU':'en-GB');for(const [k,v] of nonzero){const p=document.createElement('p');p.textContent=financeCheckLabel(k)+': '+v;errors.append(p)}}else $('finance-health').textContent='';
+ const kind=$('finance-kind');kind.value=financeReadState.kind;kind.disabled=!live;kind.onchange=()=>{financeReadState.kind=kind.value;financeReadState.page=0;financeReadState.rows=[];render();return financeLoad(false)};
+ const labelsByKind={wallets:[t('Деньги','Cash'),t('Бонусы','Bonus'),t('Всего резервов','Total reserved')],ledger:[t('Сумма','Amount'),t('Бонусы','Bonus'),t('Деньги','Cash')],payments:[t('Сумма','Amount'),t('Возвращено','Refunded'),'—'],refunds:[t('Сумма','Amount'),t('Резерв','Reserved'),'—'],holds:[t('Резерв','Hold'),t('Списано','Captured'),'—'],debts:[t('Первоначально','Original'),t('Остаток','Outstanding'),'—'],restrictions:['—','—','—']};
+ labelsByKind[financeReadState.kind].forEach((v,i)=>$('finance-amount'+(i+1)).textContent=v);
+ $('finance-prev').disabled=!live||financeReadState.page===0;$('finance-prev').onclick=()=>{financeReadState.page--;return financeLoad(false)};
+ $('finance-next').disabled=!live||!financeReadState.next;$('finance-next').onclick=()=>{financeReadState.page++;return financeLoad(false)};
+ const body=$('finance-records');body.replaceChildren();
+ for(const r of financeReadState.rows)appendRow(body,[r.record_id,r.user_id,r.currency_code,financeStateLabel(r.state),financeAmount(r.amount_minor,r.minor_units),financeAmount(r.secondary_minor,r.minor_units),financeAmount(r.third_minor,r.minor_units),new Date(r.occurred_at).toLocaleString(lang==='ru'?'ru-RU':'en-GB')]);
+ if(!financeReadState.rows.length&&allowed&&!financeReadState.busy){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=8;td.textContent=financeReadState.message===t('Данные недоступны.','Data unavailable.')?'—':t('Нет записей.','No records.');tr.append(td);body.append(tr)}
+}
+async function financeLoad(withSnapshot){
+ if(!financeReadCanUse()||financeReadState.busy||route()!=='finance')return;
+ const mark=++financeGeneration,actor=access.user.id;financeReadState.busy=true;financeReadState.message='';render();
+ if(withSnapshot){const r=await authController.financeSnapshot(actor);if(suspended||mark!==financeGeneration||route()!=='finance'||access.user?.id!==actor)return;
+ if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}financeReadState.snapshot=r.state==='ok'?r.data:null;if(r.state!=='ok')financeReadState.message=t('Данные недоступны.','Data unavailable.');}
+ const r=await authController.financeRows(financeReadState.kind,financeReadState.page,actor);
+ if(suspended||mark!==financeGeneration||route()!=='finance'||access.user?.id!==actor)return;
+ financeReadState.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ financeReadState.rows=r.state==='ok'?r.rows:[];financeReadState.next=r.state==='ok'&&r.hasNext;if(r.state!=='ok')financeReadState.message=t('Данные недоступны.','Data unavailable.');render();
+}
+
 function render(){
  document.documentElement.lang=lang;
  const authorized=access.state==='authorized', id=authorized?route():'home', section=sections.find(s=>s[0]===id);
@@ -486,6 +536,7 @@ function render(){
  if(access.state==='authorized'&&cmsRoute(id))bindCms();
  if(access.state==='authorized'&&id==='support')bindSupport();
  if(access.state==='authorized'&&id==='finance'&&BONUS_BACKEND_VERIFIED)bonusBind();
+ if(access.state==='authorized'&&id==='finance'&&FINANCE_READ_BACKEND_VERIFIED)financeBind();
  if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
  if(access.state==='authorized'&&id==='products')bindProductEditor();
@@ -509,7 +560,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};render();
+ access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -517,7 +568,7 @@ async function loadRows(){
  if(suspended||access.state!=='authorized')return;
  if(cmsRoute(kind)){await loadCms(false,null);return;}
  if(kind==='support'){await loadSupport();return;}
- if(kind==='finance'&&BONUS_BACKEND_VERIFIED){await bonusLoadTargets();return;}
+ if(kind==='finance'&&(BONUS_BACKEND_VERIFIED||FINANCE_READ_BACKEND_VERIFIED)){if(BONUS_BACKEND_VERIFIED)await bonusLoadTargets();if(FINANCE_READ_BACKEND_VERIFIED)await financeLoad(true);return;}
  if(kind==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED){await loadNotificationAdmin();return;}
  if(roleRoute(kind)){await loadRoleTargets();if(kind==='products')await loadOverview();return;}
  if(overviewRoute(kind)){await loadOverview();return;}
@@ -534,12 +585,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    access=next;render();if(access.state==='authorized'&&reloadRows!==false)loadRows();
@@ -547,7 +598,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
