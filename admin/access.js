@@ -341,6 +341,26 @@
       return {state:'ok',rows:r.data};
     }
 
+
+    const financeKinds=['wallets','ledger','payments','refunds','holds','debts','restrictions'];
+    const financeInt=v=>typeof v==='string'&&/^-?(0|[1-9][0-9]*)$/.test(v);
+    const financePositive=v=>financeInt(v)&&!v.startsWith('-');
+    const currencyFormat=x=>x&&typeof x.currency_code==='string'&&/^[A-Z]{3}$/.test(x.currency_code)&&Number.isInteger(x.minor_units)&&x.minor_units>=0&&x.minor_units<=4;
+    async function financeSnapshot(actor){
+      const r=await scopedCall(options.verifiedFinanceReadBackend===true,'finance.reports_read','ravdic_admin_finance_snapshot',{},actor,false);
+      if(r.state!=='ok')return r;
+      const x=r.data,keys=['wallets','ledger','payments','refunds','active_holds','outstanding_debts','active_restrictions','deposit_currencies','spend_currencies','enabled_providers'];
+      if(!x||!supportTimestamp(x.as_of)||!x.counts||!keys.every(k=>financePositive(x.counts[k]))||!x.checks||typeof x.checks!=='object'||Array.isArray(x.checks)||Object.keys(x.checks).length===0||Object.keys(x.checks).length>100||Object.entries(x.checks).some(([k,v])=>!/^[a-z_]+$/.test(k)||!financePositive(v))||!Array.isArray(x.currencies)||x.currencies.length>100||x.currencies.some(c=>!currencyFormat(c)||!['cash_minor','bonus_minor','cash_reserved_minor','bonus_reserved_minor'].every(k=>financePositive(c[k]))))return {state:'unavailable'};
+      return {state:'ok',data:x};
+    }
+    async function financeRows(kind,page,actor){
+      if(!financeKinds.includes(kind)||!Number.isInteger(page)||page<0||page>2000)return {state:'invalid'};
+      const r=await scopedCall(options.verifiedFinanceReadBackend===true,'finance.reports_read','ravdic_admin_finance_rows',{p_kind:kind,p_limit:50,p_offset:page*50},actor,false);
+      if(r.state!=='ok')return r;
+      if(!Array.isArray(r.data)||r.data.length>50||r.data.some(x=>!currencyFormat(x)||typeof x.record_id!=='string'||x.record_id.length>100||!uuid(x.user_id)||typeof x.state!=='string'||!supportTimestamp(x.occurred_at)||!['amount_minor','secondary_minor','third_minor'].every(k=>x[k]===null||financeInt(x[k]))))return {state:'unavailable'};
+      return {state:'ok',rows:r.data,hasNext:r.data.length===50};
+    }
+
     async function overviewRead(kind,page,expectedUser){
       const enable=options.verifiedOverviewBackend===true;
       if(!['users','products'].includes(kind)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
@@ -360,7 +380,7 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams});
 });
