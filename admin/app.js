@@ -13,6 +13,7 @@ const FINANCE_READ_BACKEND_VERIFIED=window.RAVDICCloud?.config?.financeReadEnabl
 const STAFF_CONSOLE=document.body?.dataset?.staffConsole==='true';
 const STAFF_CONSOLE_VERIFIED=window.RAVDICCloud?.config?.staffConsoleEnabled===true;
 const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true;
+const USER_SEARCH_BACKEND_VERIFIED=window.RAVDICCloud?.config?.userSearchEnabled===true;
 const ROLE_BACKEND_VERIFIED=window.RAVDICCloud?.config?.rolesEnabled===true;
 const PRODUCT_MANAGEMENT_VERIFIED=window.RAVDICCloud?.config?.productAccessEnabled===true;
 const OVERVIEW_BACKEND_VERIFIED=window.RAVDICCloud?.config?.overviewEnabled===true;
@@ -554,6 +555,49 @@ async function catalogSubmit(){
  roles=roleInitial();render();await catalogLoad(r.changed?t('Каталог обновлён.','Catalog updated.'):t('Изменений нет.','No changes.'));await loadRoleTargets();await loadOverview();
 }
 
+
+const userSearchInitial=()=>({query:'',draft:'',rows:[],page:0,next:false,busy:false,message:'',detail:null,selected:null});
+let userSearch=userSearchInitial(),userSearchGeneration=0;
+function userSearchCanUse(){return USER_SEARCH_BACKEND_VERIFIED&&!suspended&&access.state==='authorized'&&access.keys.has('users.read')&&Boolean(authController)}
+function userDetailCanUse(){return userSearchCanUse()&&access.keys.has('roles.manage')&&access.keys.has('products.access_manage')}
+function userSearchBind(){
+ const status=$('user-search-status');if(!status)return;
+ const allowed=userSearchCanUse(),live=allowed&&!userSearch.busy;
+ status.textContent=!allowed?t('Недостаточно прав.','Insufficient permissions.'):userSearch.busy?t('Загрузка…','Loading…'):userSearch.message||t('Данные пользователей.','User records.');
+ const q=$('user-search-query');q.value=userSearch.draft;q.disabled=!live;q.oninput=()=>{userSearch.draft=q.value;$('user-search-submit').disabled=!live||q.value.trim().length===1};$('user-search-submit').disabled=!live||userSearch.draft.trim().length===1;
+ $('user-search-form').onsubmit=e=>{e.preventDefault();if(!live||userSearch.draft.trim().length===1)return;userSearch.query=userSearch.draft;userSearch.page=0;return userSearchLoad()};
+ $('user-search-reset').disabled=!live;$('user-search-reset').onclick=()=>{userSearch.query=userSearch.draft='';userSearch.page=0;return userSearchLoad()};
+ $('user-search-reload').disabled=!live;$('user-search-reload').onclick=()=>userSearchLoad();
+ $('user-search-prev').disabled=!live||userSearch.page===0;$('user-search-prev').onclick=()=>{userSearch.page--;return userSearchLoad()};
+ $('user-search-next').disabled=!live||!userSearch.next;$('user-search-next').onclick=()=>{userSearch.page++;return userSearchLoad()};
+ const body=$('user-search-rows');body.replaceChildren();
+ for(const user of userSearch.rows){const tr=document.createElement('tr');for(const v of [(user.display_name||'—')+' · '+user.user_id,user.username,user.email,user.assigned_roles.map(readableRole).join(', '),user.email_verified?t('Подтверждена','Verified'):t('Не подтверждена','Unverified'),new Date(user.registered_at).toLocaleString(lang==='ru'?'ru-RU':'en-GB')]){const td=document.createElement('td');td.textContent=v??'—';tr.append(td)}const td=document.createElement('td');if(userDetailCanUse()){const b=document.createElement('button');b.type='button';b.textContent=t('Профиль','Profile');b.disabled=!live;b.onclick=()=>loadUserDetail(user.user_id);td.append(b)}tr.append(td);body.append(tr)}
+ if(!userSearch.rows.length&&allowed&&!userSearch.busy&&userSearch.message===t('Данные обновлены.','Data refreshed.')){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent=t('Пользователи не найдены.','No matching users.');tr.append(td);body.append(tr)}
+ const detail=$('user-detail-panel'),x=userSearch.detail;detail.hidden=!x||!userDetailCanUse();if(detail.hidden)return;
+ const fields=$('user-detail-fields');fields.replaceChildren();
+ const values=[[t('UUID','UUID'),x.user_id],[t('Имя','Name'),x.profile?.display_name],[t('Никнейм','Username'),x.profile?.username],['Email',x.email],[t('О себе','Bio'),x.profile?.bio],[t('Язык','Language'),x.profile?.language],[t('Часовой пояс','Timezone'),x.profile?.timezone],[t('Роли','Roles'),x.assigned_roles.map(readableRole).join(', ')]];
+ for(const [label,value] of values){const p=document.createElement('p');p.textContent=label+': '+(value??'—');fields.append(p)}
+ const products=$('user-detail-products');products.replaceChildren();if(!x.products.length){const p=document.createElement('p');p.textContent=t('Назначенных доступов нет.','No assigned access.');products.append(p)}
+ for(const p of x.products){const line=document.createElement('p');line.textContent=p.product_name+' · '+productAccessLabel(p.access_status)+' · '+(p.expires_at?new Date(p.expires_at).toLocaleString(lang==='ru'?'ru-RU':'en-GB'):t('Без срока','No expiry'));products.append(line)}
+ $('user-detail-close').onclick=()=>{userSearch.detail=null;userSearch.selected=null;render()};
+}
+async function userSearchLoad(){
+ if(!userSearchCanUse()||userSearch.busy||route()!=='users')return;
+ const mark=++userSearchGeneration,actor=access.user.id;userSearch.busy=true;userSearch.detail=null;userSearch.selected=null;userSearch.rows=[];render();
+ const r=await authController.searchUsers(userSearch.query,userSearch.page,actor);
+ if(suspended||mark!==userSearchGeneration||route()!=='users'||access.user?.id!==actor)return;
+ userSearch.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ userSearch.rows=r.state==='ok'?r.rows:[];userSearch.next=r.state==='ok'&&r.hasNext;userSearch.message=r.state==='ok'?t('Данные обновлены.','Data refreshed.'):t('Данные недоступны.','Data unavailable.');render();
+}
+async function loadUserDetail(id){
+ if(!userDetailCanUse()||userSearch.busy||!userSearch.rows.some(r=>r.user_id===id)||route()!=='users')return;
+ const mark=++userSearchGeneration,actor=access.user.id;userSearch.busy=true;userSearch.selected=id;userSearch.detail=null;render();
+ const r=await authController.userDetail(id,actor);
+ if(suspended||mark!==userSearchGeneration||route()!=='users'||access.user?.id!==actor)return;
+ userSearch.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
+ userSearch.detail=r.state==='ok'?r.data:null;userSearch.message=r.state==='ok'?t('Данные обновлены.','Data refreshed.'):t('Профиль недоступен.','Profile unavailable.');render();
+}
+
 function render(){
  document.documentElement.lang=lang;
  const authorized=access.state==='authorized', id=authorized?route():'home', section=sections.find(s=>s[0]===id);
@@ -568,7 +612,8 @@ function render(){
  if($('admin-retry'))$('admin-retry').onclick=refresh;
  $('language').onclick=()=>{lang=lang==='ru'?'en':'ru';try{localStorage.setItem('ravdic-admin-language',lang)}catch{}render()};
  document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=b.dataset.period;render()});
- if(access.state==='authorized'&&['users','audit'].includes(id)){
+ if(access.state==='authorized'&&id==='users'&&USER_SEARCH_BACKEND_VERIFIED)userSearchBind();
+ if(access.state==='authorized'&&['users','audit'].includes(id)&&!(id==='users'&&USER_SEARCH_BACKEND_VERIFIED)){
   const status=$('read-status'), reload=$('read-reload'), permission=id==='users'?'users.read':'audit.read';
   const canRead=VERIFIED_BACKEND&&access.keys.has(permission);
   const result=currentRows?.kind===id?currentRows:null;
@@ -603,7 +648,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();render();
+ access={state:'checking',user:null,keys:new Set()};currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -613,6 +658,7 @@ async function loadRows(){
  if(kind==='support'){await loadSupport();return;}
  if(kind==='finance'&&(BONUS_BACKEND_VERIFIED||FINANCE_READ_BACKEND_VERIFIED)){if(BONUS_BACKEND_VERIFIED)await bonusLoadTargets();if(FINANCE_READ_BACKEND_VERIFIED)await financeLoad(true);return;}
  if(kind==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED){await loadNotificationAdmin();return;}
+ if(kind==='users'&&USER_SEARCH_BACKEND_VERIFIED){await userSearchLoad();return;}
  if(roleRoute(kind)){await loadRoleTargets();if(kind==='products'){await loadOverview();if(CATALOG_BACKEND_VERIFIED)await catalogLoad();}return;}
  if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
@@ -628,12 +674,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}
@@ -643,7 +689,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();userSearchGeneration++;userSearch=userSearchInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});

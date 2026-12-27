@@ -390,6 +390,27 @@
       catalogBusy=true;try{const r=await scopedCall(true,'products.manage','ravdic_admin_catalog_change',info.args,actor,true);catalogRows.clear();catalogActor=null;catalogMarker=-1;if(r.state!=='ok')return r;return typeof r.data==='boolean'?{state:'ok',changed:r.data}:{state:'uncertain'};}finally{catalogBusy=false}
     }
 
+
+    let searchedUsers=new Map(),searchedActor=null,searchedMarker=-1;
+    async function searchUsers(term,page,actor){
+      searchedUsers.clear();searchedActor=null;searchedMarker=-1;
+      if(typeof term!=='string'||term.trim().length===1||term.length>120||!Number.isInteger(page)||page<0||page>200)return {state:'invalid'};
+      const marker=version,r=await scopedCall(options.verifiedUserSearchBackend===true,'users.read','ravdic_admin_user_search',{p_query:term.trim(),p_limit:50,p_offset:page*50},actor,false);
+      if(r.state!=='ok')return r;
+      if(marker!==version||!Array.isArray(r.data)||r.data.length>50||r.data.some(x=>!x||!uuid(x.user_id)||x.email!==null&&typeof x.email!=='string'||x.username!==null&&typeof x.username!=='string'||x.display_name!==null&&typeof x.display_name!=='string'||typeof x.email_verified!=='boolean'||!supportTimestamp(x.registered_at)||!Array.isArray(x.assigned_roles)||x.assigned_roles.some(k=>typeof k!=='string')))return {state:'unavailable'};
+      const fields=['user_id','email','username','display_name','email_verified','registered_at','assigned_roles'],rows=r.data.map(x=>Object.fromEntries(fields.map(k=>[k,x[k]])));
+      searchedUsers=new Map(rows.map(x=>[x.user_id,x]));searchedActor=actor;searchedMarker=marker;return {state:'ok',rows,hasNext:rows.length===50};
+    }
+    async function userDetail(id,actor){
+      if(options.verifiedUserSearchBackend!==true||searchedActor!==actor||searchedMarker!==version||!searchedUsers.has(id))return {state:'invalid'};
+      const marker=version,rights=await check(cloud);if(marker!==version||rights.user?.id!==actor||rights.state!=='authorized'||!rights.keys.has('roles.manage')||!rights.keys.has('products.access_manage'))return {state:'forbidden'};
+      const r=await scopedCall(true,'users.read','ravdic_admin_user_detail',{p_user_id:id},actor,false);
+      if(r.state!=='ok')return r;
+      const x=r.data;
+      if(marker!==version||!x||x.user_id!==id||x.email!==null&&typeof x.email!=='string'||typeof x.email_verified!=='boolean'||!supportTimestamp(x.registered_at)||!Array.isArray(x.assigned_roles)||x.assigned_roles.some(k=>typeof k!=='string')||x.profile!==null&&(!x.profile||!['username','display_name','bio','language','timezone'].every(k=>x.profile[k]===null||typeof x.profile[k]==='string'))||!Array.isArray(x.products)||x.products.length>100||x.products.some(p=>!p||typeof p.product_name!=='string'||typeof p.product_key!=='string'||typeof p.access_status!=='string'||p.expires_at!==null&&!supportTimestamp(p.expires_at)))return {state:'unavailable'};
+      return {state:'ok',data:x};
+    }
+
     async function overviewRead(kind,page,expectedUser){
       const enable=options.verifiedOverviewBackend===true;
       if(!['users','products'].includes(kind)||!Number.isInteger(page)||page<0||page>199)return {state:'invalid'};
@@ -409,7 +430,7 @@
       return {state:'ok',rows,hasNext:rows.length===50};
     }
 
-    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,cmsRead,cmsChange,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,supportOnly});
 });
