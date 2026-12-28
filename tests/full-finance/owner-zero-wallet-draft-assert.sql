@@ -1,0 +1,4 @@
+DO $g$ DECLARE a uuid:='10000000-0000-4000-8000-000000000011';b uuid:='10000000-0000-4000-8000-000000000012';BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.ravdic_currencies WHERE currency_code='RUB' AND is_enabled AND NOT spending_enabled AND NOT deposits_enabled) OR (SELECT count(*) FROM public.ravdic_wallets)<>1 OR NOT EXISTS(SELECT 1 FROM public.ravdic_wallets WHERE user_id=a AND balance_minor=0 AND reserved_minor=0) OR EXISTS(SELECT 1 FROM public.ravdic_wallets WHERE user_id=b) OR (SELECT count(*) FROM public.ravdic_wallet_fund_balances)<>2 OR EXISTS(SELECT 1 FROM public.ravdic_wallet_fund_balances WHERE balance_minor<>0 OR reserved_minor<>0) OR EXISTS(SELECT 1 FROM public.ravdic_wallet_ledger) OR EXISTS(SELECT 1 FROM public.ravdic_payments) THEN RAISE EXCEPTION 'Fixture actual commit invariant';END IF;
+ RAISE NOTICE 'OWNER_ZERO_WALLET_SYNTHETIC_COMMIT_PASS';
+END $g$;

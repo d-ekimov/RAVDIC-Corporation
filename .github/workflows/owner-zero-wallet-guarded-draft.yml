@@ -1,0 +1,40 @@
+name: Guarded owner zero-wallet draft native rehearsal
+on:
+  push:
+    branches: ['work/056-owner-zero-wallet-guarded-draft-20261229']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-wallet-fixture-only
+          POSTGRES_DB: ravdic_full_finance_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_full_finance_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact native kernel; owner-only rollback and synthetic commit
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          db=ravdic_full_finance_fixture
+          psql_native(){ docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"; }
+          psql_native < tests/full-finance/metadata-fixture.sql
+          psql_native < tests/full-finance/owner-zero-wallet-draft-fixture.sql
+          draft=docs/wallet-rollout/owner-zero-wallet-provision-draft.sql
+          (printf "SELECT set_config('ravdic.owner_zero_wallet_target','10000000-0000-4000-8000-000000000012',false);\n"; cat "$draft") | psql_native >/tmp/wrong-owner.log 2>&1 && { echo 'Wrong owner unexpectedly accepted'; exit 1; } || grep -q 'Pilot scope drift' /tmp/wrong-owner.log
+          (printf "SELECT set_config('ravdic.owner_zero_wallet_target','10000000-0000-4000-8000-000000000011',false);\n"; cat "$draft") | psql_native
+          [[ "$(psql_native -qAt -c "select ((select not is_enabled from public.ravdic_currencies where currency_code='RUB') and not exists(select 1 from public.ravdic_wallets) and not exists(select 1 from public.ravdic_wallet_fund_balances) and not exists(select 1 from public.ravdic_audit_log))::text")" == true ]]
+          (printf "SELECT set_config('ravdic.owner_zero_wallet_target','10000000-0000-4000-8000-000000000011',false);\n"; sed '$s/^ROLLBACK;$/COMMIT;/' "$draft") | psql_native
+          psql_native < tests/full-finance/owner-zero-wallet-draft-assert.sql
