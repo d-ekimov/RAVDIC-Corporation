@@ -61,3 +61,8 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$POSTGRES_CONTAINER" sh -c 'mkdir -p /tmp/ravdic-product-guard' && docker cp docs/ai-product-access-preview/fixture.sql "$POSTGRES_CONTAINER":/tmp/ravdic-product-guard/fixture.sql && docker cp docs/ai-product-access-preview/guard.sql "$POSTGRES_CONTAINER":/tmp/ravdic-product-guard/guard.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_product_guard_fixture -v ON_ERROR_STOP=1 -f /tmp/ravdic-product-guard/fixture.sql
+
+      - name: Rehearse stale mobile session and legacy RLS regression
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_product_guard_fixture -v ON_ERROR_STOP=1 < docs/ai-product-access-preview/mobile-session-cases.sql
