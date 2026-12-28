@@ -34,7 +34,7 @@ jobs:
           trap 'docker rm -f ravdic-real-rest ravdic-real-auth >/dev/null 2>&1 || true' EXIT
           secret="$(openssl rand -hex 32)"
           echo "::add-mask::$secret"
-          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS auth; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS auth; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; ALTER ROLE postgres IN DATABASE ravdic_real_auth_fixture SET search_path TO auth,public;'
           docker run -d --network host --name ravdic-real-auth \
             -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
             -e GOTRUE_DB_DRIVER=postgres -e DB_NAMESPACE=auth \
