@@ -155,3 +155,8 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/variant-binding.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/variant-binding-cases.sql
+
+      - name: Verify canonical synthetic GET evidence with atomic native payment and refund bridge
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/payment-bridge.sql && node tests/full-finance/payment-bridge.cjs
