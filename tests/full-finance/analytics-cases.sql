@@ -7,7 +7,7 @@ $f$;
 -- A new fully matched synthetic text settlement, independent of previous disputed one.
 DO $f$ DECLARE s uuid; q record; request uuid; result jsonb; BEGIN
  SELECT service_id INTO s FROM public.ravdic_billing_services WHERE service_key='fixture.text';
- request:=(ravdic_ai_receipt_private.prepare_text('10000000-0000-4000-8000-000000000002',s,'fixture-analytics-verified',repeat('8',64),'test-model',1000,1000,clock_timestamp()+interval '1 hour')->>'requestId')::uuid;
+ request:=(ravdic_ai_receipt_private.prepare_text('10000000-0000-4000-8000-000000000002',s,'fixture-worker-analytics-verified',repeat('8',64),'test-model',1000,1000,clock_timestamp()+interval '1 hour')->>'requestId')::uuid;
  SELECT * INTO q FROM ravdic_ai_receipt_private.quote_text(request,1000,1000);
  result:=ravdic_ai_receipt_private.finish_text(request,'fixture-analytics-receipt','test-model',jsonb_build_object('inputTokens','1000','outputTokens','1000','totalTokens','2000','cachedInputTokens','0','reasoningOutputTokens','0'),q.cost_atoms::text);
  PERFORM pg_temp.check_true(result->>'status'='settled','new synthetic clean text settlement');
@@ -43,7 +43,7 @@ DO $f$ DECLARE x jsonb; BEGIN
  PERFORM pg_temp.check_true((pg_temp.analytics('fixture-image','video')->'total'->>'requests')='0' AND (pg_temp.analytics(NULL,NULL,NULL,'nonexistent')->'total'->>'requests')='0' AND (pg_temp.analytics(NULL,NULL,NULL,NULL,'nonexistent')->'total'->>'requests')='0','strict category, product and provider filters');
 END $f$;
 DO $f$ DECLARE t timestamptz; a jsonb; b jsonb; BEGIN
- SELECT created_at INTO t FROM public.ravdic_usage_requests WHERE idempotency_key='fixture-analytics-verified';
+ SELECT created_at INTO t FROM public.ravdic_usage_requests WHERE idempotency_key='fixture-worker-analytics-verified';
  a:=ravdic_ai_analytics_private.summary(t,t+interval '1 microsecond','ai_studio','synthetic','test-model','other','text');
  b:=ravdic_ai_analytics_private.summary(t-interval '1 microsecond',t,'ai_studio','synthetic','test-model','other','text');
  PERFORM pg_temp.check_true((a->'total'->>'requests')='1' AND (b->'total'->>'requests')='0','half-open UTC time filter boundary');
