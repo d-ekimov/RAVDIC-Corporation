@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          trap 'docker rm -f ravdic-real-rest ravdic-real-auth >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f ravdic-real-storage ravdic-real-rest ravdic-real-auth >/dev/null 2>&1 || true' EXIT
           secret="$(openssl rand -hex 32)"
           echo "::add-mask::$secret"
           docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS auth; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; ALTER ROLE postgres IN DATABASE ravdic_real_auth_fixture SET search_path TO auth,public;'
@@ -56,3 +56,26 @@ jobs:
           for i in {1..60}; do if curl -fsS http://127.0.0.1:3000/ >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
           [[ "$ready" == 1 ]] || { echo 'Fixture PostgREST not ready'; exit 1; }
           node docs/ai-product-access-preview/real-auth-session.mjs
+
+          # Separate local private storage transport; synthetic service credentials only.
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c 'CREATE ROLE supabase_storage_admin NOLOGIN; CREATE SCHEMA IF NOT EXISTS storage AUTHORIZATION postgres;'
+          make_token() {
+            FIXTURE_JWT_SECRET="$secret" FIXTURE_JWT_ROLE="$1" node -e 'const c=require("node:crypto");const enc=x=>Buffer.from(JSON.stringify(x)).toString("base64url");const h=enc({alg:"HS256",typ:"JWT"}),p=enc({role:process.env.FIXTURE_JWT_ROLE,aud:"authenticated",exp:Math.floor(Date.now()/1000)+900});process.stdout.write(h+"."+p+"."+c.createHmac("sha256",process.env.FIXTURE_JWT_SECRET).update(h+"."+p).digest("base64url"));'
+          }
+          anon_token="$(make_token anon)"
+          storage_service="$(make_token service_role)"
+          echo "::add-mask::$anon_token"
+          echo "::add-mask::$storage_service"
+          docker run -d --network host --name ravdic-real-storage \
+            -e SERVER_HOST=127.0.0.1 -e SERVER_PORT=5000 -e AUTH_JWT_SECRET="$secret" \
+            -e ANON_KEY="$anon_token" -e SERVICE_KEY="$storage_service" \
+            -e DATABASE_URL=postgres://postgres:isolated-auth-db-only@127.0.0.1:5432/ravdic_real_auth_fixture?sslmode=disable \
+            -e DB_INSTALL_ROLES=false -e DB_REJECT_SUPER_USER_ROLE=false -e DB_SEARCH_PATH=storage,public,auth \
+            -e POSTGREST_URL=http://127.0.0.1:3000 -e STORAGE_PUBLIC_URL=http://127.0.0.1:5000 \
+            -e FILE_SIZE_LIMIT=10485760 -e STORAGE_BACKEND=file -e FILE_STORAGE_BACKEND_PATH=/tmp/ravdic-gallery-storage \
+            -e TENANT_ID=fixture -e REGION=local -e GLOBAL_S3_BUCKET=fixture -e IS_MULTITENANT=false \
+            supabase/storage-api:v1.112.8 >/dev/null
+          ready=0
+          for i in {1..90}; do if curl -fsS http://127.0.0.1:5000/status >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          [[ "$ready" == 1 ]] || { echo 'Fixture Storage not ready'; exit 1; }
+          FIXTURE_STORAGE_SERVICE="$storage_service" node docs/ai-product-access-preview/real-private-storage.mjs
