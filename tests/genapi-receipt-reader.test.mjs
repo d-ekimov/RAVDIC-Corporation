@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {gzipSync} from 'node:zlib';
 import {createGenApiReceiptReader} from '../supabase/drafts/genapi-receipt-reader.mjs';
 const expected={externalId:'12345678901234567890',route:'fixture-route'};
 const raw='{"id":12345678901234567890,"model":"fixture-route","status":"success","cost":0.019800000000001,"full_response":[{"text":"private fixture"}],"parameters":{"prompt":"private fixture"},"result":["https://provider.invalid/private"]}';
@@ -27,3 +29,10 @@ test('pending receipt and transport loss do not dispatch or retry',async()=>{
  const f=setup(raw.replace('"success"','"processing"'));assert.deepEqual(await f.read(expected),{state:'pending',requestId:expected.externalId});assert.equal(f.calls.length,1);
  let calls=0;const g=setup(raw,{fetcher:async()=>{calls++;throw Error('offline');}});assert.equal((await g.read(expected)).state,'review_required');assert.equal(calls,1);
 });
+
+test('actual localhost gzip fetch preserves exact receipt numeric lexemes despite wire/decoded lengths',async()=>{
+ const payload=Buffer.from(raw),wire=gzipSync(payload);assert.notEqual(wire.length,payload.length);let seen=0;
+ const server=createServer((req,res)=>{seen++;assert.equal(req.method,'GET');assert.equal(req.headers['accept-encoding'],'identity');res.writeHead(200,{'content-type':'application/json','content-encoding':'gzip','content-length':wire.length});res.end(wire);});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));try{const addr=server.address();const read=createGenApiReceiptReader({enabled:true,serverToken:'fixture-key',fetcher:(url,init)=>{assert.equal(url,'https://api.gen-api.ru/api/v1/request/get/'+expected.externalId);return fetch('http://127.0.0.1:'+addr.port+'/fixture',init);}});const result=await read(expected,{verifiedCostUnit:'RUB'});assert.equal(result.costAtoms,'19800000000001');assert.equal(result.billingEligible,false);assert.equal(seen,1);}finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
+});
+test('identity length mismatch, unsupported encoding and bounded decoded payload refuse',async()=>{for(const headers of [{'content-length':'1'},{'content-encoding':'unknown'},{'content-encoding':'gzip','content-length':'2000000'}]){const f=setup(raw,{fetcher:async()=>new Response(raw,{headers:{'content-type':'application/json',...headers}})});assert.equal((await f.read(expected)).state,'review_required');}const f=setup(raw,{fetcher:async()=>new Response('x'.repeat(1048577),{headers:{'content-type':'application/json','content-encoding':'gzip'}})});assert.equal((await f.read(expected)).state,'review_required');});

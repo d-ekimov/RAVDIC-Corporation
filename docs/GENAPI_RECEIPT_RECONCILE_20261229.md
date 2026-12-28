@@ -1,0 +1,5 @@
+# GenAPI receipt transport and independent cost reconciliation
+
+The existing read-only provider receipt adapter now asks for identity encoding and separately bounds wire and decoded sizes. Real localhost gzip regression preserves the exact numeric ID and cost lexeme with unequal wire/decoded lengths. Unsupported coding, identity length mismatch, oversized/invalid responses refuse. The fixture uses only synthetic data and does not contact the actual provider.
+
+The independent comparison expects a *trusted server-normalized, verified and complete-for-request* provider billing history record for the same account and exact request ID/route. Exact RUB decimal atoms must equal the result receipt; rounded display, missing/duplicate, refund/adjustment, non-final or wrong account/currency/route evidence requires review. Even a match is evidence only, not settlement or a general verification of provider units or LLM usage. Official payment docs describe a billing history but no verified actual export schema or unit contract; no real history, keys, provider call, usage, money or production configuration touched.

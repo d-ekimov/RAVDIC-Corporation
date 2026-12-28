@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reconcileGenApiCostEvidence as reconcile} from '../supabase/drafts/genapi-cost-reconcile.mjs';
+const expected={externalId:'12345678901234567890',route:'fixture-route',accountRef:'fixture-account'};
+const projection={state:'cost_unit_unverified',requestId:expected.externalId,route:expected.route,rawCost:'0.019800000000001',billingEligible:false};
+const row={eventId:'fixture-event',requestId:expected.externalId,route:expected.route,currency:'RUB',amount:'0.019800000000001',kind:'charge',status:'final'};
+const history={accountRef:expected.accountRef,sourceVerified:true,completeForRequest:true,rows:[row]};
+test('exact verified independent row matches receipt, but never authorizes charge',()=>{assert.deepEqual(reconcile({expected,projection,history}),{state:'cost_reconciled_evidence_only',requestId:expected.externalId,route:expected.route,eventId:row.eventId,currency:'RUB',costAtoms:'19800000000001',billingEligible:false});});
+test('rounded, foreign, duplicate, refund, unverified, missing or wrong currency evidence stops',()=>{for(const h of [{...history,sourceVerified:false},{...history,completeForRequest:false},{...history,accountRef:'foreign'},{...history,rows:[]},{...history,rows:[row,row]},{...history,rows:[row,{...row,eventId:'refund',kind:'refund'}]},{...history,rows:[{...row,amount:'0.02'}]},{...history,rows:[{...row,currency:'USD'}]},{...history,rows:[{...row,route:'wrong'}]},{...history,rows:[{...row,status:'pending'}]}]){const r=reconcile({expected,projection,history:h});assert.equal(r.state,'review_required');assert.equal(r.billingEligible,false);}});
+test('exact zeros and trailing decimal zeros are distinct from missing evidence',()=>{const p={...projection,rawCost:'0.000'},h={...history,rows:[{...row,amount:'0'}]};assert.equal(reconcile({expected,projection:p,history:h}).costAtoms,'0');assert.equal(reconcile({expected,projection:p,history:{...h,rows:[]}}).state,'review_required');});
