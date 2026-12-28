@@ -1,0 +1,58 @@
+name: Genuine local Auth and REST session guard rehearsal
+on:
+  push:
+    branches: ['work/ai-catalog-admin-preview-20261227']
+permissions:
+  contents: read
+jobs:
+  real-auth-rest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_PASSWORD: isolated-auth-db-only
+          POSTGRES_DB: ravdic_real_auth_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_real_auth_fixture"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Genuine local GoTrue and PostgREST; no cloud accounts
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f ravdic-real-rest ravdic-real-auth >/dev/null 2>&1 || true' EXIT
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS auth; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
+          docker run -d --network host --name ravdic-real-auth \
+            -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_DB_DRIVER=postgres -e DB_NAMESPACE=auth \
+            -e GOTRUE_DB_DATABASE_URL=postgres://postgres:isolated-auth-db-only@127.0.0.1:5432/ravdic_real_auth_fixture?sslmode=disable \
+            -e GOTRUE_SITE_URL=http://127.0.0.1:3000 -e GOTRUE_JWT_SECRET="$secret" -e GOTRUE_JWT_EXP=3600 \
+            -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_AUD=authenticated -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
+            -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_DISABLE_SIGNUP=false -e GOTRUE_MAILER_AUTOCONFIRM=true \
+            -e GOTRUE_MFA_TOTP_ENROLL_ENABLED=true -e GOTRUE_MFA_TOTP_VERIFY_ENABLED=true -e GOTRUE_LOG_LEVEL=error \
+            supabase/gotrue:v2.197.0 >/dev/null
+          ready=0
+          for i in {1..90}; do if curl -fsS http://127.0.0.1:9999/health >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          [[ "$ready" == 1 ]] || { echo 'Fixture GoTrue not ready'; exit 1; }
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 < docs/ai-product-access-preview/real-auth-session.sql
+          docker run -d --network host --name ravdic-real-rest \
+            -e PGRST_DB_URI=postgres://authenticator:fixture-authenticator-only@127.0.0.1:5432/ravdic_real_auth_fixture?sslmode=disable \
+            -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$secret" -e PGRST_JWT_AUD=authenticated \
+            -e PGRST_SERVER_HOST=127.0.0.1 -e PGRST_SERVER_PORT=3000 postgrest/postgrest:v14.18 >/dev/null
+          ready=0
+          for i in {1..60}; do if curl -fsS http://127.0.0.1:3000/ >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          [[ "$ready" == 1 ]] || { echo 'Fixture PostgREST not ready'; exit 1; }
+          node docs/ai-product-access-preview/real-auth-session.mjs
