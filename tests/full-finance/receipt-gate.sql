@@ -108,7 +108,7 @@ BEGIN
  digest:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(jsonb_build_array(p_namespace,p_external_id,p_route,p_contract,i::text,o::text,t::text,cache::text,reasoning::text)::text,'UTF8')),'hex');
  ELSE
   -- Synthetic non-token receipt has one exact unit, decimal quantity string, and bound task identity.
-  IF p_contract IS DISTINCT FROM 'fixture-nontoken-v1' OR (SELECT count(*) FROM jsonb_object_keys(p_usage))<>3 OR jsonb_typeof(p_usage->'unit') IS DISTINCT FROM 'string' OR (p_usage->>'unit') NOT IN('image','video_second','character') OR jsonb_typeof(p_usage->'taskId') IS DISTINCT FROM 'string' OR (p_usage->>'taskId') !~ '^[A-Za-z0-9_-]{1,128}$' OR jsonb_typeof(p_usage->'quantity') IS DISTINCT FROM 'string' OR (p_usage->>'quantity') !~ '^[1-9][0-9]{0,18}$' THEN
+  IF p_contract IS DISTINCT FROM 'fixture-nontoken-v1' OR (SELECT count(*) FROM jsonb_object_keys(p_usage))<>3 OR jsonb_typeof(p_usage->'unit') IS DISTINCT FROM 'string' OR (p_usage->>'unit') NOT IN('image','video_second','character','search_credit') OR jsonb_typeof(p_usage->'taskId') IS DISTINCT FROM 'string' OR (p_usage->>'taskId') !~ '^[A-Za-z0-9_-]{1,128}$' OR jsonb_typeof(p_usage->'quantity') IS DISTINCT FROM 'string' OR (p_usage->>'quantity') !~ '^[1-9][0-9]{0,18}$' THEN
    INSERT INTO ravdic_ai_receipt_private.reviews(request_id,provider_namespace,external_report_id,reason) VALUES(p_request,p_namespace,p_external_id,'invalid_usage') ON CONFLICT DO NOTHING;
    RETURN 'review_required';
   END IF;

@@ -113,3 +113,12 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/analytics-admin-cases.sql
+
+      - name: Install fixture parent budget and exercise mixed research steps
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/parent-budget.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/parent-budget-cases.sql
+      - name: Concurrent multi-AI parent budget competition
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/full-finance/concurrent-parent-budget.sh

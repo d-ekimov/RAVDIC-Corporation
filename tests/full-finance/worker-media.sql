@@ -4,7 +4,7 @@ DO $guard$ BEGIN IF current_database()<>'ravdic_full_finance_fixture' OR inet_se
 BEGIN;
 CREATE TABLE ravdic_ai_receipt_private.media_limits(
  request_id uuid PRIMARY KEY REFERENCES ravdic_ai_receipt_private.bindings(request_id) ON DELETE RESTRICT,
- unit_key text NOT NULL CHECK(unit_key IN('image','video_second','character')),
+ unit_key text NOT NULL CHECK(unit_key IN('image','video_second','character','search_credit')),
  quantity_upper bigint NOT NULL CHECK(quantity_upper BETWEEN 1 AND 1000000),
  hold_minor bigint NOT NULL CHECK(hold_minor BETWEEN 1 AND 25000),
  expires_at timestamptz NOT NULL,
@@ -25,7 +25,8 @@ RETURNS TABLE(cost_atoms numeric,markup_atoms numeric,total_atoms numeric) LANGU
 AS $f$
 DECLARE expected_denominator bigint;
 BEGIN
- IF p_unit IS NULL OR p_unit NOT IN('image','video_second','character') OR p_quantity IS NULL OR p_quantity NOT BETWEEN 1 AND 1000000 THEN RAISE EXCEPTION 'Fixture media unit unavailable' USING ERRCODE='22023'; END IF;
+ IF p_unit IS NULL OR p_unit NOT IN('image','video_second','character','search_credit') OR p_quantity IS NULL OR p_quantity NOT BETWEEN 1 AND 1000000 THEN RAISE EXCEPTION 'Fixture media unit unavailable' USING ERRCODE='22023'; END IF;
+ IF p_unit='search_credit' AND NOT EXISTS(SELECT 1 FROM ravdic_ai_receipt_private.bindings WHERE request_id=p_request AND expected_route IN('fixture-search-basic','fixture-extract-basic')) THEN RAISE EXCEPTION 'Fixture credit route unavailable' USING ERRCODE='22023'; END IF;
  expected_denominator:=CASE p_unit WHEN 'character' THEN 1000 ELSE 1 END;
  IF (SELECT count(*) FROM public.ravdic_usage_request_prices WHERE request_id=p_request)<>1 OR
     NOT EXISTS(SELECT 1 FROM public.ravdic_usage_request_prices rp JOIN public.ravdic_service_prices sp USING(price_id) WHERE rp.request_id=p_request AND rp.unit_key=p_unit AND rp.unit_key=sp.unit_key AND sp.currency_code='RUB' AND sp.quantity_per_rate=expected_denominator AND sp.cost_calculation::numeric=20*sp.markup_calculation::numeric) THEN RAISE EXCEPTION 'Fixture media snapshot not exact' USING ERRCODE='22023'; END IF;
@@ -37,7 +38,7 @@ RETURNS jsonb LANGUAGE plpgsql SET search_path=''
 AS $f$
 DECLARE req uuid; existing uuid; lim ravdic_ai_receipt_private.media_limits%ROWTYPE; svc public.ravdic_billing_services%ROWTYPE; q record; hold numeric;
 BEGIN
- IF p_key IS NULL OR p_key !~ '^fixture-media-[a-z0-9-]{1,100}$' OR p_unit IS NULL OR p_unit NOT IN('image','video_second','character') OR p_upper IS NULL OR p_upper NOT BETWEEN 1 AND 1000000 OR p_expires IS NULL OR p_route IS NULL OR p_digest IS NULL THEN RAISE EXCEPTION 'Invalid fixture media request' USING ERRCODE='22023'; END IF;
+ IF p_key IS NULL OR p_key !~ '^fixture-media-[a-z0-9-]{1,100}$' OR p_unit IS NULL OR p_unit NOT IN('image','video_second','character','search_credit') OR p_upper IS NULL OR p_upper NOT BETWEEN 1 AND 1000000 OR p_expires IS NULL OR p_route IS NULL OR p_digest IS NULL THEN RAISE EXCEPTION 'Invalid fixture media request' USING ERRCODE='22023'; END IF;
  SELECT * INTO svc FROM public.ravdic_billing_services WHERE service_id=p_service FOR SHARE;
  IF NOT FOUND OR svc.provider_key<>'synthetic' OR svc.model_key<>p_route OR NOT svc.is_enabled THEN RAISE EXCEPTION 'Fixture worker route unavailable' USING ERRCODE='22023'; END IF;
  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('usage-request:'||p_key,0));
