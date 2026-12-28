@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: "22"
       - name: Run existing pure accounting candidate tests
-        run: node --test tests/genapi-text-accounting.test.cjs
+        run: node --test tests/genapi-text-accounting.test.cjs tests/yookassa-evidence-preview.test.cjs
       - name: Restore selected exact native table and routine definitions
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -127,3 +127,8 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/wallet-read.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/wallet-read-cases.sql
+
+      - name: Restore and exercise exact payment/refund routine metadata
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/payment-metadata.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/payment-cases.sql
