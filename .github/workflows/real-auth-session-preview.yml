@@ -78,4 +78,5 @@ jobs:
           ready=0
           for i in {1..90}; do if curl -fsS http://127.0.0.1:5000/status >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
           [[ "$ready" == 1 ]] || { echo 'Fixture Storage not ready'; exit 1; }
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA storage TO anon,authenticated,service_role; GRANT SELECT,INSERT,UPDATE,DELETE ON storage.buckets,storage.objects TO authenticated,service_role; ALTER TABLE storage.buckets ENABLE ROW LEVEL SECURITY; ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;'
           FIXTURE_STORAGE_SERVICE="$storage_service" node docs/ai-product-access-preview/real-private-storage.mjs
