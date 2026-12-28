@@ -132,3 +132,16 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/payment-metadata.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/payment-cases.sql
+
+      - name: Rehearse wallet rollout draft rollback and disabled server gate
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql_fixture(){ docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 "$@"; }
+          [[ "$(psql_fixture -qAt -c "select current_database()||':'||(inet_server_addr() is null)::text")" == 'ravdic_full_finance_fixture:true' ]]
+          psql_fixture < docs/wallet-rollout/wallet-read-draft.sql
+          [[ "$(psql_fixture -qAt -c "select (to_regnamespace('ravdic_wallet_view_private') is null)::text")" == true ]]
+          sed '$s/^ROLLBACK;$/COMMIT;/' docs/wallet-rollout/wallet-read-draft.sql | psql_fixture
+          psql_fixture < tests/full-finance/wallet-rollout-cases.sql
