@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP on
 DO $guard$ BEGIN IF current_database()<>'ravdic_full_finance_fixture' OR inet_server_addr() IS NOT NULL THEN RAISE EXCEPTION 'fixture-only database required'; END IF; END $guard$;
-INSERT INTO auth.users(id,email_confirmed_at) VALUES('10000000-0000-4000-8000-000000000011',now()),('10000000-0000-4000-8000-000000000012',now());
+INSERT INTO auth.users(id) VALUES('10000000-0000-4000-8000-000000000011'),('10000000-0000-4000-8000-000000000012');
 INSERT INTO public.ravdic_currencies(currency_code,name_ru,name_en,symbol,minor_units,is_enabled,deposits_enabled,spending_enabled) VALUES('RUB','Fixture','Fixture','R',2,false,false,false);
 INSERT INTO public.ravdic_currency_precision(currency_code,calculation_decimals) VALUES('RUB',6);
 INSERT INTO public.ravdic_fund_types(fund_type,name_ru,name_en,bank_refundable,debt_eligible,spending_priority) VALUES('bonus','Bonus','Bonus',false,false,1),('cash','Cash','Cash',true,true,2);
