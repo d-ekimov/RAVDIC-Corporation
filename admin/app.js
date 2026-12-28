@@ -16,6 +16,7 @@ const STAFF_CONSOLE=document.body?.dataset?.staffConsole==='true';
 const STAFF_CONSOLE_VERIFIED=window.RAVDICCloud?.config?.staffConsoleEnabled===true;
 const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true;
 const AI_CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiCatalogEnabled===true;
+const AI_PRICING_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPricingEvidenceEnabled===true;
 const DIALOGUES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.dialoguesEnabled===true;
 let dialogueTarget=null;
 const dialogueCanUse=()=>DIALOGUES_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('users.read');
@@ -560,8 +561,52 @@ function aiBind(){
  $('ai-catalog-confirm').disabled=!available||!aiCatalogCanManage()||!aiCatalog.handle;$('ai-catalog-confirm').onclick=()=>aiSubmit();
  $('ai-catalog-cancel').disabled=!available;$('ai-catalog-cancel').onclick=()=>{aiCatalog.handle=null;aiCatalog.review='';render();};
 }
-async function aiLoad(preserve=''){if(!aiCatalogCanUse()||aiCatalog.busy||route()!=='products')return;const mark=++aiGeneration,actor=access.user.id,current=aiCatalog.target?.id;aiCatalog.busy=true;aiCatalog.handle=null;aiCatalog.review='';aiCatalog.rows=[];aiCatalog.routes=[];render();const r=await authController.aiCatalogRead(actor);if(suspended||mark!==aiGeneration||route()!=='products'||access.user?.id!==actor)return;aiCatalog.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}aiCatalog.rows=r.state==='ok'?r.data.models:[];aiCatalog.routes=r.state==='ok'?r.data.routeChoices:[];aiCatalog.uncertain=false;aiPick(aiCatalog.rows.find(x=>x.id===current));aiCatalog.message=r.state==='ok'?preserve:t('Источник недоступен.','Source unavailable.');render();}
+async function aiLoad(preserve=''){if(!aiCatalogCanUse()||aiCatalog.busy||route()!=='products')return;priceReset();const mark=++aiGeneration,actor=access.user.id,current=aiCatalog.target?.id;aiCatalog.busy=true;aiCatalog.handle=null;aiCatalog.review='';aiCatalog.rows=[];aiCatalog.routes=[];render();const r=await authController.aiCatalogRead(actor);if(suspended||mark!==aiGeneration||route()!=='products'||access.user?.id!==actor)return;aiCatalog.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}aiCatalog.rows=r.state==='ok'?r.data.models:[];aiCatalog.routes=r.state==='ok'?r.data.routeChoices:[];aiCatalog.uncertain=false;aiPick(aiCatalog.rows.find(x=>x.id===current));aiCatalog.message=r.state==='ok'?preserve:t('Источник недоступен.','Source unavailable.');render();}
 async function aiSubmit(){if(!aiCatalogCanManage()||aiCatalog.busy||aiCatalog.uncertain||!aiCatalog.handle||route()!=='products')return;const mark=++aiGeneration,actor=access.user.id,h=aiCatalog.handle;aiCatalog.busy=true;aiCatalog.handle=null;render();const r=await authController.confirmAiCatalog(h,actor);if(suspended||mark!==aiGeneration||route()!=='products'||access.user?.id!==actor)return;aiCatalog.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}if(r.state!=='ok'){aiCatalog.uncertain=true;aiCatalog.message=t('Изменение не подтверждено. Обновите каталог перед повтором.','Change not confirmed. Reload before retrying.');render();return;}await aiLoad(r.changed?t('Кандидат каталога обновлён.','Catalog candidate updated.'):t('Изменений нет.','No changes.'));}
+
+
+const aiPriceInitial=()=>({route:'',unit:'input_token',kind:'public_index',url:'https://gen-api.ru/pricing',variant:'',cost:'',summary:null,handle:null,review:'',message:'',busy:false});
+let aiPrice=aiPriceInitial(),priceGeneration=0;
+function aiPricingCanUse(){return AI_PRICING_BACKEND_VERIFIED&&aiCatalogCanUse()&&access.keys.has('finance.pricing_manage');}
+function priceReset(){priceGeneration++;aiPrice=aiPriceInitial();}
+function priceRate(v){if(v===null)return '—';const n=BigInt(v),sign=n<0n?'-':'',a=n<0n?-n:n;return sign+(a/1000000n).toString()+'.'+(a%1000000n).toString().padStart(6,'0');}
+function priceSummaryText(x){if(!x)return '';const states={needs_sources:t('Не хватает источников','Missing sources'),conflict:t('Источники противоречат','Sources disagree'),variant_unconfirmed:t('Вариант не подтверждён','Unconfirmed variant'),stale_observation:t('Устаревшее наблюдение','Stale observation'),matching_public_unverified:t('Публичные цены совпадают, но не подтверждены','Matching public prices, unverified')};let lines=[states[x.status],t('Единица: ₽ / 1000 токенов. Публикация отключена.','Unit: RUB / 1000 tokens. Publication disabled.')];for(const [label,row] of [[t('Таблица','Index'),x.publicIndex],[t('Карточка','Card'),x.modelCard]]){lines.push(label+': '+(row?row.source+' · '+row.variant+' · '+row.recordedAt+'\n'+t('Было / стало / разница / кандидат цены','Previous / current / delta / proposed sale')+': '+[row.previousCostCalculation,row.costCalculation,row.deltaCalculation,row.proposedSaleCalculation].map(priceRate).join(' / '):'—'));}return lines.join('\n');}
+function aiPricingBind(){
+ const status=$('ai-price-status');if(!status)return;
+ const available=aiPricingCanUse()&&!aiPrice.busy&&!aiCatalog.busy,editable=available&&Boolean(aiPrice.summary)&&!aiPrice.handle;
+ status.textContent=aiPrice.busy?t('Загрузка…','Loading…'):aiPrice.message;
+ const sel=$('ai-price-route'),unit=$('ai-price-unit'),kind=$('ai-price-kind');
+ aiOptions(sel,aiCatalog.routes.filter(r=>r.category==='text'&&r.routeKey.endsWith('.genapi-v1')),r=>r.routeKey,r=>r.id+' · '+r.routeKey,aiPrice.route);
+ sel.disabled=!available||Boolean(aiPrice.handle);unit.value=aiPrice.unit;unit.disabled=sel.disabled;
+ function choose(){aiPrice.route=sel.value;aiPrice.unit=unit.value;aiPrice.summary=null;aiPrice.handle=null;aiPrice.message='';render();}
+ sel.onchange=choose;unit.onchange=choose;
+ $('ai-price-read').disabled=!available||!sel.value||Boolean(aiPrice.handle);$('ai-price-read').onclick=()=>priceLoad();
+ $('ai-price-summary').textContent=priceSummaryText(aiPrice.summary);
+ kind.value=aiPrice.kind;kind.disabled=!editable;kind.onchange=()=>{aiPrice.kind=kind.value;aiPrice.url=kind.value==='public_index'?'https://gen-api.ru/pricing':'';render();};
+ for(const [k,id] of [['url','ai-price-url'],['variant','ai-price-variant'],['cost','ai-price-cost']]){const el=$(id);el.value=aiPrice[k];el.disabled=!editable||(k==='url'&&aiPrice.kind==='public_index');el.oninput=()=>{aiPrice[k]=el.value;};}
+ $('ai-price-review').disabled=!editable;
+ $('ai-price-review').onclick=()=>{if(!editable||!globalThis.crypto?.randomUUID)return;const observation=globalThis.crypto.randomUUID();const h=authController.prepareAiPriceEvidence({...aiPrice,observation},access.user.id);if(!h){aiPrice.message=t('Проверьте маршрут, вариант, источник и точную десятичную стоимость.','Check route, variant, source and exact decimal cost.');render();return;}aiPrice.handle=h;aiPrice.review=aiPrice.route+' · '+aiPrice.unit+' · '+aiPrice.kind+' · '+aiPrice.url+' · '+aiPrice.variant+' · '+aiPrice.cost+' ₽ / 1000 · '+observation;render();};
+ $('ai-price-confirm-panel').hidden=!aiPrice.handle;$('ai-price-confirm-text').textContent=aiPrice.review;
+ $('ai-price-confirm').disabled=!available||!aiPrice.handle;$('ai-price-confirm').onclick=()=>priceSubmit();
+ $('ai-price-cancel').disabled=!available;$('ai-price-cancel').onclick=()=>{aiPrice.handle=null;aiPrice.review='';render();};
+}
+async function priceLoad(message=''){
+ if(!aiPricingCanUse()||aiPrice.busy||!aiPrice.route||route()!=='products')return;
+ const mark=++priceGeneration,actor=access.user.id,selected=aiPrice.route,unit=aiPrice.unit;aiPrice.busy=true;aiPrice.summary=null;aiPrice.handle=null;aiPrice.review='';render();
+ const r=await authController.aiPriceEvidenceRead(selected,unit,actor);
+ if(suspended||mark!==priceGeneration||route()!=='products'||access.user?.id!==actor)return;
+ aiPrice.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}
+ aiPrice.summary=r.state==='ok'?r.data:null;aiPrice.message=r.state==='ok'?message:t('Наблюдения недоступны.','Observations unavailable.');render();
+}
+async function priceSubmit(){
+ if(!aiPricingCanUse()||aiPrice.busy||!aiPrice.handle||route()!=='products')return;
+ const mark=++priceGeneration,actor=access.user.id,h=aiPrice.handle,review=aiPrice.review;aiPrice.busy=true;aiPrice.handle=null;aiPrice.summary=null;render();
+ const r=await authController.confirmAiPriceEvidence(h,actor);
+ if(suspended||mark!==priceGeneration||route()!=='products'||access.user?.id!==actor)return;
+ aiPrice.busy=false;aiPrice.review='';if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}
+ if(r.state!=='ok'){aiPrice.message=t('Запись не подтверждена. Проверьте источник и историю, не повторяйте автоматически: ','Record not confirmed. Check source and history, do not retry automatically: ')+review;render();return;}
+ aiPrice.cost='';await priceLoad(r.changed?t('Наблюдение записано; тариф не изменён.','Observation recorded; tariff unchanged.'):t('Наблюдение уже записано.','Observation already recorded.'));
+}
 
 const catalogInitial=()=>({rows:[],target:null,name:'',ru:'',en:'',status:'development',public:false,handle:null,text:'',warning:'',busy:false,uncertain:false,message:''});
 let catalog=catalogInitial(),catalogGeneration=0;
@@ -680,7 +725,7 @@ function render(){
  if(access.state==='authorized'&&id==='finance'&&FINANCE_READ_BACKEND_VERIFIED)financeBind();
  if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
- if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();}
+ if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();if(AI_PRICING_BACKEND_VERIFIED)aiPricingBind();}
  if(access.state==='authorized'&&overviewRoute(id))bindOverview();
 }
 function renderRows(kind,result){
@@ -701,7 +746,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -729,12 +774,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}
@@ -744,7 +789,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});

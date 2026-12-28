@@ -85,9 +85,9 @@
     const allowCms = options.verifiedCmsBackend===true;
     async function scopedCall(allowed, permission, name, params, expectedUser, mutation){
       if(!allowed)return {state:'unavailable'};
-      const marker=version;
+      const marker=version, permitted=keys=>(Array.isArray(permission)?permission:[permission]).every(k=>keys.has(k));
       const access=await check(cloud);
-      if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!access.keys.has(permission))return {state:'forbidden'};
+      if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!permitted(access.keys))return {state:'forbidden'};
       let started=false;
       try{
         const client=await cloud.getClient(), binding=await cloud.captureSessionBinding();
@@ -95,14 +95,14 @@
         if(marker!==version||bound?.id!==expectedUser)return {state:'stale'};
         // Verify current permission and AAL2 AGAIN; the binding then checks the identical session before RPC.
         const current=await check(cloud);
-        if(marker!==version||current.state!=='authorized'||current.user.id!==expectedUser||!current.keys.has(permission))return {state:'forbidden'};
+        if(marker!==version||current.state!=='authorized'||current.user.id!==expectedUser||!permitted(current.keys))return {state:'forbidden'};
         const result=await cloud.withVerifiedSession(binding,()=>{
           if(marker!==version)throw new Error('stale operation');
           started=true;
           return client.rpc(name,params);
         });
         const later=await check(cloud);
-        if(marker!==version||later.state!=='authorized'||later.user.id!==expectedUser||!later.keys.has(permission))return {state:'stale'};
+        if(marker!==version||later.state!=='authorized'||later.user.id!==expectedUser||!permitted(later.keys))return {state:'stale'};
         if(result?.error)return {state:['40001','22023'].includes(result.error.code)?'conflict':mutation?'uncertain':'unavailable'};
         return {state:'ok',data:result?.data};
       }catch{return {state:mutation&&started?'uncertain':'unavailable'};}
@@ -485,6 +485,54 @@
       }finally{clearAiCatalog();aiBusy=false;}
     }
 
+
+    // Public tariff evidence only, never changes a price or dispatch state.
+    const pricePermissions=['finance.pricing_manage','ai_catalog.read'];
+    const priceUnits=new Set(['input_token','output_token']);
+    const priceStates=new Set(['needs_sources','conflict','variant_unconfirmed','stale_observation','matching_public_unverified']);
+    const priceVariant=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(v);
+    const priceCost=v=>typeof v==='string'&&/^(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$/.test(v);
+    const priceInt=v=>typeof v==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(v);
+    const priceDelta=v=>typeof v==='string'&&/^(0|-?[1-9][0-9]{0,18})$/.test(v);
+    const priceUrl=(kind,v)=>typeof v==='string'&&(kind==='public_index'?v==='https://gen-api.ru/pricing':kind==='model_card'&&/^https:\/\/gen-api\.ru\/model\/[A-Za-z0-9._-]{1,200}$/.test(v));
+    const priceFields=['source','variant','recordedAt','costCalculation','proposedSaleCalculation','previousCostCalculation','deltaCalculation'];
+    const priceRecord=(kind,x)=>x===null||exactFields(x,priceFields)&&priceUrl(kind,x.source)&&priceVariant(x.variant)&&supportTimestamp(x.recordedAt)&&priceInt(x.costCalculation)&&priceInt(x.proposedSaleCalculation)&&BigInt(x.proposedSaleCalculation)===BigInt(x.costCalculation)+5000n&&(x.previousCostCalculation===null?x.deltaCalculation===null:priceInt(x.previousCostCalculation)&&priceDelta(x.deltaCalculation)&&BigInt(x.deltaCalculation)===BigInt(x.costCalculation)-BigInt(x.previousCostCalculation));
+    const priceSummaryFields=['status','publishable','runtimeEnabled','routeKey','unit','currency','quantityPerRate','publicIndex','modelCard'];
+    let priceEpoch=0,priceRead=null,priceBusy=false;
+    const priceConfirmations=new WeakMap();
+    const pricingAllowed=()=>options.verifiedAiPricingEvidenceBackend===true&&options.verifiedAiCatalogBackend===true;
+    const validPriceSelection=(route,unit,actor)=>pricingAllowed()&&aiActor===actor&&aiMarker===version&&priceUnits.has(unit)&&aiRoutes.get(route)?.category==='text'&&route.endsWith('.genapi-v1');
+    function clearPriceEvidence(){priceEpoch++;priceRead=null;}
+    async function aiPriceEvidenceRead(route,unit,actor){
+      if(!pricingAllowed())return {state:'unavailable'};
+      if(priceBusy)return {state:'busy'};
+      clearPriceEvidence();
+      if(!validPriceSelection(route,unit,actor))return {state:'invalid'};
+      const marker=version,epoch=priceEpoch,catalogEpoch=aiEpoch;
+      const r=await scopedCall(true,pricePermissions,'ravdic_ai_price_evidence_summary',{p_route:route,p_unit:unit},actor,false);
+      if(r.state!=='ok')return r;
+      if(marker!==version||epoch!==priceEpoch||catalogEpoch!==aiEpoch)return {state:'stale'};
+      const x=r.data;
+      if(!exactFields(x,priceSummaryFields)||!priceStates.has(x.status)||x.publishable!==false||x.runtimeEnabled!==false||x.routeKey!==route||x.unit!==unit||x.currency!=='RUB'||x.quantityPerRate!==1000||!priceRecord('public_index',x.publicIndex)||!priceRecord('model_card',x.modelCard)||((x.publicIndex===null||x.modelCard===null)!==(x.status==='needs_sources'))||(x.publicIndex&&x.modelCard&&((x.publicIndex.costCalculation!==x.modelCard.costCalculation)!==(x.status==='conflict'))))return {state:'unavailable'};
+      priceRead={route,unit,actor,marker,epoch,catalogEpoch};
+      return {state:'ok',data:x};
+    }
+    function prepareAiPriceEvidence(input,actor){
+      if(!input||priceBusy||!priceRead||priceRead.actor!==actor||priceRead.marker!==version||priceRead.epoch!==priceEpoch||priceRead.catalogEpoch!==aiEpoch||!validPriceSelection(input.route,input.unit,actor)||input.route!==priceRead.route||input.unit!==priceRead.unit||!uuid(input.observation)||!priceUrl(input.kind,input.url)||!priceVariant(input.variant)||!priceCost(input.cost))return null;
+      const args=Object.freeze({p_observation:input.observation,p_route:input.route,p_unit:input.unit,p_kind:input.kind,p_url:input.url,p_variant:input.variant,p_cost:input.cost});
+      const handle=Object.freeze(Object.create(null));priceConfirmations.set(handle,{actor,marker:version,epoch:priceEpoch,catalogEpoch:aiEpoch,expires:Date.now()+60000,args});return handle;
+    }
+    async function confirmAiPriceEvidence(handle,actor){
+      if(!pricingAllowed()||priceBusy)return {state:'unavailable'};
+      const info=priceConfirmations.get(handle);if(!info)return {state:'invalid'};priceConfirmations.delete(handle);
+      if(info.actor!==actor||info.marker!==version||info.epoch!==priceEpoch||info.catalogEpoch!==aiEpoch||Date.now()>=info.expires)return {state:'stale'};
+      priceBusy=true;
+      try{
+        const r=await scopedCall(true,pricePermissions,'ravdic_ai_record_price_evidence',info.args,actor,true);
+        return r.state==='ok'?(typeof r.data==='boolean'?{state:'ok',changed:r.data}:{state:'uncertain'}):r;
+      }finally{clearPriceEvidence();priceBusy=false;}
+    }
+
     let searchedUsers=new Map(),searchedActor=null,searchedMarker=-1;
     async function searchUsers(term,page,actor){
       searchedUsers.clear();searchedActor=null;searchedMarker=-1;
@@ -533,7 +581,7 @@
       if(!x||!fields.every(k=>typeof x[k]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(x[k]))||!supportTimestamp(x.checked_at)||!supportTimestamp(x.db_started_at)||Date.parse(x.db_started_at)>Date.parse(x.checked_at)||BigInt(x.active_connections)>BigInt(x.client_connections)||BigInt(x.rls_tables)>BigInt(x.public_tables)||BigInt(x.db_bytes)<=0n)return {state:'unavailable'};
       return {state:'ok',data:Object.fromEntries([...fields,'checked_at','db_started_at'].map(k=>[k,x[k]]))};
     }
-    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,searchUsers,userDetail,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,aiPriceEvidenceRead,prepareAiPriceEvidence,confirmAiPriceEvidence,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,cmsImage,mediaKey,supportOnly});
 });
