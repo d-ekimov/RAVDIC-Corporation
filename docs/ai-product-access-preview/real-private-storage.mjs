@@ -1,6 +1,6 @@
 // Actual local Storage API + GoTrue + REST mediated access. Synthetic pixels/users only.
 import assert from 'node:assert/strict';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 const auth='http://127.0.0.1:9999',rest='http://127.0.0.1:3000',storage='http://127.0.0.1:5000',bucket='fixture-gallery-private';
 const service=process.env.FIXTURE_STORAGE_SERVICE,container=process.env.POSTGRES_CONTAINER;
@@ -46,5 +46,15 @@ r=await mediated(a.access_token,ca.sub);assert.equal(r.status,200);assert.equal(
 r=await mediated(b.access_token,ca.sub);assert.equal(r.status,403);
 r=await mediated(b.access_token,cb.sub);assert.equal(r.status,200);pass('server-mediated real GET only after current owner REST check; exact bytes');
 r=await req(auth,'/logout?scope=others',{token:a.access_token});assert.ok(success(r));r=await mediated(a2.access_token,ca.sub);assert.equal(r.status,403);assert.ok(!success(await direct(a2.access_token,keyA)));r=await mediated(a.access_token,ca.sub);assert.equal(r.status,200);r=await mediated(b.access_token,cb.sub);assert.equal(r.status,200);pass('genuine revoked session cannot use mediated or direct Storage; current and other account remain');
+// A database metadata copy alone cannot recover object bytes: restore to a separate private bucket.
+const restoreBucket='fixture-gallery-restore';
+r=await req(storage,'/bucket',{token:service,body:{id:restoreBucket,name:restoreBucket,public:false}});assert.ok(success(r),'restore bucket create');
+const restoreDirect=(token,k)=>req(storage,'/object/authenticated/'+restoreBucket+'/'+k,{token,method:'GET'});
+assert.ok(!success(await restoreDirect(service,keyA)),'metadata alone is not a byte backup');
+const backup=await direct(service,keyA);assert.ok(success(backup));const original=Buffer.from(backup.bytes);
+const backupKey=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',backupKey,iv),encrypted=Buffer.concat([cipher.update(original),cipher.final()]),tag=cipher.getAuthTag();
+const decipher=createDecipheriv('aes-256-gcm',backupKey,iv);decipher.setAuthTag(tag);const restored=Buffer.concat([decipher.update(encrypted),decipher.final()]);assert.equal(createHash('sha256').update(restored).digest('hex'),sha);
+r=await req(storage,'/object/'+restoreBucket+'/'+keyA,{token:service,body:restored,contentType:'image/png',headers:{'x-upsert':'false'}});assert.ok(success(r),'restore synthetic object');r=await restoreDirect(service,keyA);assert.ok(success(r));assert.equal(createHash('sha256').update(r.bytes).digest('hex'),sha);assert.ok(!success(await restoreDirect(b.access_token,keyA)));assert.ok(!success(await req(storage,'/object/public/'+restoreBucket+'/'+keyA,{method:'GET'})));pass('encrypted in-memory byte backup restores exact private object to separate bucket, public/foreign reads denied');
+r=await req(storage,'/object/'+restoreBucket,{token:service,method:'DELETE',body:{prefixes:[keyA]}});assert.ok(success(r));assert.ok(!success(await restoreDirect(service,keyA)));pass('restored synthetic copy removed and absence verified');
 r=await req(rest,'/rpc/fixture_write_current',{token:a.access_token,body:{p_expected:ca.sub,p_id:'gallery',p_payload:'deleted'}});assert.equal(r.status,200);assert.equal(r.data,true);r=await mediated(a.access_token,ca.sub);assert.equal(r.status,403);assert.ok(success(await direct(service,keyA)));pass('metadata removal hides file before physical deletion');
 r=await req(storage,'/object/'+bucket,{token:service,method:'DELETE',body:{prefixes:[keyA]}});assert.ok(success(r),'actual storage removal '+r.status);assert.ok(!success(await direct(service,keyA)),'deleted byte object inaccessible');assert.ok(success(await direct(service,keyB)),'other owner object remains');pass('actual private object deletion verified, unrelated user file preserved');
