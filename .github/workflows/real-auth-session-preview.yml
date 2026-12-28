@@ -56,6 +56,14 @@ jobs:
           for i in {1..60}; do if curl -fsS http://127.0.0.1:3000/ >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
           [[ "$ready" == 1 ]] || { echo 'Fixture PostgREST not ready'; exit 1; }
           node docs/ai-product-access-preview/real-auth-session.mjs
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 < docs/ai-product-access-preview/mobile-rollout-baseline-fixture.sql
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 < docs/ai-product-access-preview/mobile-session-rollout-draft.sql
+          [[ "$(docker exec -i "$POSTGRES_CONTAINER" psql -X -qAt -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c "select (to_regnamespace('ravdic_mobile_session_gate_private') is null)::text")" == true ]]
+          [[ "$(docker exec -i "$POSTGRES_CONTAINER" psql -X -qAt -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c "select current_database()||':'||(inet_server_addr() is null)::text")" == 'ravdic_real_auth_fixture:true' ]]
+          sed '$s/^ROLLBACK;$/COMMIT;/' docs/ai-product-access-preview/mobile-session-rollout-draft.sql | docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1
+          sleep 1
+          node docs/ai-product-access-preview/mobile-rollout-real-auth.mjs
+
 
           # Separate local private storage transport; synthetic service credentials only.
           docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_real_auth_fixture -v ON_ERROR_STOP=1 -c 'CREATE ROLE supabase_storage_admin NOLOGIN; CREATE SCHEMA IF NOT EXISTS storage AUTHORIZATION postgres;'
