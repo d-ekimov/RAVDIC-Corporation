@@ -7,6 +7,7 @@ INSERT INTO public.ravdic_permissions(permission_key,name_ru,name_en,category) V
 INSERT INTO public.ravdic_role_permissions(role_key,permission_key) VALUES('owner','finance.refunds_manage');
 INSERT INTO public.ravdic_user_roles(user_id,role_key) VALUES('10000000-0000-4000-8000-000000000006','owner');
 SELECT set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
+SELECT public.ravdic_create_wallet('10000000-0000-4000-8000-000000000005','RUB');
 SELECT public.ravdic_adjust_wallet('10000000-0000-4000-8000-000000000005','RUB',200,'fixture-payment-bonus','Synthetic bonus (not cash)');
 DO $f$ DECLARE usr uuid:='10000000-0000-4000-8000-000000000005';p uuid;e uuid;e2 uuid;r uuid;re uuid;balance bigint; BEGIN
  BEGIN PERFORM public.ravdic_create_payment(usr,'fixture_yoo','RUB',1000,'fixture-payment-native-a');RAISE EXCEPTION 'disabled provider admitted';EXCEPTION WHEN invalid_parameter_value THEN IF SQLERRM<>'Provider unavailable' THEN RAISE;END IF;END;
