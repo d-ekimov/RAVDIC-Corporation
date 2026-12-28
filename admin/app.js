@@ -17,6 +17,7 @@ const STAFF_CONSOLE_VERIFIED=window.RAVDICCloud?.config?.staffConsoleEnabled===t
 const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true;
 const AI_CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiCatalogEnabled===true;
 const AI_PRICING_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPricingEvidenceEnabled===true;
+const AI_ANALYTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiAnalyticsEnabled===true;
 const DIALOGUES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.dialoguesEnabled===true;
 let dialogueTarget=null;
 const dialogueCanUse=()=>DIALOGUES_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('users.read');
@@ -608,6 +609,38 @@ async function priceSubmit(){
  aiPrice.cost='';await priceLoad(r.changed?t('Наблюдение записано; тариф не изменён.','Observation recorded; tariff unchanged.'):t('Наблюдение уже записано.','Observation already recorded.'));
 }
 
+
+const aiAnalyticsInitial=()=>({filters:{from:new Date(Date.now()-7*86400000).toISOString().slice(0,10),until:new Date(Date.now()+86400000).toISOString().slice(0,10),product:'ai_studio',provider:'',model:'',family:'',category:''},selection:'',data:null,busy:false,message:''});
+let aiAnalytics=aiAnalyticsInitial(),aiAnalyticsGeneration=0;
+function aiAnalyticsCanUse(){return AI_ANALYTICS_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('finance.reports_read')&&access.keys.has('ai_catalog.read')&&Boolean(authController);}
+function analyticsDecimal(v,digits){if(v===null)return t('Нет подтверждённых данных','Not verified');const n=BigInt(v),scale=10n**BigInt(digits),frac=(n%scale).toString().padStart(digits,'0');return (n/scale).toString()+'.'+frac+' ₽';}
+const aiMetricLabels={
+ requests:['Запросы','Requests'],uniqueUsers:['Уникальные пользователи','Unique users'],startedRequests:['Начатые операции','Started operations'],verifiedSettled:['Подтверждённые расчёты','Verified settlements'],legacySettled:['Прежние расчёты без подтверждённого чека','Legacy settlements without proof'],reviewRequired:['Требуют проверки','Require review'],cancelled:['Отменены','Cancelled'],pending:['В ожидании','Pending'],notStarted:['Не запущены','Not started'],settledRequests:['Всего расчётов','Settled requests'],settledLedgerDiscrepancies:['Расхождения с кошельком','Ledger discrepancies'],settledProofDiscrepancies:['Расхождения подтверждений','Proof discrepancies'],reviewedSettlements:['Спорные расчёты','Disputed settlements'],unknownCostRequests:['Начатые операции без проверенной цены','Started operations without verified cost'],verifiedInputTokens:['Подтверждённые входные токены','Verified input tokens'],verifiedOutputTokens:['Подтверждённые выходные токены','Verified output tokens'],verifiedImages:['Подтверждённые изображения','Verified images'],verifiedVideoOperations:['Подтверждённые видеооперации','Verified video operations'],verifiedVideoSeconds:['Подтверждённые секунды видео','Verified video seconds'],verifiedAudioOperations:['Подтверждённые аудиооперации','Verified audio operations'],verifiedAudioCharacters:['Подтверждённые символы аудио','Verified audio characters'],verifiedResearchOperations:['Подтверждённые исследования','Verified research operations'],verifiedSearchOperations:['Подтверждённые поиски','Verified search operations'],verifiedCostAtoms:['Проверенная себестоимость','Verified cost'],verifiedMarkupAtoms:['Проверенная наценка (не прибыль)','Verified markup (not profit)'],recordedWalletChargeMinor:['Списания кошелька (не выручка)','Wallet charges (not revenue)'],recordedCompensationAtoms:['Компенсации','Compensations'],recordedFailedTasks:['Зафиксированные сбои задач','Recorded task failures'],averageSettlementMillis:['Среднее время расчёта, мс','Mean settlement age, ms'],averageProviderResponseMillis:['Среднее время ответа провайдера, мс','Mean provider response, ms'],providerErrorCount:['Ошибки провайдера','Provider errors'],cashRevenueMinor:['Денежная выручка','Cash revenue'],netProfitMinor:['Чистая прибыль','Net profit']};
+function analyticsShowMetric(host,metric){
+ host.replaceChildren();if(!metric)return;
+ const table=document.createElement('table'),body=document.createElement('tbody');table.append(body);host.append(table);
+ for(const [k,labels] of Object.entries(aiMetricLabels)){const row=document.createElement('tr'),label=document.createElement('th'),value=document.createElement('td');label.scope='row';label.textContent=t(...labels);const v=metric[k];value.textContent=v===null?t('Нет подтверждённых данных','Not verified'):k.endsWith('Atoms')?analyticsDecimal(v,15):k.endsWith('Minor')?analyticsDecimal(v,2):v;row.append(label,value);body.append(row);}
+}
+function aiAnalyticsBind(){
+ const status=$('ai-analytics-status');if(!status)return;const enabled=aiAnalyticsCanUse()&&!aiAnalytics.busy;
+ status.textContent=aiAnalytics.busy?t('Загрузка…','Loading…'):aiAnalytics.message;
+ for(const [key,v] of Object.entries(aiAnalytics.filters)){const e=$('ai-analytics-'+key);e.value=v;e.disabled=!enabled;e.oninput=()=>{aiAnalytics.filters[key]=e.value;aiAnalytics.data=null;aiAnalytics.selection='';$('ai-analytics-metrics').replaceChildren();$('ai-analytics-group').replaceChildren();status.textContent=t('Фильтр изменён. Получите новый отчёт.','Filter changed. Get a new report.');};e.onchange=e.oninput;}
+ $('ai-analytics-read').disabled=!enabled;$('ai-analytics-read').onclick=()=>aiAnalyticsLoad();
+ const group=$('ai-analytics-group'),host=$('ai-analytics-metrics');group.replaceChildren();group.disabled=!enabled||!aiAnalytics.data;
+ const option=document.createElement('option');option.value='';option.textContent=t('Общая сводка','Overall');group.append(option);
+ (aiAnalytics.data?.groups||[]).forEach((g,i)=>{const o=document.createElement('option');o.value=String(i+1);o.textContent=[g.product,g.provider,g.model,g.family,g.category,g.service].join(' · ');group.append(o);});
+ group.value=aiAnalytics.selection;group.onchange=()=>{aiAnalytics.selection=group.value;analyticsShowMetric(host,aiAnalytics.selection?aiAnalytics.data?.groups[Number(aiAnalytics.selection)-1]?.metrics:aiAnalytics.data?.total);};
+ analyticsShowMetric(host,aiAnalytics.selection?aiAnalytics.data?.groups[Number(aiAnalytics.selection)-1]?.metrics:aiAnalytics.data?.total);
+}
+async function aiAnalyticsLoad(){
+ if(!aiAnalyticsCanUse()||aiAnalytics.busy||route()!=='analytics')return;
+ const mark=++aiAnalyticsGeneration,actor=access.user.id,filters=Object.fromEntries(Object.entries(aiAnalytics.filters).map(([k,v])=>[k,v===''?null:v]));aiAnalytics.busy=true;aiAnalytics.data=null;aiAnalytics.selection='';aiAnalytics.message='';render();
+ const r=await authController.aiAnalyticsRead(filters,actor);
+ if(suspended||mark!==aiAnalyticsGeneration||route()!=='analytics'||access.user?.id!==actor)return;
+ aiAnalytics.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return;}
+ aiAnalytics.data=r.state==='ok'?r.data:null;aiAnalytics.message=r.state==='ok'?t('Изолированный проверочный отчёт; рабочие цены не изменены.','Isolated preview report; live prices unchanged.'):r.state==='invalid'?t('Проверьте даты (до 93 дней) и ключи фильтров.','Check dates (up to 93 days) and filter keys.'):t('Отчёт недоступен.','Report unavailable.');render();
+}
+
 const catalogInitial=()=>({rows:[],target:null,name:'',ru:'',en:'',status:'development',public:false,handle:null,text:'',warning:'',busy:false,uncertain:false,message:''});
 let catalog=catalogInitial(),catalogGeneration=0;
 function catalogCanUse(){return CATALOG_BACKEND_VERIFIED&&!suspended&&access.state==='authorized'&&access.keys.has('roles.manage')&&access.keys.has('products.manage')&&Boolean(authController)}
@@ -726,7 +759,7 @@ function render(){
  if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
  if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();if(AI_PRICING_BACKEND_VERIFIED)aiPricingBind();}
- if(access.state==='authorized'&&overviewRoute(id))bindOverview();
+ if(access.state==='authorized'&&overviewRoute(id))bindOverview();if(access.state==='authorized'&&id==='analytics'&&AI_ANALYTICS_BACKEND_VERIFIED)aiAnalyticsBind();
 }
 function renderRows(kind,result){
  const body=$('view').querySelector('tbody');
@@ -746,7 +779,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -774,12 +807,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedAiAnalyticsBackend:AI_ANALYTICS_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}
@@ -789,7 +822,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
