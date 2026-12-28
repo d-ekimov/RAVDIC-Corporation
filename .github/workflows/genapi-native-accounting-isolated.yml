@@ -145,3 +145,8 @@ jobs:
           [[ "$(psql_fixture -qAt -c "select (to_regnamespace('ravdic_wallet_view_private') is null)::text")" == true ]]
           sed '$s/^ROLLBACK;$/COMMIT;/' docs/wallet-rollout/wallet-read-draft.sql | psql_fixture
           psql_fixture < tests/full-finance/wallet-rollout-cases.sql
+
+      - name: Native disposable backup and restore, exact synthetic manifest
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/full-finance/backup-restore.sh
