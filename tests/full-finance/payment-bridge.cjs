@@ -57,6 +57,10 @@ const events=()=>one("select count(*) from ravdic_payment_bridge_fixture.evidenc
  canonical={...canonical,recipient:{account_id:merchant},status:'waiting_for_capture',paid:false};
  check((await worker.handle(hint('payment.waiting_for_capture',ext))).state==='verified_waiting_not_credited'&&bal()===walletBefore,'canonical waiting state never credits');
  canonical={...canonical,status:'succeeded',paid:true};
+ check((await worker.handle(hint('payment.succeeded',ext))).state==='reconciliation_required'&&bal()===walletBefore&&events()==='0'&&one("select count(*) from public.ravdic_payment_events where payment_id=:'pid'::uuid;",{pid})==='0','native disabled deposits roll back verified event and credit together');
+ // Actual native credit enforces the currency deposit flag. Enable only disposable scratch
+ // for the positive test, then disable again. Never loosen production financial policy.
+ run("update public.ravdic_currencies set deposits_enabled=true where currency_code='RUB';");
  check((await worker.handle(hint('payment.succeeded',ext))).state==='verified_applied'&&bal()===walletBefore+1000n,'canonical GET exact match atomically credits native cash and stores evidence');
  const first=lastEvidence;
  check((await worker.handle(hint('payment.succeeded',ext))).state==='verified_duplicate'&&bal()===walletBefore+1000n&&events()==='1','same webhook canonical replay has one native credit and one evidence record');
@@ -81,6 +85,6 @@ const events=()=>one("select count(*) from ravdic_payment_bridge_fixture.evidenc
  check((await worker.handle(hint('payment.succeeded',ext))).state==='already_credited'&&bal()===walletBefore+700n,'late payment success after refund cannot restore balance');
  check(one("select (select bool_and(balance_correct and reserve_correct) from public.ravdic_reconcile_wallets()) and (select bool_and(balance_correct and reserve_correct) from public.ravdic_reconcile_wallet_funds()) and (select bool_and(credit_correct and refund_correct and refund_limit_correct) from public.ravdic_reconcile_payments());")==='t','actual native balances, funds and payment/refund reconcile');
  check(one("select not has_function_privilege('service_role','ravdic_payment_bridge_fixture.apply_verified(jsonb)','EXECUTE') and not has_function_privilege('authenticated','ravdic_payment_bridge_fixture.apply_verified(jsonb)','EXECUTE') and not has_table_privilege('anon','ravdic_payment_bridge_fixture.evidence','SELECT');")==='t','generic service and client role cannot apply evidence or read bridge records');
- run("update ravdic_payment_bridge_fixture.control set enabled=false where singleton;");
- check(one("select not enabled from ravdic_payment_bridge_fixture.control where singleton;")==='t','scratch bridge disabled again; no provider or currency enabled');
+ run("update ravdic_payment_bridge_fixture.control set enabled=false where singleton; update public.ravdic_currencies set deposits_enabled=false where currency_code='RUB';");
+ check(one("select (select not enabled from ravdic_payment_bridge_fixture.control where singleton) and (select not deposits_enabled from public.ravdic_currencies where currency_code='RUB') and (select not is_enabled from public.ravdic_payment_providers where provider_key='fixture_yoo');")==='t','scratch bridge disabled again; no provider or currency enabled');
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
