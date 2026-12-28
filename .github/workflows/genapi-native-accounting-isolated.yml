@@ -160,3 +160,19 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < tests/full-finance/payment-bridge.sql && node tests/full-finance/payment-bridge.cjs
+
+      - name: Rehearse atomic closed wallet and mobile-session combined migration
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql_fixture(){ docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 "$@"; }
+          [[ "$(psql_fixture -qAt -c "select current_database()||':'||(inet_server_addr() is null)::text")" == 'ravdic_full_finance_fixture:true' ]]
+          psql_fixture < tests/full-finance/closed-rollout-combined-prep.sql
+          psql_fixture < docs/wallet-rollout/combined-closed-rollout-draft.sql
+          [[ "$(psql_fixture -qAt -c "select (to_regnamespace('ravdic_wallet_view_private') is null and to_regnamespace('ravdic_mobile_session_gate_private') is null)::text")" == true ]]
+          [[ "$(psql_fixture -qAt -c "select encode(sha256(convert_to(prosrc,'UTF8')),'hex') from pg_proc where oid=to_regprocedure('public.ai_mobile_chat_cloud_authorized_v1(uuid)')")" == f2a76b320c36e2b7ad2a52205ccbe9044cdc9f779300b5a6369299712ce94a88 ]]
+          sed '$s/^ROLLBACK;$/COMMIT;/' docs/wallet-rollout/combined-closed-rollout-draft.sql | psql_fixture
+          [[ "$(psql_fixture -qAt -c "select ((select mode='disabled' from ravdic_wallet_view_private.control) and (select mode='disabled' from ravdic_mobile_session_gate_private.control) and not exists(select from ravdic_wallet_view_private.pilot_accounts) and not exists(select from ravdic_mobile_session_gate_private.pilot_accounts))::text")" == true ]]
+          echo 'PASS: both closed gates install atomically, rollback leaves prior state, final ACLs and flags checked'
