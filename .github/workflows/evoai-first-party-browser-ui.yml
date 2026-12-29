@@ -1,0 +1,14 @@
+name: EvoAI dedicated browser login adapter fixture
+on:
+  push:
+    branches: ['work/evoai-cloud-038-first-party-browser-ui-adapter-20261230']
+permissions:
+  contents: read
+jobs:
+  adapter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node services/evoai-gateway/web/first-party-login-test.mjs
