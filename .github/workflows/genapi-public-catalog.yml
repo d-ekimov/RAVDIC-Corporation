@@ -10,10 +10,10 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - run: node docs/billing-evidence/probe-genapi-public-catalog-extra.mjs
+      - run: node docs/billing-evidence/probe-genapi-public-catalog-parameters.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: genapi-public-catalog-extra
-          path: provider-public-catalog-extra.json
+          name: genapi-public-catalog-parameters
+          path: provider-public-catalog-parameters.json
           if-no-files-found: ignore
