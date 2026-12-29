@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {execFile,execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
+const pexec=promisify(execFile),args=['-h','127.0.0.1','-U','postgres','-d','desktop_grant_fixture','-v','ON_ERROR_STOP=1','-At','-c'];
+const read=s=>execFileSync('psql',[...args,s],{encoding:'utf8'}).trim(); const asyncRead=async s=>(await pexec('psql',[...args,s],{encoding:'utf8'})).stdout.trim();
+const gen=()=>randomBytes(32).toString('base64url'),hash=x=>createHash('sha256').update(x).digest('hex'),challenge=x=>createHash('sha256').update(x).digest('base64url');
+const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',C='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',uri='http://127.0.0.1:49152/callback',q=x=>"'"+x.replaceAll("'","''")+"'",ns='ravdic_desktop_grant_private',h=x=>"decode("+q(hash(x))+",'hex')";
+read("UPDATE public.ravdic_user_products SET allowed=true,updated_at=clock_timestamp() WHERE user_id IN("+[A,B].map(q).join(',')+")");
+function session(user){const upstream=randomUUID(),id=randomUUID(),code=gen(),v=gen(),a=gen(),r=gen();read("INSERT INTO auth.sessions(id,user_id,oauth_client_id,aal) VALUES("+[upstream,user,C,"aal2"].map(q).join(',')+")");
+ assert.equal(read("SELECT "+ns+".issue_grant("+h(code)+","+[user,upstream,C,uri,challenge(v)].map(q).join(',')+",statement_timestamp()+interval '60 seconds')"),'t');
+ assert.equal(read("SELECT subject_id||':'||session_id FROM "+ns+".exchange_for_session("+[code,v,uri,C,id].map(q).join(',')+","+h(a)+","+h(r)+",statement_timestamp()+interval '10 minutes',statement_timestamp()+interval '1 day')"),user+':'+id);
+ assert.ok(read("SELECT "+ns+".register_device("+[a,'p-'+gen(),'Profile fixture','windows','fixture'].map(q).join(',')+")"));
+ return {id,a,r,user};}
+const s1=session(A),s2=session(A),s3=session(B);
+const readProfile=x=>{const y=read("SELECT "+ns+".read_profile("+q(x.a)+")");return y?JSON.parse(y):null;};
+const edit=(x,name,revision)=>"SELECT "+ns+".edit_profile_name("+[x.a,name].map(q).join(',')+","+revision+")";
+assert.equal(readProfile(s1),null,'No product plan must not fabricate a plan');
+read("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES("+q(A)+",'free',true,statement_timestamp()-interval '1 second'),("+q(B)+",'plus',true,statement_timestamp()-interval '1 second')");
+let a=readProfile(s1),b=readProfile(s3);assert.equal(a.userId,A);assert.equal(a.displayName,'Synthetic A');assert.equal(a.plan,'free');assert.deepEqual(a.methods,['google']);assert.equal(a.status,'active');assert.equal(a.verified,true);assert.ok(Number.isSafeInteger(a.registeredAt));assert.ok(Number.isSafeInteger(a.revision));assert.equal('avatar' in a,false);assert.equal('avatar_url' in a,false);assert.equal(b.userId,B);assert.equal(b.plan,'plus');assert.deepEqual(b.methods,['email']);
+assert.equal(JSON.parse(read(edit(s1,'x'.repeat(81),a.revision))).state,'invalid');
+const race=await Promise.all([asyncRead(edit(s1,'A renamed 1',a.revision)),asyncRead(edit(s2,'A renamed 2',a.revision))]);const state=race.map(x=>JSON.parse(x).state).sort();assert.deepEqual(state,['conflict','ok']);
+const after=readProfile(s2);assert.ok(after.revision>a.revision);assert.equal(readProfile(s3).displayName,'Synthetic B');
+read("BEGIN; UPDATE public.ravdic_profiles SET display_name='Shared web 1' WHERE user_id="+q(A)+"; UPDATE public.ravdic_profiles SET display_name='Shared web 2' WHERE user_id="+q(A)+"; COMMIT;");
+assert.equal(JSON.parse(read(edit(s1,'stale',after.revision))).state,'conflict');const web=readProfile(s1);assert.equal(web.displayName,'Shared web 2');assert.ok(web.revision>after.revision);
+read("UPDATE "+ns+".profile_plan_assignments SET enabled=false WHERE subject_id="+q(A));assert.equal(readProfile(s1),null);assert.equal(JSON.parse(read(edit(s1,'no plan',web.revision))).state,'unavailable');assert.equal(readProfile(s3).displayName,'Synthetic B');
+assert.equal(read("SELECT has_function_privilege('authenticated','"+ns+".read_profile(text)','EXECUTE')"),'f');
+console.log('COMMON_PROFILE_CAS_CROSS_CLIENT_REVISION_AND_EXPLICIT_PLAN_PASS');

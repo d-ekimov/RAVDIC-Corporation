@@ -11,3 +11,11 @@ CREATE TABLE public.ravdic_user_products(user_id uuid REFERENCES auth.users,prod
 INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES('11111111-1111-4111-8111-111111111111','evoai',true),('22222222-2222-4222-8222-222222222222','evoai',false);
 CREATE FUNCTION public.ravdic_user_has_product_access(p_user_id uuid,p_product_key text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$ SELECT EXISTS(SELECT 1 FROM public.ravdic_user_products WHERE user_id=p_user_id AND product_key=p_product_key AND allowed) $f$;
 REVOKE ALL ON FUNCTION public.ravdic_user_has_product_access(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+ALTER TABLE auth.users ADD COLUMN created_at timestamptz DEFAULT statement_timestamp(),ADD COLUMN email text;
+UPDATE auth.users SET email=CASE WHEN id='11111111-1111-4111-8111-111111111111' THEN 'a@example.test' ELSE 'b@example.test' END;
+CREATE TABLE auth.identities(user_id uuid REFERENCES auth.users,provider text NOT NULL);
+INSERT INTO auth.identities VALUES('11111111-1111-4111-8111-111111111111','google'),('22222222-2222-4222-8222-222222222222','email');
+CREATE TABLE public.ravdic_profiles(user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,display_name text NOT NULL CHECK(char_length(btrim(display_name)) BETWEEN 1 AND 80),username text,language text NOT NULL DEFAULT 'ru',timezone text NOT NULL DEFAULT 'UTC',created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),avatar_url text,mobile_avatar_path text,bio text NOT NULL DEFAULT '');
+CREATE FUNCTION public.ravdic_profile_before_update() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $f$ BEGIN NEW.display_name=btrim(NEW.display_name);NEW.updated_at=now();RETURN NEW;END $f$;
+CREATE TRIGGER ravdic_profile_update_guard BEFORE UPDATE ON public.ravdic_profiles FOR EACH ROW EXECUTE FUNCTION public.ravdic_profile_before_update();
+INSERT INTO public.ravdic_profiles(user_id,display_name,avatar_url) VALUES('11111111-1111-4111-8111-111111111111','Synthetic A','https://fixture.invalid/private-avatar'),('22222222-2222-4222-8222-222222222222','Synthetic B',NULL);

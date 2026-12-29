@@ -257,5 +257,78 @@ DECLARE x record;d ravdic_desktop_grant_private.devices%ROWTYPE;BEGIN
  WHERE a.subject_id=x.subject_id AND a.device_id=p_device AND a.revoked_at IS NULL;
  RETURN true;
 END $f$;
+-- The shared profile stays in its existing table; revision is private and does not
+-- alter the columns returned by legacy SELECT * clients. No production plan assigned.
+CREATE SEQUENCE ravdic_desktop_grant_private.profile_revision_seq AS bigint MINVALUE 1 MAXVALUE 9007199254740991 NO CYCLE;
+CREATE TABLE ravdic_desktop_grant_private.profile_revisions(
+ subject_id uuid PRIMARY KEY REFERENCES public.ravdic_profiles(user_id) ON DELETE CASCADE,
+ revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991)
+);
+CREATE TABLE ravdic_desktop_grant_private.profile_plan_assignments(
+ subject_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+ plan_key text NOT NULL CHECK(plan_key ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'),
+ enabled boolean NOT NULL DEFAULT false,
+ active_from timestamptz NOT NULL,
+ active_until timestamptz,
+ CHECK(active_until IS NULL OR active_until>active_from)
+);
+ALTER TABLE ravdic_desktop_grant_private.profile_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ravdic_desktop_grant_private.profile_plan_assignments ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ravdic_desktop_grant_private.profile_revision_seq FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON ravdic_desktop_grant_private.profile_revisions,ravdic_desktop_grant_private.profile_plan_assignments FROM PUBLIC,anon,authenticated,service_role;
+INSERT INTO ravdic_desktop_grant_private.profile_revisions(subject_id,revision)
+ SELECT user_id,nextval('ravdic_desktop_grant_private.profile_revision_seq'::regclass) FROM public.ravdic_profiles;
+CREATE FUNCTION ravdic_desktop_grant_private.bump_profile_revision() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+BEGIN
+ INSERT INTO ravdic_desktop_grant_private.profile_revisions(subject_id,revision)
+ VALUES(NEW.user_id,nextval('ravdic_desktop_grant_private.profile_revision_seq'::regclass))
+ ON CONFLICT(subject_id) DO UPDATE SET revision=excluded.revision;
+ RETURN NEW;
+END $f$;
+CREATE TRIGGER desktop_shared_profile_revision AFTER INSERT OR UPDATE ON public.ravdic_profiles
+ FOR EACH ROW EXECUTE FUNCTION ravdic_desktop_grant_private.bump_profile_revision();
+CREATE FUNCTION ravdic_desktop_grant_private.profile_projection(p_subject uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT jsonb_build_object('userId',p.user_id,'displayName',p.display_name,'username',p.username,'email',u.email,
+ 'language',p.language,'timezone',p.timezone,'registeredAt',floor(extract(epoch FROM u.created_at)*1000)::bigint,'status','active',
+ 'verified',(u.email_confirmed_at IS NOT NULL OR u.phone_confirmed_at IS NOT NULL),
+ 'plan',pl.plan_key,'methods',coalesce((SELECT jsonb_agg(provider ORDER BY provider) FROM
+  (SELECT DISTINCT i.provider FROM auth.identities i WHERE i.user_id=p.user_id AND i.provider ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' ORDER BY i.provider LIMIT 10) m),'[]'::jsonb),
+ 'settings',jsonb_build_object('uiLanguage',p.language),'revision',rv.revision)
+ FROM public.ravdic_profiles p JOIN auth.users u ON u.id=p.user_id
+ JOIN ravdic_desktop_grant_private.profile_revisions rv ON rv.subject_id=p.user_id
+ JOIN ravdic_desktop_grant_private.profile_plan_assignments pl ON pl.subject_id=p.user_id AND pl.enabled AND pl.active_from<=statement_timestamp() AND(pl.active_until IS NULL OR pl.active_until>statement_timestamp())
+ WHERE p.user_id=p_subject AND u.created_at IS NOT NULL AND u.deleted_at IS NULL AND u.is_anonymous IS FALSE AND(u.banned_until IS NULL OR u.banned_until<=statement_timestamp())
+ AND (u.email_confirmed_at IS NOT NULL OR u.phone_confirmed_at IS NOT NULL)
+ AND public.ravdic_user_has_product_access(p_subject,'evoai') IS TRUE;
+$f$;
+CREATE FUNCTION ravdic_desktop_grant_private.read_profile(p_access text) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $f$
+DECLARE x record;BEGIN
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ RETURN ravdic_desktop_grant_private.profile_projection(x.subject_id);
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.edit_profile_name(p_access text,p_name text,p_revision bigint) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE x record;cur bigint;result jsonb;BEGIN
+ IF p_revision IS NULL OR p_revision NOT BETWEEN 1 AND 9007199254740991
+ OR coalesce(char_length(p_name),0) NOT BETWEEN 1 AND 80 OR p_name<>btrim(p_name) OR p_name~'[[:cntrl:]]' THEN RETURN jsonb_build_object('state','invalid');END IF;
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','unavailable');END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','unavailable');END IF;
+ PERFORM 1 FROM public.ravdic_profiles p WHERE p.user_id=x.subject_id FOR UPDATE;
+ IF NOT FOUND OR ravdic_desktop_grant_private.profile_projection(x.subject_id) IS NULL THEN RETURN jsonb_build_object('state','unavailable');END IF;
+ SELECT revision INTO cur FROM ravdic_desktop_grant_private.profile_revisions WHERE subject_id=x.subject_id FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','unavailable');END IF;
+ IF cur<>p_revision THEN RETURN jsonb_build_object('state','conflict');END IF;
+ UPDATE public.ravdic_profiles p SET display_name=p_name WHERE p.user_id=x.subject_id;
+ result:=ravdic_desktop_grant_private.profile_projection(x.subject_id);
+ IF result IS NULL THEN RAISE EXCEPTION 'Profile projection not available after edit';END IF;
+ RETURN jsonb_build_object('state','ok','data',result);
+END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
 ROLLBACK;

@@ -1,7 +1,7 @@
 name: Disposable desktop authorization-code boundary
 on:
   push:
-    branches: ['work/evoai-cloud-009-owner-device-registry-20261230']
+    branches: ['work/evoai-cloud-010-shared-profile-revision-20261230']
 permissions:
   contents: read
 jobs:
@@ -39,3 +39,4 @@ jobs:
           node "$dir/desktop-grant-test.mjs"
           node "$dir/desktop-session-test.mjs"
           node "$dir/desktop-device-test.mjs"
+          node "$dir/desktop-profile-test.mjs"
