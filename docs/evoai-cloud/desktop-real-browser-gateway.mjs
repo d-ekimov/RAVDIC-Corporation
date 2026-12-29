@@ -94,5 +94,17 @@ try{
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
  const revKey=requestKey(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
+ // Official local first-party refresh feasibility, with dedicated verified MFA session.
+ const U=await account('renew-mfa',true);const en2=await request('/factors',{method:'POST',token:U.browser,body:{factor_type:'totp',friendly_name:'Synthetic renewal factor'}});status(en2,[200,201],'MFA enrollment');const fid2=en2.body.id;assert.ok(uidRe.test(fid2));
+ const ch2=await request('/factors/'+fid2+'/challenge',{method:'POST',token:U.browser,body:{}});status(ch2,[200],'MFA challenge');
+ const ve2=await request('/factors/'+fid2+'/verify',{method:'POST',token:U.browser,body:{challenge_id:ch2.body.id,code:totp(en2.body.totp.secret)}});status(ve2,[200],'MFA verify');
+ const c0=claims(ve2.body.access_token);assert.equal(c0.aal,'aal2');assert.ok(ve2.body.refresh_token);
+ const before=await verifyBrowser(ve2.body.access_token);assert.ok(before&&before.aal==='aal2');
+ const renewed=await request('/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:ve2.body.refresh_token}});status(renewed,[200],'actual upstream refresh');assert.ok(renewed.body.refresh_token);const c1=claims(renewed.body.access_token);
+ assert.equal(c1.sub,c0.sub);assert.equal(c1.session_id,c0.session_id);assert.equal(c1.aal,'aal2');
+ const verifiedRenewed=await verifyBrowser(renewed.body.access_token);assert.ok(verifiedRenewed&&verifiedRenewed.aal==='aal2');assert.equal(verifiedRenewed.session,before.session);
+ const revokeRenewed=await request('/logout?scope=local',{token:renewed.body.access_token,method:'POST'});status(revokeRenewed,[200,204],'upstream renewal logout');
+ const deniedRenewed=await request('/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:renewed.body.refresh_token}});assert.ok(deniedRenewed.status>=400,'revoked refresh not accepted');
+ console.log('FIRST_PARTY_UPSTREAM_MFA_REFRESH_SAME_SESSION_PASS');
  console.log('REAL_HTTP_PORTABLE_BROWSER_CONSENT_GATEWAY_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));await pool.end();}
