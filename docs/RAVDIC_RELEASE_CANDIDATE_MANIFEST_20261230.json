@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedAt": "2026-12-29T21:55:00Z",
+  "observedAt": "2026-12-29T21:57:00Z",
   "status": "candidate_only_not_deployed",
   "web": {
     "repository": "d-ekimov/AI_Studio3.0",
@@ -144,13 +144,13 @@
         "repo": "d-ekimov/AI_Studio3.0",
         "branch": "work/218-sync-phase-g-native-multi-review-20261230",
         "commit": "bf83a019f7faec2409d2664f953a1bbcede50e99",
-        "status": "pending_ci"
+        "status": "verified_disposable"
       },
       "H": {
         "repo": "d-ekimov/AI_Studio3.0",
         "branch": "work/219-sync-phase-h-native-research-project-memory-review-20261230",
         "commit": "16b1b0a0ed87f4bfed3d80ac7c6cc80d1b1cb493",
-        "status": "pending_ci"
+        "status": "verified_disposable"
       },
       "gallery": {
         "repo": "d-ekimov/AI_Studio3.0",
@@ -162,7 +162,22 @@
         "repo": "d-ekimov/AI_Studio3.0",
         "branch": "work/220-sync-integrated-activated-regression-20261230",
         "commit": "9ae99475865ce3cf769fa7176463b17e146b0718",
-        "status": "pending_ci"
+        "status": "pending_ci",
+        "successfulRuns": [
+          52622161611,
+          52622161732,
+          52622162510,
+          52622161527,
+          52622161685,
+          52622161620
+        ]
+      },
+      "full": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/221-sync-full-review-package-20261230",
+        "commit": "e5efca4b679e86cd70192dc64646a3f6e0d0957b",
+        "status": "pending_ci",
+        "run": 52622371442
       }
     },
     "nativeActualMetadata": {
