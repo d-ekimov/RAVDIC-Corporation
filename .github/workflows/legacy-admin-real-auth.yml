@@ -1,0 +1,48 @@
+name: Legacy administration real Auth and current session
+on:
+  push:
+    branches: ['work/209-legacy-admin-real-auth-20261230']
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          node -e "const fs=require('node:fs');for(const [p,o] of [['admin-current-session-draft.sql','admin-current-session-fixture.sql'],['price-proposals-draft.sql','price-proposals-install-fixture.sql'],['media-variant-registry-draft.sql','media-variant-registry-install-fixture.sql'],['ledger-analytics-draft.sql','ledger-analytics-install-fixture.sql']]){const dir='docs/ai-catalog-preview/';const s=fs.readFileSync(dir+p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync(dir+o,s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'));}"
+      - name: Start official disposable local Supabase
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-admin"
+          cd "$RUNNER_TEMP/ravdic-local-admin"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-admin-init.log" 2>&1
+          if [ ! -f supabase/config.toml ]; then npx --yes supabase@3.8.0 config convert --to toml >/dev/null; fi
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path('supabase/config.toml');s=p.read_text()
+          pattern=r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)'
+          section='[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true\n\n'
+          if re.search(pattern,s): s=re.sub(pattern,lambda _:section,s,count=1)
+          else: s+='\n'+section
+          p.write_text(s)
+          PY
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-admin-start.log" 2>&1 || { tail -40 "$RUNNER_TEMP/ravdic-admin-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-admin.env"
+      - name: Actual Auth MFA and protected catalog RPC
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-admin.env"
+          set +a
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/real-admin-session-bootstrap.sql
+          node docs/ai-catalog-preview/legacy-admin-real-fixture-source.mjs
+          node docs/ai-catalog-preview/legacy-admin-real-auth-rehearsal.mjs
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-admin" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-admin.env"
