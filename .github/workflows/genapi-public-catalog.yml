@@ -1,0 +1,19 @@
+name: GenAPI anonymous public catalog evidence
+on:
+  push:
+    branches: ['work/198-provider-public-catalog-20261230']
+permissions:
+  contents: read
+jobs:
+  public-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/billing-evidence/probe-genapi-public-catalog.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genapi-public-catalog-observations
+          path: provider-public-catalog-observations.json
+          if-no-files-found: ignore
