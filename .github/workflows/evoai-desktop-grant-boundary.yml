@@ -27,8 +27,9 @@ jobs:
           dir=docs/evoai-cloud
           psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -v ON_ERROR_STOP=1 -f "$dir/desktop-grant-fixture.sql"
           psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -At -c "SELECT md5(pg_get_functiondef('public.ravdic_user_has_product_access(uuid,text)'::regprocedure));" > /tmp/desktop-product-hash
+          psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -At -c "SELECT md5(pg_get_functiondef('public.ravdic_profile_before_update()'::regprocedure));" > /tmp/desktop-profile-hash
           node - <<'JS'
-          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/desktop-grant-review.sql','utf8'),h=fs.readFileSync('/tmp/desktop-product-hash','utf8').trim(),prod='937766a624d23d70f710ca8b7bcd9842';if(!/^[a-f0-9]{32}$/.test(h)||s.split(prod).length!==2)throw Error('fixture guard');fs.writeFileSync('/tmp/desktop-grant-rollback.sql',s.replace(prod,h));
+          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/desktop-grant-review.sql','utf8'),h=fs.readFileSync('/tmp/desktop-product-hash','utf8').trim(),prod='937766a624d23d70f710ca8b7bcd9842';if(!/^[a-f0-9]{32}$/.test(h)||s.split(prod).length!==2)throw Error('fixture guard');const ph=fs.readFileSync('/tmp/desktop-profile-hash','utf8').trim(),pp='2960c5889e80084aff75d8b99b4a70d2';if(!/^[a-f0-9]{32}$/.test(ph)||s.split(pp).length!==2)throw Error('profile fixture guard');fs.writeFileSync('/tmp/desktop-grant-rollback.sql',s.replace(prod,h).replace(pp,ph));
           JS
           psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -v ON_ERROR_STOP=1 -f /tmp/desktop-grant-rollback.sql
           test "$(psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -At -c "SELECT to_regnamespace('ravdic_desktop_grant_private') IS NULL;")" = t

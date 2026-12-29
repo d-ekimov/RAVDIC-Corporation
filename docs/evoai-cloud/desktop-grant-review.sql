@@ -259,6 +259,14 @@ DECLARE x record;d ravdic_desktop_grant_private.devices%ROWTYPE;BEGIN
 END $f$;
 -- The shared profile stays in its existing table; revision is private and does not
 -- alter the columns returned by legacy SELECT * clients. No production plan assigned.
+-- Strict metadata preflight, hold writes only within the reviewed transaction.
+SET LOCAL lock_timeout='3s';
+LOCK TABLE public.ravdic_profiles IN SHARE ROW EXCLUSIVE MODE;
+DO $f$ DECLARE p oid:=to_regprocedure('public.ravdic_profile_before_update()');BEGIN
+ IF p IS NULL OR md5(pg_get_functiondef(p)) IS DISTINCT FROM '2960c5889e80084aff75d8b99b4a70d2' OR NOT EXISTS(
+  SELECT 1 FROM pg_trigger t WHERE t.tgrelid='public.ravdic_profiles'::regclass AND t.tgname='ravdic_profile_update_guard' AND t.tgfoid=p AND t.tgenabled='O')
+ THEN RAISE EXCEPTION 'Shared profile guard drift';END IF;
+END $f$;
 CREATE SEQUENCE ravdic_desktop_grant_private.profile_revision_seq AS bigint MINVALUE 1 MAXVALUE 9007199254740991 NO CYCLE;
 CREATE TABLE ravdic_desktop_grant_private.profile_revisions(
  subject_id uuid PRIMARY KEY REFERENCES public.ravdic_profiles(user_id) ON DELETE CASCADE,
@@ -274,7 +282,7 @@ CREATE TABLE ravdic_desktop_grant_private.profile_plan_assignments(
 );
 ALTER TABLE ravdic_desktop_grant_private.profile_revisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ravdic_desktop_grant_private.profile_plan_assignments ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON ravdic_desktop_grant_private.profile_revision_seq FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON SEQUENCE ravdic_desktop_grant_private.profile_revision_seq FROM PUBLIC,anon,authenticated,service_role;
 REVOKE ALL ON ravdic_desktop_grant_private.profile_revisions,ravdic_desktop_grant_private.profile_plan_assignments FROM PUBLIC,anon,authenticated,service_role;
 INSERT INTO ravdic_desktop_grant_private.profile_revisions(subject_id,revision)
  SELECT user_id,nextval('ravdic_desktop_grant_private.profile_revision_seq'::regclass) FROM public.ravdic_profiles;
