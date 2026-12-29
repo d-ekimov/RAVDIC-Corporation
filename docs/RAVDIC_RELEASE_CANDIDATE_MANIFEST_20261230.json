@@ -44,7 +44,17 @@
     ],
     "lastAcceptedBuild": 10,
     "packaging": "not_started",
-    "signing": "not_started"
+    "signing": "not_started",
+    "avatarSizeCandidate": {
+      "commit": "e5ab0cde1d167cf2620be28d3cc5d5090edc4568",
+      "branch": "work/223-avatar-storage-api-10mib-20261230",
+      "limitBytes": 10485760,
+      "flutterAndSqlRun": 52623236942,
+      "storageApiRun": 52623945246,
+      "storageApiStatus": "pending",
+      "productionPrivateBucketLimit": 2097152,
+      "productionConfigUpdate": "pending_supported_storage_api_or_dashboard"
+    }
   },
   "production": {
     "metadataOnly": true,
@@ -162,7 +172,7 @@
         "repo": "d-ekimov/AI_Studio3.0",
         "branch": "work/220-sync-integrated-activated-regression-20261230",
         "commit": "9ae99475865ce3cf769fa7176463b17e146b0718",
-        "status": "pending_ci",
+        "status": "verified_disposable_with_bounded_browser_rerun",
         "successfulRuns": [
           52622161611,
           52622161732,
@@ -170,8 +180,10 @@
           52622161527,
           52622161685,
           52622161620,
-          52622161616
-        ]
+          52622161616,
+          52624136928
+        ],
+        "finalBrowserCommit": "f9356f86c8bd2a3268e005dda2e1fe2adc5be6e5"
       },
       "full": {
         "repo": "d-ekimov/AI_Studio3.0",
