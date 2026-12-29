@@ -38,6 +38,11 @@ assert.equal((await read(v2)).status,200,"viewer AAL2 read only");
 const prices=t=>rpc("ravdic_ai_price_proposals_read_v1",t,{p_limit:10}),media=t=>rpc("ravdic_ai_media_catalog_read_v1",t);
 assert.equal((await prices(v2)).status,403,"viewer has no pricing permission");assert.equal((await prices(a2)).status,403);
 assert.equal((await prices(o2)).data.reviewEnabled,false);assert.equal((await media(o2)).data.reviewEnabled,false);
+const ledger=t=>rpc("ravdic_ai_admin_ledger_summary_v2",t,{p_from:new Date(Date.now()-86400000).toISOString(),p_until:new Date(Date.now()+86400000).toISOString()});
+assert.equal((await ledger(v2)).status,403);assert.equal((await ledger(a2)).status,403);assert.equal((await ledger(o2)).data.reviewEnabled,false);
+sql("UPDATE ravdic_ai_ledger_analytics_private.control SET review_enabled=true");
+const report=await ledger(o2);assert.equal(report.status,200);assert.equal(report.data.verification,"ledger_only_provider_unverified");assert.equal(report.data.total.requests,"0");assert.equal(report.data.total.verifiedProviderCostAtoms,null);assert.equal(report.data.registeredAccounts,"3");assert.deepEqual(report.data.groups,[]);
+
 sql("UPDATE ravdic_ai_price_proposal_private.control SET review_enabled=true; UPDATE ravdic_ai_media_catalog_private.control SET review_enabled=true;");
 const pr=await prices(o2);assert.equal(pr.status,200);assert.equal(pr.data.canApprove,true);assert.equal(pr.data.publicationEnabled,false);assert.deepEqual(pr.data.rows,[]);
 const md=await media(o2);assert.equal(md.status,200);assert.equal(md.data.rows.length,28);assert.equal(md.data.runtimeEnabled,false);
@@ -56,7 +61,7 @@ const stale=await rpc("ravdic_ai_catalog_admin_update",o2,update);assert.equal(s
 const o3=await stepUp(await login(owner),of);assert.notEqual(claims(o2).session_id,claims(o3).session_id);
 assert.equal((await read(o3)).status,200);
 const logout=await auth("/logout?scope=others",o3,undefined);assert.ok([200,204].includes(logout.status));
-assert.equal((await read(o2)).status,403,"old AAL2 revoked session denied");assert.equal((await prices(o2)).status,403);assert.equal((await media(o2)).status,403);
+assert.equal((await read(o2)).status,403,"old AAL2 revoked session denied");assert.equal((await prices(o2)).status,403);assert.equal((await media(o2)).status,403);assert.equal((await ledger(o2)).status,403);
 assert.equal((await rpc("ravdic_ai_catalog_admin_update",o2,{...update,p_expected_revision:model.revision+1})).status,403);
 assert.equal((await read(o3)).status,200,"new AAL2 session remains current");
 sql("DELETE FROM public.ravdic_user_roles WHERE user_id='"+owner.id+"'");
@@ -67,4 +72,4 @@ sql("UPDATE auth.users SET banned_until=now()+interval '1 hour' WHERE id='"+owne
 assert.equal((await read(o3)).status,403,"banned user denied");
 assert.equal(sql("SELECT count(*) FROM public.ravdic_audit_log WHERE action_key='ai_catalog.model_update'"),"1");
 assert.equal(sql("SELECT count(*) FROM public.ravdic_service_prices"),"0");
-console.log("REAL_AI_ADMIN_INTEGRATED_PASS genuine AAL2, viewer/owner separation, revocation, CAS, 28 media modes, no price writes");
+console.log("REAL_AI_ADMIN_LEDGER_INTEGRATED_PASS genuine AAL2, viewer/owner separation, revocation, CAS, 28 media modes, empty truthful ledger, no price writes");

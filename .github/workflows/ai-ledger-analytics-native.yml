@@ -1,7 +1,7 @@
 name: Actual isolated ledger analytics candidate
 on:
   push:
-    branches: ['work/172-ai-ledger-analytics-native-20261229']
+    branches: ['work/174-integrated-admin-ledger-analytics-20261229']
 permissions:
   contents: read
 jobs:

@@ -42,4 +42,26 @@ GRANT EXECUTE ON FUNCTION public.ravdic_ai_price_proofs_read_v1(text,text),publi
 GRANT EXECUTE ON FUNCTION ravdic_ai_media_catalog_private.read_modes(),ravdic_ai_media_catalog_private.read_services(text,bigint),ravdic_ai_media_catalog_private.bind_service(text,bigint,uuid),ravdic_ai_media_catalog_private.update_mode(text,bigint,text,int,text,boolean,boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ravdic_ai_media_catalog_read_v1(),public.ravdic_ai_media_catalog_services_v1(text,bigint),public.ravdic_ai_media_catalog_bind_v1(text,bigint,uuid),public.ravdic_ai_media_catalog_update_v1(text,bigint,text,int,text,boolean,boolean) TO authenticated;
 INSERT INTO public.ravdic_role_permissions VALUES('viewer','ai_catalog.read');
+-- Empty ledger interface fixtures here exercise actual user JWT/AAL; the separate native job
+-- restores the exact actual kernel and exercises actual synthetic wallet settlements.
+INSERT INTO public.ravdic_permissions VALUES('finance.reports_read','Reports','Reports','finance'),('users.read','Users','Users','users');
+INSERT INTO public.ravdic_role_permissions VALUES('owner','finance.reports_read'),('owner','users.read');
+CREATE TABLE public.ravdic_usage_requests(request_id uuid PRIMARY KEY,user_id uuid,currency_code text,created_at timestamptz,service_id uuid);
+CREATE TABLE public.ravdic_usage_request_prices(request_id uuid,unit_key text,price_id uuid);
+CREATE TABLE public.ravdic_usage_items(usage_id uuid,request_id uuid,unit_key text,price_id uuid,quantity bigint);
+CREATE TABLE public.ravdic_usage_executions(request_id uuid,started_at timestamptz);
+CREATE TABLE public.ravdic_usage_closures(request_id uuid,status text,cost_atoms numeric,markup_atoms numeric);
+CREATE TABLE public.ravdic_usage_settlements(request_id uuid,amount_minor bigint,compensation_atoms numeric,created_at timestamptz);
+CREATE TABLE public.ravdic_usage_reservations(request_id uuid,hold_id uuid);
+CREATE TABLE public.ravdic_wallet_holds(hold_id uuid,status text,expires_at timestamptz);
+CREATE FUNCTION public.ravdic_reconcile_usage_prices() RETURNS TABLE(request_id uuid,unit_key text,price_id uuid,identity_correct boolean,version_correct boolean) LANGUAGE sql AS $f$ SELECT NULL::uuid,NULL::text,NULL::uuid,false,false WHERE false $f$;
+CREATE FUNCTION public.ravdic_reconcile_usage_items() RETURNS TABLE(usage_id uuid,request_id uuid,calculation_correct boolean) LANGUAGE sql AS $f$ SELECT NULL::uuid,NULL::uuid,false WHERE false $f$;
+CREATE FUNCTION public.ravdic_reconcile_usage_settlements() RETURNS TABLE(request_id uuid,identity_correct boolean,ledger_correct boolean) LANGUAGE sql AS $f$ SELECT NULL::uuid,false,false WHERE false $f$;
+CREATE FUNCTION public.ravdic_reconcile_usage_closures() RETURNS TABLE(request_id uuid,amount_correct boolean,settlement_correct boolean) LANGUAGE sql AS $f$ SELECT NULL::uuid,false,false WHERE false $f$;
+CREATE TABLE public.media_generation_tasks(kind text,status text,archived boolean,created_at timestamptz);
+CREATE TABLE public.research_jobs(id uuid PRIMARY KEY,mode text,status text,created_at timestamptz);
+CREATE TABLE public.research_calls(id uuid PRIMARY KEY,job_id uuid,status text);
+\ir ledger-analytics-install-fixture.sql
+GRANT USAGE ON SCHEMA ravdic_ai_ledger_analytics_private TO authenticated;
+GRANT EXECUTE ON FUNCTION ravdic_ai_ledger_analytics_private.summary(timestamptz,timestamptz,text,text,text,text,text),public.ravdic_ai_admin_ledger_summary_v2(timestamptz,timestamptz,text,text,text,text,text) TO authenticated;
 NOTIFY pgrst,'reload schema';

@@ -1,7 +1,7 @@
 name: Variant-aware media catalog candidate
 on:
   push:
-    branches: ['work/171-admin-catalog-integrated-real-auth-20261229']
+    branches: ['work/174-integrated-admin-ledger-analytics-20261229']
 permissions:
   contents: read
 jobs:
