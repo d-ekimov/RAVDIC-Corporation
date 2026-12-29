@@ -384,5 +384,72 @@ DECLARE n bigint;BEGIN
  DELETE FROM ravdic_desktop_grant_private.browser_pending b WHERE b.nonce_hash IN(SELECT x.nonce_hash FROM ravdic_desktop_grant_private.browser_pending x WHERE x.expires_at<=statement_timestamp() ORDER BY x.expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
  GET DIAGNOSTICS n=ROW_COUNT;RETURN n;
 END $f$;
+-- Short-lived, encrypted credential response receipt. Gateway generates nonce/key version,
+-- AEAD ciphertext (not plaintext); the encryption key is never stored in Postgres.
+-- Idempotency and the credential write are in one transaction. Gateway must independently
+-- authenticate/decrypt the returned bytes and bind AAD to operation, key, fingerprint and session.
+CREATE TABLE ravdic_desktop_grant_private.credential_receipts(
+ operation text NOT NULL CHECK(operation IN('exchange','refresh')),
+ idempotency_hash bytea NOT NULL CHECK(octet_length(idempotency_hash)=32),
+ request_hash bytea NOT NULL CHECK(octet_length(request_hash)=32),
+ session_id uuid NOT NULL REFERENCES ravdic_desktop_grant_private.app_sessions(id) ON DELETE CASCADE,
+ access_hash bytea NOT NULL CHECK(octet_length(access_hash)=32),
+ key_version text NOT NULL CHECK(key_version ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'),
+ ciphertext bytea NOT NULL CHECK(octet_length(ciphertext) BETWEEN 32 AND 4096),
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY(operation,idempotency_hash)
+);
+ALTER TABLE ravdic_desktop_grant_private.credential_receipts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ravdic_desktop_grant_private.credential_receipts FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION ravdic_desktop_grant_private.credential_receipt_json(p_operation text,p_key bytea,p_request bytea) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $f$
+DECLARE r ravdic_desktop_grant_private.credential_receipts%ROWTYPE;a ravdic_desktop_grant_private.app_sessions%ROWTYPE;BEGIN
+ SELECT * INTO r FROM ravdic_desktop_grant_private.credential_receipts x WHERE x.operation=p_operation AND x.idempotency_hash=p_key;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ IF r.request_hash<>p_request THEN RETURN jsonb_build_object('state','conflict');END IF;
+ SELECT * INTO a FROM ravdic_desktop_grant_private.app_sessions z WHERE z.id=r.session_id;
+ IF NOT FOUND OR r.expires_at<=statement_timestamp() OR a.access_hash<>r.access_hash OR a.access_until<=statement_timestamp()
+ OR NOT ravdic_desktop_grant_private.app_session_live(a) THEN RETURN jsonb_build_object('state','expired');END IF;
+ RETURN jsonb_build_object('state','ready','userId',a.subject_id,'sessionId',a.id,
+ 'expires',floor(extract(epoch FROM a.access_until)*1000)::bigint,'refreshExpires',floor(extract(epoch FROM a.refresh_until)*1000)::bigint,
+ 'keyVersion',r.key_version,'ciphertext',encode(r.ciphertext,'hex'));
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.credential_receipt_input(p_key bytea,p_request bytea,p_key_version text,p_ciphertext bytea) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path='' AS $f$
+ SELECT (octet_length(p_key)=32 AND octet_length(p_request)=32 AND coalesce(p_key_version,'')~'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' AND octet_length(p_ciphertext) BETWEEN 32 AND 4096) IS TRUE;
+$f$;
+CREATE FUNCTION ravdic_desktop_grant_private.exchange_idempotent(
+ p_key bytea,p_request bytea,p_key_version text,p_ciphertext bytea,p_code text,p_verifier text,p_redirect text,p_client uuid,p_id uuid,
+ p_access_hash bytea,p_refresh_hash bytea,p_access_until timestamptz,p_refresh_until timestamptz)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE old jsonb;x record;BEGIN
+ IF NOT ravdic_desktop_grant_private.credential_receipt_input(p_key,p_request,p_key_version,p_ciphertext) THEN RETURN jsonb_build_object('state','invalid');END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('exchange:'||encode(p_key,'hex'),0));
+ old:=ravdic_desktop_grant_private.credential_receipt_json('exchange',p_key,p_request);
+ IF old IS NOT NULL THEN RETURN old;END IF;
+ SELECT * INTO x FROM ravdic_desktop_grant_private.exchange_for_session(p_code,p_verifier,p_redirect,p_client,p_id,p_access_hash,p_refresh_hash,p_access_until,p_refresh_until);
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','denied');END IF;
+ INSERT INTO ravdic_desktop_grant_private.credential_receipts VALUES('exchange',p_key,p_request,x.session_id,p_access_hash,p_key_version,p_ciphertext,least(x.access_until,statement_timestamp()+interval '2 minutes'));
+ RETURN ravdic_desktop_grant_private.credential_receipt_json('exchange',p_key,p_request);
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.refresh_idempotent(
+ p_key bytea,p_request bytea,p_key_version text,p_ciphertext bytea,p_id uuid,p_refresh text,p_access_hash bytea,p_refresh_hash bytea,p_access_until timestamptz)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE old jsonb;x record;BEGIN
+ IF NOT ravdic_desktop_grant_private.credential_receipt_input(p_key,p_request,p_key_version,p_ciphertext) THEN RETURN jsonb_build_object('state','invalid');END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('refresh:'||encode(p_key,'hex'),0));
+ old:=ravdic_desktop_grant_private.credential_receipt_json('refresh',p_key,p_request);
+ IF old IS NOT NULL THEN RETURN old;END IF;
+ SELECT * INTO x FROM ravdic_desktop_grant_private.rotate_session(p_id,p_refresh,p_access_hash,p_refresh_hash,p_access_until);
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','denied');END IF;
+ INSERT INTO ravdic_desktop_grant_private.credential_receipts VALUES('refresh',p_key,p_request,x.session_id,p_access_hash,p_key_version,p_ciphertext,least(x.access_until,statement_timestamp()+interval '2 minutes'));
+ RETURN ravdic_desktop_grant_private.credential_receipt_json('refresh',p_key,p_request);
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.prune_receipts(p_limit integer) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE n bigint;BEGIN
+ IF p_limit IS NULL OR p_limit<1 OR p_limit>1000 THEN RAISE EXCEPTION 'Invalid limit';END IF;
+ DELETE FROM ravdic_desktop_grant_private.credential_receipts r WHERE (r.operation,r.idempotency_hash) IN(SELECT x.operation,x.idempotency_hash FROM ravdic_desktop_grant_private.credential_receipts x WHERE x.expires_at<=statement_timestamp() ORDER BY x.expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
+ GET DIAGNOSTICS n=ROW_COUNT;RETURN n;
+END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
 ROLLBACK;

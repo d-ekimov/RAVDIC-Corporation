@@ -1,6 +1,6 @@
 // Disposable integration rehearsal. No production host, no real account, no network callback is followed.
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID,createHash,createHmac} from 'node:crypto';
+import {randomBytes,randomUUID,createHash,createHmac,createCipheriv,createDecipheriv} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 const api=new URL(process.env.API_URL??''),db=new URL(process.env.DB_URL??'');
 if(!['127.0.0.1','localhost'].includes(api.hostname)||!['127.0.0.1','localhost'].includes(db.hostname)||api.protocol!=='http:'||db.protocol!=='postgresql:'||api.port!=='54321'||db.port!=='54322')throw Error('LOCAL_FIXTURE_ONLY');
@@ -37,16 +37,29 @@ assert.equal(grant(oldA,gen(),gen(),uri),'f','AAL1 browser must be denied after 
 const consentResult=finish(pending,upstreamA,code);assert.deepEqual(consentResult,{state:'authorized',redirectUri:uri,callbackState:state});assert.equal(finish(pending,upstreamA,code),null,'browser transaction replay');
 const invalid=begin(gen(),'https://not-approved.invalid/callback',gen());assert.equal(invalid.created,'f');
 const redirect=new URL(consentResult.redirectUri);redirect.searchParams.set('code',code);redirect.searchParams.set('state',consentResult.callbackState);assert.deepEqual([...redirect.searchParams.keys()],['code','state']);assert.ok(!redirect.toString().includes(upstreamA.bearer));
-function exchange(c,v,redirect,id,a,r){return sql("SELECT subject_id||':'||session_id FROM "+ns+".exchange_for_session("+[c,v,redirect,client,id].map(quote).join(',')+","+h(a)+","+h(r)+",statement_timestamp()+interval '10 minutes',statement_timestamp()+interval '1 day')");}
+// Fixture-only ephemeral key; hosted gateway must use independently managed versioned KEK.
+const key=randomBytes(32),keyVersion='fixture-v1';
+function fingerprint(operation,request){return hash(JSON.stringify([operation,request]));}
+function encrypted(operation,idempotency,req,id,a,r){const nonce=randomBytes(12),aad=Buffer.from(JSON.stringify([operation,hash(idempotency),req,id,keyVersion]));const c=createCipheriv('aes-256-gcm',key,nonce);c.setAAD(aad);const ct=Buffer.concat([c.update(JSON.stringify({access:a,refresh:r}),'utf8'),c.final()]);return Buffer.concat([nonce,c.getAuthTag(),ct]).toString('hex');}
+function decode(operation,idempotency,req,receipt){const raw=Buffer.from(receipt.ciphertext,'hex'),aad=Buffer.from(JSON.stringify([operation,hash(idempotency),req,receipt.sessionId,receipt.keyVersion]));const c=createDecipheriv('aes-256-gcm',key,raw.subarray(0,12));c.setAAD(aad);c.setAuthTag(raw.subarray(12,28));return JSON.parse(Buffer.concat([c.update(raw.subarray(28)),c.final()]).toString());}
+const hex=x=>"decode("+quote(x)+",'hex')";
+function exchange(c,v,redirect,id,a,r,ik,req){const cipher=encrypted('exchange',ik,req,id,a,r);return JSON.parse(sql("SELECT "+ns+".exchange_idempotent("+[h(ik),hex(req),quote(keyVersion),hex(cipher),...[c,v,redirect,client,id].map(quote),h(a),h(r),"statement_timestamp()+interval '10 minutes'","statement_timestamp()+interval '1 day'"].join(',')+")"));}
+function rotate(id,r,a2,r2,ik,req){const cipher=encrypted('refresh',ik,req,id,a2,r2);return JSON.parse(sql("SELECT "+ns+".refresh_idempotent("+[h(ik),hex(req),quote(keyVersion),hex(cipher),quote(id),quote(r),h(a2),h(r2),"statement_timestamp()+interval '10 minutes'"].join(',')+")"));}
+
 function authenticate(a){return sql("SELECT subject_id||':'||session_id FROM "+ns+".authenticate_access("+quote(a)+")");}
-assert.equal(exchange(code,gen(),uri,appId,access,refresh),'');assert.equal(exchange(code,verifier,uri,appId,access,refresh),A.id+':'+appId);assert.equal(exchange(code,verifier,uri,randomUUID(),gen(),gen()),'');
+const ik=gen(),req=fingerprint('exchange',[code,verifier,uri]);assert.equal(exchange(code,gen(),uri,appId,access,refresh,gen(),fingerprint('exchange',[code,'wrong',uri])).state,'denied');
+const ex=exchange(code,verifier,uri,appId,access,refresh,ik,req);assert.equal(ex.state,'ready');assert.equal(ex.userId,A.id);assert.equal(ex.sessionId,appId);assert.deepEqual(decode('exchange',ik,req,ex),{access,refresh});
+const replay=exchange(code,verifier,uri,randomUUID(),gen(),gen(),ik,req);assert.deepEqual(replay,ex,'same proof and key must replay identical credentials');
+assert.equal(exchange(code,verifier,uri,randomUUID(),gen(),gen(),ik,hash('different request')).state,'conflict');
+assert.equal(exchange(code,verifier,uri,randomUUID(),gen(),gen(),gen(),req).state,'denied');
 assert.equal(authenticate(access),A.id+':'+appId);assert.equal(authenticate(upstreamA.bearer),'');assert.equal(authenticate(refresh),'');
 const rejected=await request('/user',{token:access});assert.ok(rejected.status>=400,'opaque desktop token accepted as auth bearer');
 const device=JSON.parse(sql("SELECT "+ns+".register_device("+[access,'first-party-test','Fixture','windows','fixture'].map(quote).join(',')+")"));assert.equal(device.deviceId,'first-party-test');assert.equal(device.trusted,false);
 const profile=JSON.parse(sql("SELECT "+ns+".read_profile("+quote(access)+")"));assert.equal(profile.userId,A.id);assert.equal(profile.displayName,'Fixture A');assert.equal(profile.plan,'free');assert.equal(profile.verified,true);
 const access2=gen(),refresh2=gen();
-assert.equal(sql("SELECT subject_id||':'||session_id FROM "+ns+".rotate_session("+[appId,refresh].map(quote).join(',')+","+h(access2)+","+h(refresh2)+",statement_timestamp()+interval '10 minutes')"),A.id+':'+appId);
+const rk=gen(),rr=fingerprint('refresh',[appId,refresh]);const rot=rotate(appId,refresh,access2,refresh2,rk,rr);assert.equal(rot.state,'ready');assert.deepEqual(decode('refresh',rk,rr,rot),{access:access2,refresh:refresh2});assert.deepEqual(rotate(appId,refresh,gen(),gen(),rk,rr),rot);
+assert.equal(rotate(appId,refresh,gen(),gen(),gen(),rr).state,'denied');assert.equal(exchange(code,verifier,uri,randomUUID(),gen(),gen(),ik,req).state,'expired');
 assert.equal(authenticate(access),'');assert.equal(authenticate(access2),A.id+':'+appId);
 const revoked=await request('/logout?scope=local',{token:upgraded,method:'POST'});status(revoked,[200,204],'dedicated browser authority revocation');
 assert.equal(authenticate(access2),'','upstream revocation must immediately block app session');
-console.log('FIRST_PARTY_AAL2_BROWSER_CONSENT_DESKTOP_PROFILE_REAL_AUTH_PASS');
+console.log('FIRST_PARTY_AAL2_ENCRYPTED_IDEMPOTENCY_DESKTOP_ROUNDTRIP_PASS');
