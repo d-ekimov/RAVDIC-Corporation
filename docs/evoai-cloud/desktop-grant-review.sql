@@ -86,6 +86,19 @@ END $f$;
 -- Opaque credentials are generated with CSPRNG outside SQL; the trusted gateway
 -- passes hashes. The application cannot access these tables or execute these routines.
 -- Proposed fixture ceilings, not approved production session policy.
+CREATE TABLE ravdic_desktop_grant_private.devices (
+ subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ device_id text NOT NULL CHECK(device_id ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'),
+ name text NOT NULL CHECK(char_length(name) BETWEEN 1 AND 64 AND name=btrim(name)),
+ platform text NOT NULL CHECK(char_length(platform) BETWEEN 1 AND 254),
+ version text NOT NULL CHECK(char_length(version) BETWEEN 1 AND 254),
+ registered_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+ last_active timestamptz NOT NULL DEFAULT statement_timestamp(),
+ revoked_at timestamptz,
+ PRIMARY KEY(subject_id,device_id)
+);
+ALTER TABLE ravdic_desktop_grant_private.devices ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ravdic_desktop_grant_private.devices FROM PUBLIC,anon,authenticated,service_role;
 CREATE TABLE ravdic_desktop_grant_private.app_sessions (
  id uuid PRIMARY KEY,
  subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -95,6 +108,8 @@ CREATE TABLE ravdic_desktop_grant_private.app_sessions (
  product_revision timestamptz NOT NULL,
  client_revision timestamptz NOT NULL,
  control_generation uuid NOT NULL,
+ device_id text,
+ FOREIGN KEY(subject_id,device_id) REFERENCES ravdic_desktop_grant_private.devices(subject_id,device_id),
  access_hash bytea NOT NULL UNIQUE CHECK(octet_length(access_hash)=32),
  refresh_hash bytea NOT NULL UNIQUE CHECK(octet_length(refresh_hash)=32),
  created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
@@ -110,6 +125,7 @@ REVOKE ALL ON ravdic_desktop_grant_private.app_sessions FROM PUBLIC,anon,authent
 CREATE FUNCTION ravdic_desktop_grant_private.app_session_live(p ravdic_desktop_grant_private.app_sessions) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  SELECT (p.revoked_at IS NULL AND p.refresh_until>statement_timestamp()
+ AND (p.device_id IS NULL OR EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.devices d WHERE d.subject_id=p.subject_id AND d.device_id=p.device_id AND d.revoked_at IS NULL))
  AND ravdic_desktop_grant_private.authoritative_session(p.subject_id,p.upstream_session_id,p.upstream_client_id)
  AND EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p.upstream_session_id AND s.aal::text=p.issued_aal)
  AND EXISTS(SELECT 1 FROM public.ravdic_user_products u WHERE u.user_id=p.subject_id AND u.product_key='evoai' AND u.updated_at=p.product_revision)
@@ -164,6 +180,81 @@ BEGIN
  WHERE a.id=p_id AND a.access_hash=sha256(convert_to(p_access,'UTF8')) AND a.access_until>statement_timestamp()
  AND ravdic_desktop_grant_private.app_session_live(a);
  RETURN FOUND;
+END $f$;
+-- No device fingerprint, hardware ID, IP address or remote-control permission is collected.
+CREATE FUNCTION ravdic_desktop_grant_private.device_json(d ravdic_desktop_grant_private.devices) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path='' AS $f$
+ SELECT jsonb_build_object('deviceId',d.device_id,'name',d.name,'platform',d.platform,'version',d.version,
+ 'registeredAt',floor(extract(epoch FROM d.registered_at)*1000)::bigint,'lastActive',floor(extract(epoch FROM d.last_active)*1000)::bigint,
+ 'trusted',false,'status',CASE WHEN d.revoked_at IS NULL THEN 'active' ELSE 'revoked' END);
+$f$;
+CREATE FUNCTION ravdic_desktop_grant_private.authenticate_registered_access(p_access text)
+ RETURNS TABLE(subject_id uuid,session_id uuid,device_id text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT a.subject_id,a.id,a.device_id FROM ravdic_desktop_grant_private.authenticate_access(p_access) x
+ JOIN ravdic_desktop_grant_private.app_sessions a ON a.id=x.session_id AND a.subject_id=x.subject_id
+ WHERE a.device_id IS NOT NULL;
+$f$;
+CREATE FUNCTION ravdic_desktop_grant_private.register_device(p_access text,p_device text,p_name text,p_platform text,p_version text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE x record;a ravdic_desktop_grant_private.app_sessions%ROWTYPE;d ravdic_desktop_grant_private.devices%ROWTYPE;BEGIN
+ IF coalesce(p_device,'')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR coalesce(char_length(p_name),0) NOT BETWEEN 1 AND 64 OR p_name<>btrim(p_name)
+ OR coalesce(char_length(p_platform),0) NOT BETWEEN 1 AND 254 OR coalesce(char_length(p_version),0) NOT BETWEEN 1 AND 254
+ OR p_name~'[[:cntrl:]]' OR p_platform~'[[:cntrl:]]' OR p_version~'[[:cntrl:]]' THEN RETURN NULL;END IF;
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_access(p_access);
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO a FROM ravdic_desktop_grant_private.app_sessions z WHERE z.id=x.session_id AND z.subject_id=x.subject_id FOR UPDATE;
+ IF NOT FOUND OR a.access_hash<>sha256(convert_to(p_access,'UTF8')) OR a.access_until<=statement_timestamp()
+ OR NOT ravdic_desktop_grant_private.app_session_live(a) OR (a.device_id IS NOT NULL AND a.device_id<>p_device) THEN RETURN NULL;END IF;
+ -- Serialize device enrollment per owner. Prevent unbounded device list.
+ PERFORM pg_advisory_xact_lock(hashtextextended(a.subject_id::text,0));
+ SELECT * INTO d FROM ravdic_desktop_grant_private.devices y WHERE y.subject_id=a.subject_id AND y.device_id=p_device FOR UPDATE;
+ IF FOUND THEN
+  IF d.revoked_at IS NOT NULL THEN RETURN NULL;END IF;
+  UPDATE ravdic_desktop_grant_private.devices y SET last_active=statement_timestamp(),platform=p_platform,version=p_version
+   WHERE y.subject_id=a.subject_id AND y.device_id=p_device RETURNING * INTO d;
+ ELSE
+  IF (SELECT count(*) FROM ravdic_desktop_grant_private.devices y WHERE y.subject_id=a.subject_id)>=100 THEN RETURN NULL;END IF;
+  INSERT INTO ravdic_desktop_grant_private.devices(subject_id,device_id,name,platform,version) VALUES(a.subject_id,p_device,p_name,p_platform,p_version) RETURNING * INTO d;
+ END IF;
+ UPDATE ravdic_desktop_grant_private.app_sessions z SET device_id=p_device WHERE z.id=a.id;
+ RETURN ravdic_desktop_grant_private.device_json(d);
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.list_devices(p_access text) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $f$
+DECLARE x record;BEGIN
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ RETURN jsonb_build_object('items',coalesce((SELECT jsonb_agg(ravdic_desktop_grant_private.device_json(d) ORDER BY d.registered_at,d.device_id) FROM ravdic_desktop_grant_private.devices d WHERE d.subject_id=x.subject_id),'[]'::jsonb));
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.rename_device(p_access text,p_device text,p_name text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE x record;d ravdic_desktop_grant_private.devices%ROWTYPE;BEGIN
+ IF coalesce(p_device,'')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR coalesce(char_length(p_name),0) NOT BETWEEN 1 AND 64 OR p_name<>btrim(p_name) OR p_name~'[[:cntrl:]]' THEN RETURN NULL;END IF;
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ UPDATE ravdic_desktop_grant_private.devices y SET name=p_name WHERE y.subject_id=x.subject_id AND y.device_id=p_device AND y.revoked_at IS NULL RETURNING * INTO d;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ RETURN ravdic_desktop_grant_private.device_json(d);
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.revoke_device_sessions(p_access text,p_device text,p_permanent boolean)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE x record;d ravdic_desktop_grant_private.devices%ROWTYPE;BEGIN
+ IF coalesce(p_device,'')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR p_permanent IS NULL THEN RETURN false;END IF;
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN false;END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);
+ IF NOT FOUND THEN RETURN false;END IF;
+ SELECT * INTO d FROM ravdic_desktop_grant_private.devices y WHERE y.subject_id=x.subject_id AND y.device_id=p_device FOR UPDATE;
+ IF NOT FOUND THEN RETURN false;END IF;
+ IF p_permanent THEN UPDATE ravdic_desktop_grant_private.devices y SET revoked_at=coalesce(y.revoked_at,statement_timestamp()) WHERE y.subject_id=x.subject_id AND y.device_id=p_device;END IF;
+ UPDATE ravdic_desktop_grant_private.app_sessions a SET revoked_at=coalesce(a.revoked_at,statement_timestamp())
+ WHERE a.subject_id=x.subject_id AND a.device_id=p_device AND a.revoked_at IS NULL;
+ RETURN true;
 END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
 ROLLBACK;
