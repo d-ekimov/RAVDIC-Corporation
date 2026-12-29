@@ -29,12 +29,7 @@ jobs:
           pat=r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)'
           if re.search(pat,s): s=re.sub(pat,lambda _:totp,s,count=1)
           else: s+='\n'+totp
-          s=re.sub(r'(?m)^additional_redirect_urls\s*=.*
-          PY
-          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-native-start.log" 2>&1 || { tail -30 "$RUNNER_TEMP/ravdic-native-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
-          umask 077
-          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-native.env"
-,'additional_redirect_urls = ["http://127.0.0.1:3000/evoai/auth/callback"]',s,count=1)
+          s=re.sub(r'(?m)^additional_redirect_urls\s*=.*$','additional_redirect_urls = ["http://127.0.0.1:3000/evoai/auth/callback"]',s,count=1)
           p.write_text(s)
           PY
           npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-native-start.log" 2>&1 || { tail -30 "$RUNNER_TEMP/ravdic-native-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
