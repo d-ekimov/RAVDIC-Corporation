@@ -1,0 +1,43 @@
+name: Actual isolated ledger analytics candidate
+on:
+  push:
+    branches: ['work/172-ai-ledger-analytics-native-20261229']
+permissions:
+  contents: read
+jobs:
+  native-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_PASSWORD: local-disposable-fixture-only
+          POSTGRES_DB: ravdic_full_finance_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_full_finance_fixture" --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: cf8e6a4c26d6cf4fe73fcbbe30e9e428ff2dc5b9
+          path: existing-finance-fixture
+          persist-credentials: false
+      - name: Restore previously verified exact isolated finance kernel and run native cases
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < existing-finance-fixture/tests/full-finance/metadata-fixture.sql
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 < existing-finance-fixture/tests/full-finance/cases.sql
+      - name: Install original candidate into disposable kernel only and verify aggregate
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          node -e "const fs=require('node:fs');for(const [p,o] of [['admin-current-session-draft.sql','admin-current-session-fixture.sql'],['media-variant-registry-draft.sql','media-variant-registry-install-fixture.sql'],['ledger-analytics-draft.sql','ledger-analytics-install-fixture.sql']]){const dir='docs/ai-catalog-preview/';const s=fs.readFileSync(dir+p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync(dir+o,s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'));}"
+          docker exec "$POSTGRES_CONTAINER" mkdir -p /tmp/ravdic-ledger-analytics
+          for f in catalog.sql admin-current-session-fixture.sql media-variant-registry-install-fixture.sql ledger-analytics-install-fixture.sql ledger-analytics-native-fixture.sql; do
+            docker cp "docs/ai-catalog-preview/$f" "$POSTGRES_CONTAINER:/tmp/ravdic-ledger-analytics/$f"
+          done
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_full_finance_fixture -v ON_ERROR_STOP=1 -f /tmp/ravdic-ledger-analytics/ledger-analytics-native-fixture.sql
