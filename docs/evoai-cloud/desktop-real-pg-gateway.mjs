@@ -105,6 +105,35 @@ try{
  // Product denied user cannot reach desktop grant; upstream private account remains untouched.
  const bflow=browserCookies(await start(gen(),gen()));assert.equal((await consent(bflow,B.browser)).status,403);
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
+ // Storage is default disabled and accepts ONLY synthetic markers in this isolated rehearsal.
+ const syn='ravdic_evoai_sync_private',jsonQ=x=>quote(JSON.stringify(x))+'::jsonb';
+ const syncPush=(a,items)=>JSON.parse(sql("SELECT "+syn+".push_fixture("+quote(a)+","+jsonQ(items)+")"));
+ const syncPull=(a,cursor,cats=['memory'])=>JSON.parse(sql("SELECT "+syn+".pull_fixture("+quote(a)+","+(cursor?quote(cursor):'NULL')+",ARRAY["+cats.map(quote).join(',')+"]::text[])"));
+ assert.equal(syncPull(next.access,null).status,503);
+ sql("UPDATE "+syn+".control SET mode='fixture'");
+ assert.equal(syncPull(next.access,null).status,403);
+ sql("INSERT INTO "+syn+".consent(subject_id,device_id,category,allowed) VALUES("+quote(A.id)+",'http-fixture','memory',true)");
+ const initial=syncPull(next.access,null);assert.equal(initial.status,200);assert.deepEqual(initial.data.items,[]);
+ const value={fixture:'synthetic-alpha'},digest=hash(JSON.stringify(value).replace(':',': '));
+ const record={version:1,product:'evoai',userId:A.id,eventId:gen(),owner:'robot',category:'memory',recordId:'fixture-record',digest,deleted:false,value,deviceId:'http-fixture',baseRevision:0};
+ assert.equal(syncPush(next.access,[{...record,userId:B.id}]).status,400);
+ assert.equal(syncPush(next.access,[{...record,value:{secret:'not-a-fixture'}}]).status,400);
+ const one=syncPush(next.access,[record]);assert.equal(one.status,200);assert.deepEqual(syncPush(next.access,[record]),one);
+ assert.equal(syncPush(next.access,[{...record,value:{fixture:'synthetic-beta'},digest:hash('{"fixture": "synthetic-beta"}')}]).status,409);
+ const page=syncPull(next.access,initial.data.cursor);assert.equal(page.status,200);assert.equal(page.data.items.length,1);assert.equal(page.data.items[0].owner,'robot');assert.deepEqual(page.data.items[0].value,value);
+ // Atomic batch failure: valid first record then stale conflict leaves no new content.
+ const r2={...record,eventId:gen(),owner:'waifu',recordId:'other'};
+ assert.equal(syncPush(next.access,[r2,{...record,eventId:gen()}]).status,409);
+ assert.equal(syncPull(next.access,page.data.cursor).data.items.length,0);
+ const del={...record,eventId:gen(),baseRevision:one.data.items[0].revision,digest:hash('null'),deleted:true,value:null};
+ const removed=syncPush(next.access,[del]);assert.equal(removed.status,200);const tomb=syncPull(next.access,page.data.cursor);assert.equal(tomb.data.items[0].deleted,true);assert.equal(tomb.data.items[0].value,null);
+ assert.equal(sql("SELECT count(*) FROM "+syn+".records WHERE subject_id="+quote(A.id)+" AND value IS NOT NULL"),'0');
+ sql("UPDATE "+syn+".consent SET allowed=false WHERE subject_id="+quote(A.id)+" AND device_id='http-fixture'");
+ assert.equal(syncPull(next.access,tomb.data.cursor).status,403);assert.equal(syncPush(next.access,[del]).status,403);
+ sql("UPDATE "+syn+".consent SET allowed=true WHERE subject_id="+quote(A.id)+" AND device_id='http-fixture'");
+ assert.equal(syncPull(next.access,tomb.data.cursor).status,409,'old cursor after consent change must not revive');
+ assert.equal(syncPull(next.access,null).data.items[0].value,null);
+ console.log('SYNC_SYNTHETIC_PROJECTION_CAS_CONSENT_TOMBSTONE_PASS');
  const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
  console.log('REAL_HTTP_PARAMETERIZED_PRIVATE_GATEWAY_ROLE_PASS');
