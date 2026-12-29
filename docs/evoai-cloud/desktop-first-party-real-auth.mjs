@@ -24,11 +24,12 @@ sql("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,act
 async function authority(browser){const verified=await request('/user',{token:browser});status(verified,[200],'actual browser bearer verification');const c=claims(browser);
  assert.equal(verified.body.id,c.sub);assert.ok(uidRe.test(c.sub)&&uidRe.test(c.session_id));assert.equal(c.role,'authenticated');assert.equal(c.client_id,undefined);
  return {bearer:browser,session:c.session_id,subject:c.sub,aal:c.aal};}
+const oldA=await authority(A.browser);
 const en=await request('/factors',{method:'POST',token:A.browser,body:{factor_type:'totp',friendly_name:'Synthetic factor'}});status(en,[200,201],'MFA enrollment');const fid=en.body.id;assert.ok(uidRe.test(fid));
 const ch=await request('/factors/'+fid+'/challenge',{method:'POST',token:A.browser,body:{}});status(ch,[200],'MFA challenge');
 const ve=await request('/factors/'+fid+'/verify',{method:'POST',token:A.browser,body:{challenge_id:ch.body.id,code:totp(en.body.totp.secret)}});status(ve,[200],'MFA verify');const upgraded=ve.body.access_token;assert.equal(claims(upgraded).aal,'aal2');
-const upstreamA=await authority(upgraded),upstreamB=await authority(B.browser),oldA=await authority(A.browser);
-function grant(upstream,code,v,uri){return sql("SELECT "+ns+".issue_grant("+h(code)+","+[upstream.subject,upstream.session,client,uri,challenge(v)].map(quote).join(',')+",statement_timestamp()+interval '60 seconds')");}
+const upstreamA=await authority(upgraded),upstreamB=await authority(B.browser);
+function grant(upstream,code,v,uri){return sql("SELECT "+ns+".issue_grant("+h(code)+","+[upstream.subject,upstream.session,client,upstream.aal,uri,challenge(v)].map(quote).join(',')+",statement_timestamp()+interval '60 seconds')");}
 const code=gen(),verifier=gen(),state=gen(),uri='http://127.0.0.1:49157/callback',appId=randomUUID(),access=gen(),refresh=gen();
 assert.equal(grant(oldA,gen(),gen(),uri),'f','AAL1 browser must be denied after verified MFA');assert.equal(grant(upstreamB,gen(),gen(),uri),'f');assert.equal(grant(upstreamA,code,verifier,uri),'t');
 const redirect=new URL(uri);redirect.searchParams.set('code',code);redirect.searchParams.set('state',state);assert.deepEqual([...redirect.searchParams.keys()],['code','state']);assert.ok(!redirect.toString().includes(upstreamA.bearer));

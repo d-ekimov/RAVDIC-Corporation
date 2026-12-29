@@ -51,16 +51,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  );
 $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.issue_grant(
- p_hash bytea,p_subject uuid,p_session uuid,p_client uuid,p_redirect text,p_challenge text,p_expires timestamptz
+ p_hash bytea,p_subject uuid,p_session uuid,p_client uuid,p_claim_aal text,p_redirect text,p_challenge text,p_expires timestamptz
 ) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 BEGIN
  IF octet_length(p_hash) IS DISTINCT FROM 32 OR NOT coalesce(ravdic_desktop_grant_private.valid_redirect(p_redirect),false)
-  OR coalesce(p_challenge,'') !~ '^[A-Za-z0-9_-]{43}$'
+  OR coalesce(p_claim_aal,'') NOT IN('aal1','aal2') OR coalesce(p_challenge,'') !~ '^[A-Za-z0-9_-]{43}$'
   OR p_expires IS NULL OR p_expires<=statement_timestamp() OR p_expires>statement_timestamp()+interval '2 minutes'
   OR NOT ravdic_desktop_grant_private.authoritative_session(p_subject,p_session,p_client)
  THEN RETURN false;END IF;
  INSERT INTO ravdic_desktop_grant_private.grants(code_hash,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,control_generation,redirect_uri,challenge,expires_at)
- SELECT p_hash,p_subject,p_session,p_client,s.aal::text,p.updated_at,cfg.generation,p_redirect,p_challenge,p_expires FROM auth.sessions s JOIN public.ravdic_user_products p ON p.user_id=s.user_id AND p.product_key='evoai' JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id IS NULL AND s.aal::text IN('aal1','aal2') ON CONFLICT DO NOTHING;
+ SELECT p_hash,p_subject,p_session,p_client,s.aal::text,p.updated_at,cfg.generation,p_redirect,p_challenge,p_expires FROM auth.sessions s JOIN public.ravdic_user_products p ON p.user_id=s.user_id AND p.product_key='evoai' JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id IS NULL AND s.aal::text=p_claim_aal ON CONFLICT DO NOTHING;
  RETURN FOUND;
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.consume_grant(p_code text,p_verifier text,p_redirect text,p_client uuid)
