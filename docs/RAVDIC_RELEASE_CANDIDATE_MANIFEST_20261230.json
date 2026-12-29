@@ -51,10 +51,17 @@
       "limitBytes": 10485760,
       "flutterAndSqlRun": 52623236942,
       "storageApiRun": 52623945246,
-      "storageApiStatus": "pending",
+      "storageApiStatus": "successful_disposable",
       "productionPrivateBucketLimit": 2097152,
-      "productionConfigUpdate": "pending_supported_storage_api_or_dashboard"
-    }
+      "productionConfigUpdate": "pending_supported_storage_api_or_dashboard",
+      "actualStorageTest": {
+        "atLimit": 200,
+        "aboveLimit": 400,
+        "publicRead": 400,
+        "unchangedPublicBucket": true
+      }
+    },
+    "latestTestedCandidate": "e5ab0cde1d167cf2620be28d3cc5d5090edc4568"
   },
   "production": {
     "metadataOnly": true,
