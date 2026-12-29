@@ -39,7 +39,7 @@ DECLARE x record;BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
  IF EXISTS(SELECT 1 FROM ravdic_evoai_telegram_private.links l WHERE l.subject_id=x.subject_id AND l.revoked_at IS NULL) THEN RETURN jsonb_build_object('status',409);END IF;
- UPDATE ravdic_evoai_telegram_private.attempts a SET state='cancelled' WHERE a.subject_id=x.subject_id AND a.state IN('pending','ready');
+ UPDATE ravdic_evoai_telegram_private.attempts a SET state='cancelled',telegram_id=NULL WHERE a.subject_id=x.subject_id AND a.state IN('pending','ready');
  INSERT INTO ravdic_evoai_telegram_private.attempts(attempt,subject_id,app_session_id,link_hash,code_mac,state,expires_at) VALUES(p_attempt,x.subject_id,x.session_id,p_link_hash,p_code_mac,'pending',p_expires);
  RETURN jsonb_build_object('status',200,'data',jsonb_build_object('userId',x.subject_id,'attempt',p_attempt,'expires',floor(extract(epoch FROM p_expires)*1000)::bigint,'state','pending'));
 END $f$;
@@ -48,7 +48,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE a ravdic_evoai_telegram_private.attempts%ROWTYPE;BEGIN
  IF NOT ravdic_evoai_telegram_private.fixture_enabled() OR octet_length(p_link_hash) IS DISTINCT FROM 32 OR octet_length(p_code_mac) IS DISTINCT FROM 32 OR coalesce(p_telegram_id,'')!~'^[1-9][0-9]{0,15}$' THEN RETURN false;END IF;
  SELECT * INTO a FROM ravdic_evoai_telegram_private.attempts x WHERE x.link_hash=p_link_hash AND x.state='pending' AND x.expires_at>statement_timestamp() FOR UPDATE;
- IF NOT FOUND THEN RETURN false;END IF;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.app_sessions z WHERE z.id=a.app_session_id AND z.subject_id=a.subject_id AND z.device_id IS NOT NULL AND ravdic_desktop_grant_private.app_session_live(z)) THEN RETURN false;END IF;
  IF a.code_mac<>p_code_mac THEN
   UPDATE ravdic_evoai_telegram_private.attempts x SET failures=failures+1,state=CASE WHEN failures+1>=5 THEN 'cancelled' ELSE 'pending' END WHERE x.attempt=a.attempt;RETURN false;
  END IF;
@@ -96,7 +96,7 @@ CREATE FUNCTION ravdic_evoai_telegram_private.cancel_link(p_access text,p_attemp
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE x record;BEGIN
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND OR NOT ravdic_evoai_telegram_private.fixture_enabled() THEN RETURN false;END IF;
- UPDATE ravdic_evoai_telegram_private.attempts a SET state='cancelled' WHERE a.attempt=p_attempt AND a.subject_id=x.subject_id AND a.app_session_id=x.session_id AND a.state IN('pending','ready','cancelled');
+ UPDATE ravdic_evoai_telegram_private.attempts a SET state='cancelled',telegram_id=NULL WHERE a.attempt=p_attempt AND a.subject_id=x.subject_id AND a.app_session_id=x.session_id AND a.state IN('pending','ready','cancelled');
  RETURN FOUND;
 END $f$;
 CREATE FUNCTION ravdic_evoai_telegram_private.unlink(p_access text) RETURNS boolean
@@ -105,9 +105,20 @@ DECLARE x record;BEGIN
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND OR NOT ravdic_evoai_telegram_private.fixture_enabled() THEN RETURN false;END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN false;END IF;
- UPDATE ravdic_evoai_telegram_private.links l SET revoked_at=coalesce(l.revoked_at,statement_timestamp()) WHERE l.subject_id=x.subject_id;
- UPDATE ravdic_evoai_telegram_private.attempts a SET state='cancelled' WHERE a.subject_id=x.subject_id AND a.state IN('pending','ready','linked');
+ DELETE FROM ravdic_evoai_telegram_private.links l WHERE l.subject_id=x.subject_id;
+ UPDATE ravdic_evoai_telegram_private.attempts a SET state='cancelled',telegram_id=NULL WHERE a.subject_id=x.subject_id AND a.state IN('pending','ready','linked');
  RETURN true;
+END $f$;
+CREATE FUNCTION ravdic_evoai_telegram_private.bot_attempt_fixture(p_link_hash bytea) RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT a.attempt FROM ravdic_evoai_telegram_private.attempts a JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=a.app_session_id AND z.subject_id=a.subject_id
+ WHERE ravdic_evoai_telegram_private.fixture_enabled() AND octet_length(p_link_hash)=32 AND a.link_hash=p_link_hash AND a.state='pending' AND a.expires_at>statement_timestamp() AND z.device_id IS NOT NULL AND ravdic_desktop_grant_private.app_session_live(z);
+$f$;
+CREATE FUNCTION ravdic_evoai_telegram_private.prune_attempts(p_limit integer) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE n bigint;BEGIN
+ IF p_limit IS NULL OR p_limit<1 OR p_limit>1000 THEN RAISE EXCEPTION 'Invalid limit';END IF;
+ DELETE FROM ravdic_evoai_telegram_private.attempts a WHERE a.attempt IN(SELECT x.attempt FROM ravdic_evoai_telegram_private.attempts x WHERE x.expires_at<=statement_timestamp() ORDER BY x.expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
+ GET DIAGNOSTICS n=ROW_COUNT;RETURN n;
 END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_evoai_telegram_private FROM PUBLIC,anon,authenticated,service_role,ravdic_evoai_gateway;
 ROLLBACK;

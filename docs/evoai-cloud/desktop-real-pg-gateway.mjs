@@ -114,13 +114,13 @@ try{
  const confirmT=(a,at,identity)=>JSON.parse(sql("SELECT "+tg+".confirm_link("+[a,at,identity].map(quote).join(',')+")"));
  assert.equal(startT(next.access,attempt,link,six).status,503);
  sql("UPDATE "+tg+".control SET mode='fixture'");
- assert.equal(startT(next.access,attempt,link,six).status,200);assert.equal(stateT(next.access,attempt).data.state,'pending');
+ assert.equal(startT(next.access,attempt,link,six).status,200);assert.equal(stateT(next.access,attempt).data.state,'pending');assert.equal(sql('SELECT '+tg+'.bot_attempt_fixture('+h(link)+')'),attempt);
  assert.equal(bot(link,'000000',attempt,'123456789'),'f');assert.equal(stateT(next.access,attempt).data.state,'pending');
  assert.equal(bot(link,six,attempt,'123456789'),'t');assert.equal(bot(link,six,attempt,'999999999'),'f');assert.equal(stateT(next.access,attempt).data.identity,'Telegram ID 123456789');
  assert.equal(confirmT(next.access,attempt,'Telegram ID 999999999').status,409);assert.equal(confirmT(gen(),attempt,'Telegram ID 123456789').status,401);
  const linked=confirmT(next.access,attempt,'Telegram ID 123456789');assert.equal(linked.status,200);assert.equal(linked.data.state,'linked');assert.deepEqual(confirmT(next.access,attempt,'Telegram ID 123456789'),linked);
  assert.equal(startT(next.access,randomUUID(),gen(),'654321').status,409);
- assert.equal(sql("SELECT "+tg+".unlink("+quote(next.access)+")"),'t');assert.equal(stateT(next.access,attempt).data.state,'cancelled');
+ assert.equal(sql("SELECT "+tg+".unlink("+quote(next.access)+")"),'t');assert.equal(stateT(next.access,attempt).data.state,'cancelled');assert.equal(sql('SELECT count(*) FROM '+tg+'.links WHERE subject_id='+quote(A.id)),'0');assert.equal(sql('SELECT count(*) FROM '+tg+'.attempts WHERE subject_id='+quote(A.id)+' AND telegram_id IS NOT NULL'),'0');
  const a2=randomUUID(),l2=gen();assert.equal(startT(next.access,a2,l2,'654321').status,200);
  for(let i=0;i<5;i++)assert.equal(bot(l2,'000000',a2,'123456789'),'f');assert.equal(stateT(next.access,a2).data.state,'cancelled');assert.equal(bot(l2,'654321',a2,'123456789'),'f');
  assert.equal(sql("SELECT has_function_privilege('ravdic_evoai_gateway','"+tg+".bot_verified_fixture(bytea,bytea,text)','EXECUTE')"),'f');
