@@ -105,6 +105,26 @@ try{
  // Product denied user cannot reach desktop grant; upstream private account remains untouched.
  const bflow=browserCookies(await start(gen(),gen()));assert.equal((await consent(bflow,B.browser)).status,403);
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
+ const tg='ravdic_evoai_telegram_private',secretKey=randomBytes(32);
+ const mac=(attempt,code)=>createHmac('sha256',secretKey).update(attempt+'|'+code).digest('hex');
+ const attempt=randomUUID(),link=gen(),six='123456',m=mac(attempt,six),hx=x=>"decode("+quote(x)+",'hex')";
+ const startT=(a,at,ln,code)=>JSON.parse(sql("SELECT "+tg+".start_link("+[a,at].map(quote).join(',')+","+h(ln)+","+hx(mac(at,code))+",statement_timestamp()+interval '4 minutes')"));
+ const bot=(ln,code,at,tgid)=>sql("SELECT "+tg+".bot_verified_fixture("+h(ln)+","+hx(mac(at,code))+","+quote(tgid)+")");
+ const stateT=(a,at)=>JSON.parse(sql("SELECT "+tg+".link_status("+[a,at].map(quote).join(',')+")"));
+ const confirmT=(a,at,identity)=>JSON.parse(sql("SELECT "+tg+".confirm_link("+[a,at,identity].map(quote).join(',')+")"));
+ assert.equal(startT(next.access,attempt,link,six).status,503);
+ sql("UPDATE "+tg+".control SET mode='fixture'");
+ assert.equal(startT(next.access,attempt,link,six).status,200);assert.equal(stateT(next.access,attempt).data.state,'pending');
+ assert.equal(bot(link,'000000',attempt,'123456789'),'f');assert.equal(stateT(next.access,attempt).data.state,'pending');
+ assert.equal(bot(link,six,attempt,'123456789'),'t');assert.equal(bot(link,six,attempt,'999999999'),'f');assert.equal(stateT(next.access,attempt).data.identity,'Telegram ID 123456789');
+ assert.equal(confirmT(next.access,attempt,'Telegram ID 999999999').status,409);assert.equal(confirmT(gen(),attempt,'Telegram ID 123456789').status,401);
+ const linked=confirmT(next.access,attempt,'Telegram ID 123456789');assert.equal(linked.status,200);assert.equal(linked.data.state,'linked');assert.deepEqual(confirmT(next.access,attempt,'Telegram ID 123456789'),linked);
+ assert.equal(startT(next.access,randomUUID(),gen(),'654321').status,409);
+ assert.equal(sql("SELECT "+tg+".unlink("+quote(next.access)+")"),'t');assert.equal(stateT(next.access,attempt).data.state,'cancelled');
+ const a2=randomUUID(),l2=gen();assert.equal(startT(next.access,a2,l2,'654321').status,200);
+ for(let i=0;i<5;i++)assert.equal(bot(l2,'000000',a2,'123456789'),'f');assert.equal(stateT(next.access,a2).data.state,'cancelled');assert.equal(bot(l2,'654321',a2,'123456789'),'f');
+ assert.equal(sql("SELECT has_function_privilege('ravdic_evoai_gateway','"+tg+".bot_verified_fixture(bytea,bytea,text)','EXECUTE')"),'f');
+ console.log('TELEGRAM_LINK_FIXTURE_PROOF_CONSENT_REPLAY_AND_UNLINK_PASS');
  const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
  console.log('REAL_HTTP_PARAMETERIZED_PRIVATE_GATEWAY_ROLE_PASS');
