@@ -1,0 +1,36 @@
+name: EvoAI account independent preflight (no deployment)
+on:
+  push:
+    branches: ['work/evoai-cloud-001-independent-preflight-20261230']
+permissions:
+  contents: read
+jobs:
+  sql-review:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: evoai_account_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d evoai_account_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          dir=docs/evoai-cloud
+          psql -h 127.0.0.1 -U postgres -d evoai_account_fixture -v ON_ERROR_STOP=1 -f "$dir/account-probe-base-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d evoai_account_fixture -At -c "SELECT md5(pg_get_functiondef('public.ravdic_has_product_access(text)'::regprocedure))" > /tmp/evoai-fixture-hash
+          node - <<'JS'
+          const fs=require('node:fs'),d='docs/evoai-cloud/';let s=fs.readFileSync(d+'account-probe-review.sql','utf8'),h=fs.readFileSync('/tmp/evoai-fixture-hash','utf8').trim(),actual='18615e2aba45c5abb1cf2366c6dd4889';
+          if(!/^[a-f0-9]{32}$/.test(h)||s.split(actual).length!==2||!s.endsWith('ROLLBACK;\n')||s.match(/^ *ROLLBACK;/gm).length!==1)throw Error('fixture guard');
+          s=s.replace(actual,h);fs.writeFileSync(d+'account-probe-rollback-fixture.sql',s);fs.writeFileSync(d+'account-probe-install-fixture.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql -h 127.0.0.1 -U postgres -d evoai_account_fixture -v ON_ERROR_STOP=1 -f "$dir/account-probe-rollback-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d evoai_account_fixture -v ON_ERROR_STOP=1 -f "$dir/account-probe-test.sql"

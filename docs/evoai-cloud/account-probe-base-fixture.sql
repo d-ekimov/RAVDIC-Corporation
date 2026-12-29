@@ -1,0 +1,21 @@
+\set ON_ERROR_STOP on
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $f$ SELECT coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $f$;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT nullif(auth.jwt()->>'sub','')::uuid $f$;
+CREATE TABLE auth.users(id uuid PRIMARY KEY,deleted_at timestamptz,is_anonymous boolean NOT NULL DEFAULT false,email_confirmed_at timestamptz,phone_confirmed_at timestamptz,banned_until timestamptz);
+CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,oauth_client_id uuid,aal text NOT NULL,not_after timestamptz);
+CREATE TABLE auth.mfa_factors(user_id uuid NOT NULL,status text NOT NULL);
+CREATE TABLE public.ravdic_products(product_key text PRIMARY KEY);
+INSERT INTO public.ravdic_products VALUES('evoai');
+CREATE TABLE public.ravdic_profiles(user_id uuid PRIMARY KEY,display_name text,username text,language text,timezone text,avatar_url text,mobile_avatar_path text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
+CREATE TABLE public.fixture_product_access(user_id uuid,product_key text,allowed boolean,PRIMARY KEY(user_id,product_key));
+CREATE FUNCTION public.ravdic_has_product_access(p_product_key text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$ SELECT EXISTS(SELECT 1 FROM public.fixture_product_access WHERE user_id=auth.uid() AND product_key=p_product_key AND allowed) $f$;
+REVOKE ALL ON FUNCTION public.ravdic_has_product_access(text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.ravdic_has_product_access(text) TO authenticated;
+INSERT INTO auth.users(id,email_confirmed_at) VALUES('11111111-1111-4111-8111-111111111111',now()),('22222222-2222-4222-8222-222222222222',now());
+INSERT INTO auth.sessions VALUES('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','11111111-1111-4111-8111-111111111111',NULL,'aal1',NULL),('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','22222222-2222-4222-8222-222222222222',NULL,'aal1',NULL);
+INSERT INTO public.ravdic_profiles(user_id,display_name,avatar_url) VALUES('11111111-1111-4111-8111-111111111111','Synthetic A','https://fixture.invalid/a'),('22222222-2222-4222-8222-222222222222','Synthetic B',NULL);
+INSERT INTO public.fixture_product_access VALUES('11111111-1111-4111-8111-111111111111','evoai',true),('22222222-2222-4222-8222-222222222222','evoai',false);
