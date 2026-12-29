@@ -1,0 +1,54 @@
+name: EvoAI server-side first-party PKCE flow
+on:
+  push:
+    branches: ['work/evoai-cloud-041-first-party-server-pkce-20261230']
+permissions:
+  contents: read
+jobs:
+  oauth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-native"
+          cd "$RUNNER_TEMP/ravdic-local-native"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-native-init.log" 2>&1
+          if [ ! -f supabase/config.toml ]; then npx --yes supabase@3.8.0 config convert --to toml >/dev/null; fi
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path('supabase/config.toml');s=p.read_text()
+          section='[auth.oauth_server]\nenabled = true\nauthorization_url_path = "/oauth/consent"\nallow_dynamic_registration = false\n\n'
+          pattern=r'(?ms)^\[auth\.oauth_server\]\s*\n.*?(?=^\[|\Z)'
+          if re.search(pattern,s): s=re.sub(pattern,lambda _:section,s,count=1)
+          else: s+='\n'+section
+          totp='[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true\n\n'
+          pat=r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)'
+          if re.search(pat,s): s=re.sub(pat,lambda _:totp,s,count=1)
+          else: s+='\n'+totp
+          s=re.sub(r'(?m)^additional_redirect_urls\s*=.*
+          PY
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-native-start.log" 2>&1 || { tail -30 "$RUNNER_TEMP/ravdic-native-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-native.env"
+,'additional_redirect_urls = ["http://127.0.0.1:3000/evoai/auth/callback"]',s,count=1)
+          p.write_text(s)
+          PY
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-native-start.log" 2>&1 || { tail -30 "$RUNNER_TEMP/ravdic-native-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-native.env"
+      - name: Verify actual server-side PKCE, MFA and renewal
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-native.env"
+          set +a
+          node services/evoai-gateway/src/upstream-first-party-test.mjs
+      - if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-native" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-native.env"
