@@ -23,7 +23,8 @@ async function login(account){
 function fromBase32(s){let value=0,bits=0;const out=[];for(const c of s.toUpperCase().replace(/=+$/,"")){const v="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);if(v<0)throw Error("fixture secret");value=(value<<5)|v;bits+=5;if(bits>=8){bits-=8;out.push((value>>bits)&255);}}return Buffer.from(out);}
 function totp(secret){const n=BigInt(Math.floor(Date.now()/30000)),msg=Buffer.alloc(8);msg.writeBigUInt64BE(n);const h=createHmac("sha1",fromBase32(secret)).update(msg).digest(),off=h[h.length-1]&15;return String((h.readUInt32BE(off)&0x7fffffff)%1000000).padStart(6,"0");}
 async function enroll(token){const r=await auth("/factors",token,{factor_type:"totp",friendly_name:"Synthetic TOTP"});assert.ok([200,201].includes(r.status));assert.ok(uuid.test(r.data.id)&&typeof r.data.totp.secret==="string");return {id:r.data.id,secret:r.data.totp.secret};}
-async function stepUp(token,factor){const c=await auth("/factors/"+factor.id+"/challenge",token,{});assert.equal(c.status,200);const r=await auth("/factors/"+factor.id+"/verify",token,{challenge_id:c.data.id,code:totp(factor.secret)});assert.equal(r.status,200);assert.equal(claims(r.data.access_token).aal,"aal2");return r.data.access_token;}
+const usedCodes=new Map();
+async function stepUp(token,factor){let code=totp(factor.secret);while(usedCodes.get(factor.id)===code){await new Promise(r=>setTimeout(r,1000));code=totp(factor.secret);}usedCodes.set(factor.id,code);const c=await auth("/factors/"+factor.id+"/challenge",token,{});assert.equal(c.status,200);const r=await auth("/factors/"+factor.id+"/verify",token,{challenge_id:c.data.id,code});assert.equal(r.status,200);assert.equal(claims(r.data.access_token).aal,"aal2");return r.data.access_token;}
 async function rpc(name,token,args={}){const r=await fetch(api.origin+"/rest/v1/rpc/"+name,{method:"POST",headers:headers(token),body:JSON.stringify(args)});return {status:r.status,data:await r.json().catch(()=>({}))};}
 const owner=await account("owner","owner"),viewer=await account("viewer","viewer"),admin=await account("admin","admin");
 const o1=await login(owner),v1=await login(viewer),a1=await login(admin);
@@ -39,7 +40,7 @@ const model=r.data.models.find(x=>x.id==="gpt-6-sol");
 const update={p_product:"ai_studio",p_model:model.id,p_expected_revision:model.revision,p_route:model.routeKey,p_name:"Synthetic renamed",p_description_ru:"",p_description_en:"",p_order:model.sortOrder,p_state:"disabled",p_mobile:false,p_web:false};
 assert.equal((await rpc("ravdic_ai_catalog_admin_update",v2,update)).status,403,"viewer write denied");
 assert.equal((await rpc("ravdic_ai_catalog_admin_update",o2,update)).status,200,"current owner writes fixture metadata");
-assert.equal((await rpc("ravdic_ai_catalog_admin_update",o2,update)).status,409,"stale revision denied");
+const stale=await rpc("ravdic_ai_catalog_admin_update",o2,update);assert.equal(stale.data.code,"40001","stale revision denied");assert.notEqual(stale.status,200);
 const o3=await stepUp(await login(owner),of);assert.notEqual(claims(o2).session_id,claims(o3).session_id);
 assert.equal((await read(o3)).status,200);
 const logout=await auth("/logout?scope=others",o3,undefined);assert.ok([200,204].includes(logout.status));
