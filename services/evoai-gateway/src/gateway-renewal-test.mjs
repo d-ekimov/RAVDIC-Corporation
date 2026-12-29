@@ -9,6 +9,7 @@ if(api.protocol!=='http:'||!['127.0.0.1','localhost'].includes(api.hostname)||ap
 const anon=process.env.ANON_KEY,service=process.env.SERVICE_ROLE_KEY;assert.ok(anon&&service);
 const auth=api.origin+'/auth/v1',transport=createUpstreamFirstParty({authBase:auth,publicKey:anon,callbackUrl:'http://127.0.0.1:3000/evoai/auth/callback',localFixture:true});
 const pool=new pg.Pool({connectionString:db.toString(),max:4});
+let gatewayPool;
 const ns='ravdic_desktop_grant_private',gen=()=>randomBytes(32).toString('base64url'),authorityKey=randomUUID(),email='runtime-'+randomUUID()+'@example.test',password='Fixture-'+gen();
 async function post(path,body,key=anon,bearer=key){const r=await fetch(auth+path,{method:'POST',headers:{apikey:key,authorization:'Bearer '+bearer,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error'});assert.ok(r.ok,'local Auth status='+r.status);return r.json();}
 function b32(s){let value=0,bits=0;const out=[];for(const c of s.toUpperCase().replace(/=+$/,'')){const n='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);if(n<0)throw Error('fixture TOTP');value=(value<<5)|n;bits+=5;if(bits>=8){bits-=8;out.push((value>>bits)&255);}}return Buffer.from(out);}
@@ -26,7 +27,9 @@ try{
  const keyring=new Map([['local',randomBytes(32)]]);
  let calls=0;
  const wrapped={verify:transport.verify,refresh:async session=>{calls++;return transport.refresh(session);}};
- const runtime=createPgGatewayRuntime({pool,authorityKey,activeKeyVersion:'local',keyring,accessTtlMs:600000,refreshTtlMs:86400000,upstreamTransport:wrapped});
+ const pwd=gen();await pool.query("CREATE ROLE gateway_runtime_login LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pwd+"'; GRANT ravdic_evoai_gateway TO gateway_runtime_login");
+ const gatewayUrl=new URL(db.toString());gatewayUrl.username='gateway_runtime_login';gatewayUrl.password=pwd;gatewayPool=new pg.Pool({connectionString:gatewayUrl.toString(),max:3});
+ const runtime=createPgGatewayRuntime({pool:gatewayPool,authorityKey,activeKeyVersion:'local',keyring,accessTtlMs:600000,refreshTtlMs:86400000,upstreamTransport:wrapped});
  const v=gen(),uri='http://127.0.0.1:49157/callback',f=await runtime.beginBrowser({redirectUri:uri,state:gen(),challenge:createHash('sha256').update(v).digest('base64url'),method:'site'});
  assert.ok(f);
  assert.ok(await runtime.finishBrowserUpstream({nonce:f.nonce,csrf:gen(),session})===null,'wrong CSRF');
@@ -46,4 +49,4 @@ try{
  assert.equal(await runtime.reapExpiredUpstream(),1);
  const result=await pool.query("SELECT state,ciphertext IS NULL AS wiped FROM "+ns+".upstream_vault WHERE upstream_session_id=$1",[session.proof.session]);assert.deepEqual(result.rows,[{state:'revoked',wiped:true}]);
  console.log('OPAQUE_GATEWAY_SERVER_UPSTREAM_RENEWAL_ACTUAL_AUTH=PASS;ONE_PROVIDER_CALL;REPLAY;PILOT_REVOKE;WIPED;NO_BROWSER_CREDENTIALS');
-}finally{await pool.end();}
+}finally{if(gatewayPool)await gatewayPool.end();await pool.end();}
