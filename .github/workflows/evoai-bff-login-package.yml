@@ -67,6 +67,16 @@ jobs:
           node --check services/evoai-gateway/web/bff-app.mjs
           node services/evoai-gateway/src/server-bff-package-test.mjs
           node services/evoai-gateway/src/provider-bff-http-test.mjs
+      - name: Build actual BFF container and verify disabled startup
+        run: |
+          set -euo pipefail
+          docker build -t evoai-bff-fixture services/evoai-gateway
+          docker run --rm --read-only --entrypoint node evoai-bff-fixture -e "for(const p of ['web/bff-index.html','web/bff-style.css','web/bff-app.mjs','web/bff-assets.mjs'])require('fs').accessSync(p);if(process.getuid()===0)process.exit(1)"
+          docker run -d --name evoai-bff-fixture --network host --read-only --tmpfs /tmp -e EVOAI_GATEWAY_PORT=18787 evoai-bff-fixture
+          trap 'docker rm -f evoai-bff-fixture >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do if curl --fail --silent http://127.0.0.1:18787/healthz >/tmp/evoai-health; then break; fi; sleep 1; done
+          node -e "const v=JSON.parse(require('fs').readFileSync('/tmp/evoai-health','utf8'));if(v.running!==true||v.enabled!==false)process.exit(1)"
+          echo BFF_REAL_CONTAINER_NONROOT_DISABLED_ASSETS_PASS
       - if: always()
         run: |
           cd "$RUNNER_TEMP/ravdic-local-native" || exit 0

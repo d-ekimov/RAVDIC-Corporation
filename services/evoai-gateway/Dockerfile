@@ -9,7 +9,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 COPY --chown=node:node src ./src
-COPY --chown=node:node web/index.html web/style.css web/login-assets.mjs ./web/
+COPY --chown=node:node web/index.html web/style.css web/login-assets.mjs web/bff-index.html web/bff-style.css web/bff-app.mjs web/bff-assets.mjs ./web/
 COPY --from=browser-build --chown=node:node /web/dist/app.js ./web/dist/app.js
 ENV NODE_ENV=production EVOAI_GATEWAY_ENABLED=false EVOAI_GATEWAY_PORT=8787
 USER node
