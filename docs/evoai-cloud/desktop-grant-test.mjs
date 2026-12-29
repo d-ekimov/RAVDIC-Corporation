@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {randomBytes,createHash} from 'node:crypto';
+import {execFile,execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
+const pexec=promisify(execFile),args=['-h','127.0.0.1','-U','postgres','-d','desktop_grant_fixture','-v','ON_ERROR_STOP=1','-At','-c'];
+const read=s=>execFileSync('psql',[...args,s],{encoding:'utf8'}).trim();
+const asyncRead=async s=>(await pexec('psql',[...args,s],{encoding:'utf8'})).stdout.trim();
+const gen=()=>randomBytes(32).toString('base64url'),hash=x=>createHash('sha256').update(x).digest('hex'),challenge=x=>createHash('sha256').update(x).digest('base64url');
+const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',S='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',C='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',D='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const uri='http://127.0.0.1:49152/callback',q=x=>"'"+x.replaceAll("'","''")+"'",ns='ravdic_desktop_grant_private';
+const issue=(code,v,user=A,session=S,client=C,redirect=uri,expiry="statement_timestamp()+interval '60 seconds'")=>read("SELECT "+ns+".issue_grant(decode("+q(hash(code))+",'hex'),"+[user,session,client,redirect,challenge(v)].map(q).join(',')+","+expiry+")");
+const consume=(code,v,redirect=uri,client=C)=>"SELECT subject_id||':'||upstream_session_id FROM "+ns+".consume_grant("+[code,v,redirect,client].map(q).join(',')+")";
+const check=(code,v,redirect,client)=>read(consume(code,v,redirect,client));
+assert.equal(read("SELECT has_schema_privilege('authenticated','"+ns+"','USAGE')"),'f');
+assert.equal(read("SELECT has_function_privilege('authenticated','"+ns+".consume_grant(text,text,text,uuid)','EXECUTE')"),'f');
+for(const u of ['http://127.0.0.1:0/callback','http://127.0.0.1:65536/callback','http://127.0.0.1:80/callback','http://127.0.0.1:049152/callback','http://localhost:49152/callback','http://127.0.0.1:49152/callback?bad=1','http://127.0.0.1:49152/callback#frag','http://127.0.0.1:49152/callback/','https://127.0.0.1:49152/callback','http://127.0.0.1.evil.invalid:49152/callback'])assert.equal(issue(gen(),gen(),A,S,C,u),'f');
+let code=gen(),v=gen();assert.equal(issue(code,v,B,S),'f');assert.equal(issue(code,v,A,S,D),'f');assert.equal(issue(code,v,A,S,C,uri,"statement_timestamp()-interval '1 second'"),'f');assert.equal(issue(code,v,A,S,C,uri,"statement_timestamp()+interval '3 minutes'"),'f');assert.equal(issue(code,v),'t');assert.equal(issue(code,v),'f');
+assert.equal(check(code,gen()),'');assert.equal(check(code,v,'http://127.0.0.1:49153/callback'),'');assert.equal(check(code,v,uri,D),'');
+const results=await Promise.all(Array.from({length:10},()=>asyncRead(consume(code,v))));
+assert.equal(results.filter(x=>x===A+':'+S).length,1);assert.equal(results.filter(x=>x==='').length,9);assert.equal(check(code,v),'');
+for(let i=0;i<20;i++){const c=gen(),p=gen();assert.equal(issue(c,p),'t');assert.equal(check(c,p),A+':'+S);assert.equal(check(c,p),'');}
+code=gen();v=gen();assert.equal(issue(code,v),'t');read("INSERT INTO auth.mfa_factors VALUES('"+A+"','verified')");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');read("UPDATE auth.sessions SET aal='aal2' WHERE id='"+S+"'");assert.equal(check(code,v),A+':'+S);
+code=gen();v=gen();assert.equal(issue(code,v),'t');read("DELETE FROM auth.sessions WHERE id='"+S+"'");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
+console.log('DESKTOP_ONE_TIME_GRANT_ATOMIC_BOUNDARY_PASS');

@@ -1,0 +1,35 @@
+name: Disposable desktop authorization-code boundary
+on:
+  push:
+    branches: ['work/evoai-cloud-005-desktop-code-boundary-20261230']
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: desktop_grant_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d desktop_grant_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          dir=docs/evoai-cloud
+          psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -v ON_ERROR_STOP=1 -f "$dir/desktop-grant-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -v ON_ERROR_STOP=1 -f "$dir/desktop-grant-review.sql"
+          test "$(psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -At -c "SELECT to_regnamespace('ravdic_desktop_grant_private') IS NULL;")" = t
+          node - <<'JS'
+          const fs=require('node:fs');let s=fs.readFileSync('docs/evoai-cloud/desktop-grant-review.sql','utf8');if(s.match(/^ROLLBACK;/gm).length!==1||!s.endsWith('ROLLBACK;\n'))throw Error('fixture guard');fs.writeFileSync('/tmp/desktop-grant-local.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -v ON_ERROR_STOP=1 -f /tmp/desktop-grant-local.sql
+          node "$dir/desktop-grant-test.mjs"
