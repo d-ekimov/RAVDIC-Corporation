@@ -25,8 +25,8 @@ sql("UPDATE "+ns+".control SET mode='pilot',authority_key="+quote(client));
 sql("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES("+quote(A.id)+",'Fixture A'),("+quote(B.id)+",'Fixture B')");
 sql("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES("+quote(A.id)+",'free',true,statement_timestamp()-interval '1 second')");
 async function authority(browser){const verified=await request('/user',{token:browser});status(verified,[200],'actual browser bearer verification');const c=claims(browser);
- assert.equal(verified.body.id,c.sub);assert.ok(uidRe.test(c.sub)&&uidRe.test(c.session_id));assert.equal(c.role,'authenticated');assert.equal(c.client_id,undefined);
- return {bearer:browser,session:c.session_id,subject:c.sub,aal:c.aal};}
+ assert.equal(verified.body.id,c.sub);assert.ok(uidRe.test(c.sub)&&uidRe.test(c.session_id));assert.equal(c.role,'authenticated');assert.equal(c.client_id,undefined);assert.ok(Number.isSafeInteger(c.exp)&&c.exp>Date.now()/1000);
+ return {bearer:browser,session:c.session_id,subject:c.sub,aal:c.aal,exp:c.exp};}
 const oldA=await authority(A.browser);
 const en=await request('/factors',{method:'POST',token:A.browser,body:{factor_type:'totp',friendly_name:'Synthetic factor'}});status(en,[200,201],'MFA enrollment');const fid=en.body.id;assert.ok(uidRe.test(fid));
 const ch=await request('/factors/'+fid+'/challenge',{method:'POST',token:A.browser,body:{}});status(ch,[200],'MFA challenge');
@@ -82,7 +82,7 @@ const srv=createServer(async(req,res)=>{try{
   let length=0,parts=[];for await(const chunk of req){length+=chunk.length;if(length>4096)return send(res,400);parts.push(chunk);}let b;try{b=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{return send(res,400);}
   if(!b||Object.getPrototypeOf(b)!==Object.prototype||Object.keys(b).length!==2||!['approve','deny'].includes(b.decision)||!tokenRe.test(b.csrf)||b.csrf!==c[names[1]])return send(res,403);
   const proof=await authority(m[1]),code=gen();
-  const x=asJson(sql("SELECT "+ns+".finish_browser("+[c[names[0]],b.csrf,client,proof.subject,proof.session,proof.aal].map(quote).join(',')+","+h(code)+","+(b.decision==='approve')+")"));
+  const x=asJson(sql("SELECT "+ns+".finish_browser("+[c[names[0]],b.csrf,client,proof.subject,proof.session,proof.aal].map(quote).join(',')+",to_timestamp("+proof.exp+"),"+h(code)+","+(b.decision==='approve')+")"));
   if(!x||x.state!=='authorized')return send(res,403);
   const cb=new URL(x.redirectUri);cb.searchParams.set('code',code);cb.searchParams.set('state',x.callbackState);
   return send(res,302,{location:cb.toString(),'set-cookie':names.map(k=>k+'='+expiredCookie)});
@@ -105,7 +105,7 @@ try{
  let accepted=await consent(flow,upgraded);assert.equal(accepted.status,302);let cb=new URL(accepted.location);assert.equal(cb.origin+cb.pathname,uri);assert.equal(cb.searchParams.get('state'),state);assert.deepEqual([...cb.searchParams.keys()],['code','state']);assert.ok(!accepted.location.includes(upgraded));assert.equal((await consent(flow,upgraded)).status,403);
  const code=cb.searchParams.get('code'),ik=gen(),exchangeBody={clientId:'evoai-desktop',code,verifier:v,redirectUri:uri};
  assert.equal((await local('POST','/v1/auth/exchange',{...exchangeBody,verifier:gen()})).status,401);
- let result=await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik});assert.equal(result.status,200);assert.equal(result.data.version,1);const creds=result.data.data;assert.equal(creds.userId,A.id);
+ let result=await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik});assert.equal(result.status,200);assert.equal(result.data.version,1);const creds=result.data.data;assert.equal(creds.userId,A.id);assert.ok(creds.refreshExpires<=claims(upgraded).exp*1000,'desktop session must not outlive verified authority');
  assert.deepEqual((await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik})).data,result.data);
  assert.equal((await local('POST','/v1/auth/exchange',{...exchangeBody,verifier:gen()},{'idempotency-key':ik})).status,409);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,503,'profile before device registration fails closed');
@@ -115,7 +115,7 @@ try{
  assert.equal((await local('PATCH','/v1/profile',{displayName:'Stale',revision:profile.data.data.revision},authHeader(creds.access))).status,409);
  const list=await local('GET','/v1/devices',undefined,authHeader(creds.access));assert.equal(list.status,200);assert.equal(list.data.data.items.length,1);
  const name=await local('PATCH','/v1/devices',{deviceId:'http-fixture',name:'New name'},authHeader(creds.access));assert.equal(name.status,200);assert.equal(name.data.data.name,'New name');
- const rk=gen(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
+ const rk=gen(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.equal(next.refreshExpires,creds.refreshExpires);assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,401);assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,200);
  assert.equal((await local('POST','/v1/devices/revoke',{deviceId:'foreign'},authHeader(next.access))).status,403);
  // Product denied user cannot reach desktop grant; upstream private account remains untouched.
@@ -123,5 +123,5 @@ try{
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
  const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
- console.log('REAL_HTTP_ACCOUNT_MUTATION_IDEMPOTENCY_PASS');
+ console.log('REAL_HTTP_ACCOUNT_VERIFIED_AUTHORITY_EXPIRY_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));}

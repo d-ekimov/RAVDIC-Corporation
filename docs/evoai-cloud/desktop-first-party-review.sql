@@ -27,8 +27,9 @@ CREATE TABLE ravdic_desktop_grant_private.grants (
   redirect_uri text NOT NULL CHECK(redirect_uri ~ '^http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/callback$'),
   challenge text NOT NULL CHECK(challenge ~ '^[A-Za-z0-9_-]{43}$'),
   expires_at timestamptz NOT NULL,
+  authority_until timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  CHECK(expires_at > created_at AND expires_at <= created_at+interval '2 minutes')
+  CHECK(expires_at > created_at AND expires_at <= created_at+interval '2 minutes' AND expires_at<=authority_until)
 );
 ALTER TABLE ravdic_desktop_grant_private.grants ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
@@ -51,20 +52,21 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  );
 $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.issue_grant(
- p_hash bytea,p_subject uuid,p_session uuid,p_client uuid,p_claim_aal text,p_redirect text,p_challenge text,p_expires timestamptz
+ p_hash bytea,p_subject uuid,p_session uuid,p_client uuid,p_claim_aal text,p_claim_expires timestamptz,p_redirect text,p_challenge text,p_expires timestamptz
 ) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 BEGIN
  IF octet_length(p_hash) IS DISTINCT FROM 32 OR NOT coalesce(ravdic_desktop_grant_private.valid_redirect(p_redirect),false)
   OR coalesce(p_claim_aal,'') NOT IN('aal1','aal2') OR coalesce(p_challenge,'') !~ '^[A-Za-z0-9_-]{43}$'
-  OR p_expires IS NULL OR p_expires<=statement_timestamp() OR p_expires>statement_timestamp()+interval '2 minutes'
+  OR p_claim_expires IS NULL OR p_claim_expires<=statement_timestamp()+interval '5 seconds' OR p_claim_expires>statement_timestamp()+interval '24 hours'
+  OR p_expires IS NULL OR p_expires<=statement_timestamp() OR p_expires>statement_timestamp()+interval '2 minutes' OR p_expires>p_claim_expires
   OR NOT ravdic_desktop_grant_private.authoritative_session(p_subject,p_session,p_client)
  THEN RETURN false;END IF;
- INSERT INTO ravdic_desktop_grant_private.grants(code_hash,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,control_generation,redirect_uri,challenge,expires_at)
- SELECT p_hash,p_subject,p_session,p_client,s.aal::text,p.updated_at,cfg.generation,p_redirect,p_challenge,p_expires FROM auth.sessions s JOIN public.ravdic_user_products p ON p.user_id=s.user_id AND p.product_key='evoai' JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id IS NULL AND s.aal::text=p_claim_aal ON CONFLICT DO NOTHING;
+ INSERT INTO ravdic_desktop_grant_private.grants(code_hash,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,control_generation,redirect_uri,challenge,expires_at,authority_until)
+ SELECT p_hash,p_subject,p_session,p_client,s.aal::text,p.updated_at,cfg.generation,p_redirect,p_challenge,p_expires,p_claim_expires FROM auth.sessions s JOIN public.ravdic_user_products p ON p.user_id=s.user_id AND p.product_key='evoai' JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id IS NULL AND s.aal::text=p_claim_aal ON CONFLICT DO NOTHING;
  RETURN FOUND;
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.consume_grant(p_code text,p_verifier text,p_redirect text,p_client uuid)
- RETURNS TABLE(subject_id uuid,upstream_session_id uuid) LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+ RETURNS TABLE(subject_id uuid,upstream_session_id uuid,authority_until timestamptz) LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 BEGIN
  IF coalesce(p_code,'') !~ '^[A-Za-z0-9_-]{43}$' OR coalesce(p_verifier,'') !~ '^[A-Za-z0-9_-]{43}$'
  OR NOT coalesce(ravdic_desktop_grant_private.valid_redirect(p_redirect),false) OR p_client IS NULL THEN RETURN;END IF;
@@ -73,12 +75,12 @@ BEGIN
   WHERE g.code_hash=sha256(convert_to(p_code,'UTF8'))
     AND g.challenge=translate(rtrim(encode(sha256(convert_to(p_verifier,'UTF8')),'base64'),'='),'+/','-_')
     AND g.redirect_uri=p_redirect AND g.authority_key=p_client
-    AND g.expires_at>statement_timestamp()
+    AND g.expires_at>statement_timestamp() AND g.authority_until>statement_timestamp()
     AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.control cfg WHERE cfg.singleton AND cfg.generation=g.control_generation)
     AND EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=g.upstream_session_id AND s.aal::text=g.issued_aal)
     AND EXISTS(SELECT 1 FROM public.ravdic_user_products p WHERE p.user_id=g.subject_id AND p.product_key='evoai' AND p.updated_at=g.product_revision)
     AND ravdic_desktop_grant_private.authoritative_session(g.subject_id,g.upstream_session_id,g.authority_key)
-  RETURNING g.subject_id,g.upstream_session_id;
+  RETURNING g.subject_id,g.upstream_session_id,g.authority_until;
 END $f$;
 -- Opaque credentials are generated with CSPRNG outside SQL; the trusted gateway
 -- passes hashes. The application cannot access these tables or execute these routines.
@@ -111,16 +113,17 @@ CREATE TABLE ravdic_desktop_grant_private.app_sessions (
  created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
  access_until timestamptz NOT NULL,
  refresh_until timestamptz NOT NULL,
+ authority_until timestamptz NOT NULL,
  revoked_at timestamptz,
  CHECK(access_hash<>refresh_hash),
- CHECK(access_until<=refresh_until),
+ CHECK(access_until<=refresh_until AND refresh_until<=authority_until),
  CHECK(refresh_until>created_at AND refresh_until<=created_at+interval '30 days')
 );
 ALTER TABLE ravdic_desktop_grant_private.app_sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ravdic_desktop_grant_private.app_sessions FROM PUBLIC,anon,authenticated,service_role;
 CREATE FUNCTION ravdic_desktop_grant_private.app_session_live(p ravdic_desktop_grant_private.app_sessions) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
- SELECT (p.revoked_at IS NULL AND p.refresh_until>statement_timestamp()
+ SELECT (p.revoked_at IS NULL AND p.refresh_until>statement_timestamp() AND p.authority_until>statement_timestamp()
  AND (p.device_id IS NULL OR EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.devices d WHERE d.subject_id=p.subject_id AND d.device_id=p.device_id AND d.revoked_at IS NULL))
  AND ravdic_desktop_grant_private.authoritative_session(p.subject_id,p.upstream_session_id,p.authority_key)
  AND EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p.upstream_session_id AND s.aal::text=p.issued_aal)
@@ -139,8 +142,8 @@ DECLARE k record;t timestamptz:=statement_timestamp();BEGIN
  SELECT * INTO k FROM ravdic_desktop_grant_private.consume_grant(p_code,p_verifier,p_redirect,p_client);
  IF NOT FOUND THEN RETURN; END IF;
  RETURN QUERY INSERT INTO ravdic_desktop_grant_private.app_sessions AS a(
- id,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,control_generation,access_hash,refresh_hash,access_until,refresh_until)
- SELECT p_id,k.subject_id,k.upstream_session_id,p_client,s.aal::text,u.updated_at,cfg.generation,p_access_hash,p_refresh_hash,p_access_until,p_refresh_until
+ id,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,control_generation,access_hash,refresh_hash,access_until,refresh_until,authority_until)
+ SELECT p_id,k.subject_id,k.upstream_session_id,p_client,s.aal::text,u.updated_at,cfg.generation,p_access_hash,p_refresh_hash,least(p_access_until,k.authority_until),least(p_refresh_until,k.authority_until),k.authority_until
  FROM auth.sessions s JOIN public.ravdic_user_products u ON u.user_id=s.user_id AND u.product_key='evoai'
  JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client
  WHERE s.id=k.upstream_session_id AND s.user_id=k.subject_id AND s.oauth_client_id IS NULL
@@ -162,9 +165,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE t timestamptz:=statement_timestamp();BEGIN
  IF coalesce(p_refresh,'')!~'^[A-Za-z0-9_-]{43}$' OR p_id IS NULL OR octet_length(p_access_hash) IS DISTINCT FROM 32 OR octet_length(p_refresh_hash) IS DISTINCT FROM 32
  OR p_access_hash=p_refresh_hash OR p_access_until IS NULL OR p_access_until<=t OR p_access_until>t+interval '15 minutes' THEN RETURN;END IF;
- RETURN QUERY UPDATE ravdic_desktop_grant_private.app_sessions a SET access_hash=p_access_hash,refresh_hash=p_refresh_hash,access_until=p_access_until
+ RETURN QUERY UPDATE ravdic_desktop_grant_private.app_sessions a SET access_hash=p_access_hash,refresh_hash=p_refresh_hash,access_until=least(p_access_until,a.refresh_until,a.authority_until)
  WHERE a.id=p_id AND a.refresh_hash=sha256(convert_to(p_refresh,'UTF8')) AND p_access_hash NOT IN(a.access_hash,a.refresh_hash) AND p_refresh_hash NOT IN(a.access_hash,a.refresh_hash)
- AND p_access_until<=a.refresh_until AND ravdic_desktop_grant_private.app_session_live(a)
+ AND ravdic_desktop_grant_private.app_session_live(a)
  RETURNING a.subject_id,a.id,a.access_until,a.refresh_until;
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.revoke_session(p_id uuid,p_access text) RETURNS boolean
@@ -364,18 +367,18 @@ BEGIN
  RETURN FOUND;
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.finish_browser(
- p_nonce text,p_csrf text,p_authority uuid,p_subject uuid,p_session uuid,p_claim_aal text,p_code_hash bytea,p_approve boolean)
+ p_nonce text,p_csrf text,p_authority uuid,p_subject uuid,p_session uuid,p_claim_aal text,p_claim_expires timestamptz,p_code_hash bytea,p_approve boolean)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE flow ravdic_desktop_grant_private.browser_pending%ROWTYPE;BEGIN
  IF coalesce(p_nonce,'')!~'^[A-Za-z0-9_-]{43}$' OR coalesce(p_csrf,'')!~'^[A-Za-z0-9_-]{43}$' OR p_approve IS NULL OR p_authority IS NULL THEN RETURN NULL;END IF;
- IF p_approve AND (octet_length(p_code_hash) IS DISTINCT FROM 32 OR p_subject IS NULL OR p_session IS NULL OR coalesce(p_claim_aal,'') NOT IN('aal1','aal2')) THEN RETURN NULL;END IF;
+ IF p_approve AND (octet_length(p_code_hash) IS DISTINCT FROM 32 OR p_subject IS NULL OR p_session IS NULL OR coalesce(p_claim_aal,'') NOT IN('aal1','aal2') OR p_claim_expires IS NULL) THEN RETURN NULL;END IF;
  DELETE FROM ravdic_desktop_grant_private.browser_pending b WHERE b.nonce_hash=sha256(convert_to(p_nonce,'UTF8'))
  AND b.csrf_hash=sha256(convert_to(p_csrf,'UTF8')) AND b.authority_key=p_authority AND b.expires_at>statement_timestamp()
  AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.control cfg WHERE cfg.singleton AND cfg.mode='pilot' AND cfg.generation=b.control_generation AND cfg.authority_key=p_authority)
  RETURNING * INTO flow;
  IF NOT FOUND THEN RETURN NULL;END IF;
  IF NOT p_approve THEN RETURN jsonb_build_object('state','denied');END IF;
- IF NOT ravdic_desktop_grant_private.issue_grant(p_code_hash,p_subject,p_session,p_authority,p_claim_aal,flow.redirect_uri,flow.challenge,statement_timestamp()+interval '90 seconds') THEN RETURN jsonb_build_object('state','denied');END IF;
+ IF NOT ravdic_desktop_grant_private.issue_grant(p_code_hash,p_subject,p_session,p_authority,p_claim_aal,p_claim_expires,flow.redirect_uri,flow.challenge,least(statement_timestamp()+interval '90 seconds',p_claim_expires)) THEN RETURN jsonb_build_object('state','denied');END IF;
  RETURN jsonb_build_object('state','authorized','redirectUri',flow.redirect_uri,'callbackState',flow.state);
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.prune_pending(p_limit integer) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
