@@ -48,21 +48,15 @@ const asJson=s=>s?JSON.parse(s):null;
 function active(a){return !!authenticate(a);}
 function credentialResult(operation,ik,request,receipt){if(receipt.state!=='ready')return fail(receipt.state==='conflict'?409:receipt.state==='invalid'?400:401);const secret=decode(operation,ik,request,receipt);return ok({userId:receipt.userId,sessionId:receipt.sessionId,expires:receipt.expires,refreshExpires:receipt.refreshExpires,...secret});}
 function invoke(fn,args){return sql("SELECT "+ns+"."+fn+"("+args.map(quote).join(',')+")");}
+function action(operation,{bearer,body,idempotencyKey}){return asJson(sql("SELECT "+ns+".execute_action("+[bearer,operation,idempotencyKey,JSON.stringify(body)].map(quote).slice(0,3).join(',')+","+quote(JSON.stringify(body))+"::jsonb)"));}
 const backend={
  health:()=>sql("SELECT count(*) FROM "+ns+".control WHERE singleton AND mode='pilot' AND authority_key="+quote(client))==='1'?ok({available:true}):fail(503),
  exchange:({body,idempotencyKey})=>{const fp=fingerprint('exchange',[body.clientId,body.code,body.verifier,body.redirectUri]);return credentialResult('exchange',idempotencyKey,fp,exchange(body.code,body.verifier,body.redirectUri,randomUUID(),gen(),gen(),idempotencyKey,fp));},
  refresh:({body,idempotencyKey})=>{const fp=fingerprint('refresh',[body.sessionId,body.refresh]);return credentialResult('refresh',idempotencyKey,fp,rotate(body.sessionId,body.refresh,gen(),gen(),idempotencyKey,fp));},
- logout:({bearer,body})=>invoke('revoke_session',[body.sessionId,bearer])==='t'?ok({accepted:true}):fail(401),
+ logout:x=>action('logout',x),revokeSessions:x=>action('revokeSessions',x),revokeDevice:x=>action('revokeDevice',x),registerDevice:x=>action('registerDevice',x),renameDevice:x=>action('renameDevice',x),editProfile:x=>action('editProfile',x),
  getProfile:({bearer})=>{const x=asJson(invoke('read_profile',[bearer]));return x?ok(x):fail(active(bearer)?503:401);},
- editProfile:({bearer,body})=>{const x=asJson(sql("SELECT "+ns+".edit_profile_name("+[bearer,body.displayName].map(quote).join(',')+","+body.revision+")"));return x?.state==='ok'?ok(x.data):fail(x?.state==='conflict'?409:x?.state==='invalid'?400:active(bearer)?503:401);},
- getDevices:({bearer})=>{const x=asJson(invoke('list_devices',[bearer]));return x?ok(x):fail(active(bearer)?403:401);},
- registerDevice:({bearer,body})=>{const x=asJson(invoke('register_device',[bearer,body.deviceId,body.name,body.platform,body.version]));return x?ok(x):fail(active(bearer)?409:401);},
- renameDevice:({bearer,body})=>{const x=asJson(invoke('rename_device',[bearer,body.deviceId,body.name]));return x?ok(x):fail(active(bearer)?403:401);},
- revokeDevice:({bearer,body})=>sql("SELECT "+ns+".revoke_device_sessions("+[bearer,body.deviceId].map(quote).join(',')+",true)")==='t'?ok({accepted:true}):fail(active(bearer)?403:401),
- revokeSessions:({bearer,body})=>sql("SELECT "+ns+".revoke_device_sessions("+[bearer,body.deviceId].map(quote).join(',')+",false)")==='t'?ok({accepted:true}):fail(active(bearer)?403:401)
+ getDevices:({bearer})=>{const x=asJson(invoke('list_devices',[bearer]));return x?ok(x):fail(active(bearer)?403:401);}
 };
-// This fixture intentionally does not implement durable receipts for noncredential mutations yet.
-// SQL strings above are only the disposable local adapter, not production access code.
 const route=createAccountBoundary({enabled:true,backend});
 const tokenRe=/^[A-Za-z0-9_-]{43}$/,fields=['client_id','response_type','redirect_uri','state','method','code_challenge_method','code_challenge'];
 const callback=v=>typeof v==='string'&&/^http:\/\/127[.]0[.]0[.]1:[1-9][0-9]{0,4}\/callback$/.test(v)&&Number(v.split(':')[2].split('/')[0])>=1024&&Number(v.split(':')[2].split('/')[0])<=65535;
@@ -117,7 +111,7 @@ try{
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,503,'profile before device registration fails closed');
  const reg=await local('POST','/v1/devices',{deviceId:'http-fixture',name:'Fixture',platform:'windows',version:'1.2.0'},authHeader(creds.access));assert.equal(reg.status,200);assert.equal(reg.data.data.deviceId,'http-fixture');
  const profile=await local('GET','/v1/profile',undefined,authHeader(creds.access));assert.equal(profile.status,200);assert.equal(profile.data.data.userId,A.id);
- const edit=await local('PATCH','/v1/profile',{displayName:'Fixture HTTP',revision:profile.data.data.revision},authHeader(creds.access));assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');
+ const editBody={displayName:'Fixture HTTP',revision:profile.data.data.revision},editKey=gen();const edit=await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey});assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey})).data,edit.data);assert.equal((await local('PATCH','/v1/profile',{...editBody,displayName:'changed proof'},{...authHeader(creds.access),'idempotency-key':editKey})).status,409);
  assert.equal((await local('PATCH','/v1/profile',{displayName:'Stale',revision:profile.data.data.revision},authHeader(creds.access))).status,409);
  const list=await local('GET','/v1/devices',undefined,authHeader(creds.access));assert.equal(list.status,200);assert.equal(list.data.data.items.length,1);
  const name=await local('PATCH','/v1/devices',{deviceId:'http-fixture',name:'New name'},authHeader(creds.access));assert.equal(name.status,200);assert.equal(name.data.data.name,'New name');
@@ -126,7 +120,8 @@ try{
  assert.equal((await local('POST','/v1/devices/revoke',{deviceId:'foreign'},authHeader(next.access))).status,403);
  // Product denied user cannot reach desktop grant; upstream private account remains untouched.
  const bflow=browserCookies(await start(gen(),gen()));assert.equal((await consent(bflow,B.browser)).status,403);
- assert.equal((await local('POST','/v1/sessions/revoke',{deviceId:'http-fixture'},authHeader(next.access))).status,200);
+ assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
+ const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
- console.log('REAL_LOCAL_HTTP_ACCOUNT_CONSENT_MFA_PROFILE_DEVICES_REFRESH_PASS');
+ console.log('REAL_HTTP_ACCOUNT_MUTATION_IDEMPOTENCY_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));}

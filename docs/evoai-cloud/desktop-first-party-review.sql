@@ -451,5 +451,90 @@ DECLARE n bigint;BEGIN
  DELETE FROM ravdic_desktop_grant_private.credential_receipts r WHERE (r.operation,r.idempotency_hash) IN(SELECT x.operation,x.idempotency_hash FROM ravdic_desktop_grant_private.credential_receipts x WHERE x.expires_at<=statement_timestamp() ORDER BY x.expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
  GET DIAGNOSTICS n=ROW_COUNT;RETURN n;
 END $f$;
+-- Noncredential action receipts, scoped to a verified app session and short TTL.
+-- No raw bearer, idempotency key or upstream credential is stored. The response is
+-- restricted to the same user's existing profile/device projection or accepted:true.
+CREATE TABLE ravdic_desktop_grant_private.action_receipts(
+ operation text NOT NULL CHECK(operation IN('logout','revokeSessions','revokeDevice','registerDevice','renameDevice','editProfile')),
+ session_id uuid NOT NULL REFERENCES ravdic_desktop_grant_private.app_sessions(id) ON DELETE CASCADE,
+ idempotency_hash bytea NOT NULL CHECK(octet_length(idempotency_hash)=32),
+ request_hash bytea NOT NULL CHECK(octet_length(request_hash)=32),
+ original_access_hash bytea NOT NULL CHECK(octet_length(original_access_hash)=32),
+ response jsonb NOT NULL,
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY(operation,session_id,idempotency_hash)
+);
+ALTER TABLE ravdic_desktop_grant_private.action_receipts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ravdic_desktop_grant_private.action_receipts FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION ravdic_desktop_grant_private.action_replay_after_revoke(p_operation text,p_access_hash bytea,p_key_hash bytea,p_request_hash bytea) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT jsonb_build_object('status',200,'data',jsonb_build_object('accepted',true))
+ WHERE p_operation IN('logout','revokeSessions','revokeDevice') AND EXISTS(
+ SELECT 1 FROM ravdic_desktop_grant_private.action_receipts r WHERE r.operation=p_operation AND r.original_access_hash=p_access_hash
+ AND r.idempotency_hash=p_key_hash AND r.request_hash=p_request_hash AND r.expires_at>statement_timestamp()
+ AND r.response=jsonb_build_object('accepted',true));
+$f$;
+CREATE FUNCTION ravdic_desktop_grant_private.execute_action(p_access text,p_operation text,p_key text,p_body jsonb) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE x record;a ravdic_desktop_grant_private.action_receipts%ROWTYPE;k bytea;fp bytea;ah bytea;out_data jsonb;changed jsonb;v bigint;BEGIN
+ IF coalesce(p_access,'')!~'^[A-Za-z0-9_-]{43}$' OR coalesce(p_key,'')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'
+ OR coalesce(p_operation,'') NOT IN('logout','revokeSessions','revokeDevice','registerDevice','renameDevice','editProfile')
+ OR jsonb_typeof(p_body) IS DISTINCT FROM 'object' OR octet_length(p_body::text)>8192 THEN RETURN jsonb_build_object('status',400);END IF;
+ IF p_operation='logout' THEN
+  IF NOT(p_body? 'sessionId') OR (SELECT count(*) FROM jsonb_object_keys(p_body))<>1 OR jsonb_typeof(p_body->'sessionId') IS DISTINCT FROM 'string'
+   OR (p_body->>'sessionId') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status',400);END IF;
+ ELSIF p_operation IN('revokeSessions','revokeDevice') THEN
+  IF NOT(p_body?'deviceId') OR(SELECT count(*) FROM jsonb_object_keys(p_body))<>1 OR jsonb_typeof(p_body->'deviceId') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status',400);END IF;
+ ELSIF p_operation='registerDevice' THEN
+  IF NOT(p_body?&ARRAY['deviceId','name','platform','version']) OR(SELECT count(*) FROM jsonb_object_keys(p_body))<>4 OR EXISTS(SELECT 1 FROM jsonb_each(p_body) e WHERE jsonb_typeof(e.value)<>'string') THEN RETURN jsonb_build_object('status',400);END IF;
+ ELSIF p_operation='renameDevice' THEN
+  IF NOT(p_body?&ARRAY['deviceId','name']) OR(SELECT count(*) FROM jsonb_object_keys(p_body))<>2 OR EXISTS(SELECT 1 FROM jsonb_each(p_body) e WHERE jsonb_typeof(e.value)<>'string') THEN RETURN jsonb_build_object('status',400);END IF;
+ ELSE
+  IF NOT(p_body?&ARRAY['displayName','revision']) OR(SELECT count(*) FROM jsonb_object_keys(p_body))<>2
+  OR jsonb_typeof(p_body->'displayName') IS DISTINCT FROM 'string' OR jsonb_typeof(p_body->'revision') IS DISTINCT FROM 'number'
+  OR coalesce(p_body->>'revision','')!~'^[0-9]{1,16}$' THEN RETURN jsonb_build_object('status',400);END IF;
+  v:=(p_body->>'revision')::bigint;IF v>9007199254740991 THEN RETURN jsonb_build_object('status',400);END IF;
+ END IF;
+ k:=sha256(convert_to(p_key,'UTF8'));ah:=sha256(convert_to(p_access,'UTF8'));fp:=sha256(convert_to(p_body::text,'UTF8'));
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_access(p_access);
+ IF NOT FOUND THEN RETURN coalesce(ravdic_desktop_grant_private.action_replay_after_revoke(p_operation,ah,k,fp),jsonb_build_object('status',401));END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('action:'||x.session_id::text||':'||p_operation||':'||encode(k,'hex'),0));
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_access(p_access);
+ IF NOT FOUND THEN RETURN coalesce(ravdic_desktop_grant_private.action_replay_after_revoke(p_operation,ah,k,fp),jsonb_build_object('status',401));END IF;
+ SELECT * INTO a FROM ravdic_desktop_grant_private.action_receipts r WHERE r.operation=p_operation AND r.session_id=x.session_id AND r.idempotency_hash=k;
+ IF FOUND THEN
+  IF a.request_hash<>fp OR a.expires_at<=statement_timestamp() THEN RETURN jsonb_build_object('status',409);END IF;
+  RETURN jsonb_build_object('status',200,'data',a.response);
+ END IF;
+ CASE p_operation
+ WHEN 'logout' THEN
+  IF NOT ravdic_desktop_grant_private.revoke_session((p_body->>'sessionId')::uuid,p_access) THEN RETURN jsonb_build_object('status',403);END IF;
+  out_data:=jsonb_build_object('accepted',true);
+ WHEN 'revokeSessions' THEN
+  IF NOT ravdic_desktop_grant_private.revoke_device_sessions(p_access,p_body->>'deviceId',false) THEN RETURN jsonb_build_object('status',403);END IF;
+  out_data:=jsonb_build_object('accepted',true);
+ WHEN 'revokeDevice' THEN
+  IF NOT ravdic_desktop_grant_private.revoke_device_sessions(p_access,p_body->>'deviceId',true) THEN RETURN jsonb_build_object('status',403);END IF;
+  out_data:=jsonb_build_object('accepted',true);
+ WHEN 'registerDevice' THEN
+  out_data:=ravdic_desktop_grant_private.register_device(p_access,p_body->>'deviceId',p_body->>'name',p_body->>'platform',p_body->>'version');
+  IF out_data IS NULL THEN RETURN jsonb_build_object('status',409);END IF;
+ WHEN 'renameDevice' THEN
+  out_data:=ravdic_desktop_grant_private.rename_device(p_access,p_body->>'deviceId',p_body->>'name');
+  IF out_data IS NULL THEN RETURN jsonb_build_object('status',403);END IF;
+ WHEN 'editProfile' THEN
+  changed:=ravdic_desktop_grant_private.edit_profile_name(p_access,p_body->>'displayName',v);
+  IF changed->>'state'<>'ok' THEN RETURN jsonb_build_object('status',CASE changed->>'state' WHEN 'conflict' THEN 409 WHEN 'invalid' THEN 400 ELSE 503 END);END IF;
+  out_data:=changed->'data';
+ END CASE;
+ INSERT INTO ravdic_desktop_grant_private.action_receipts VALUES(p_operation,x.session_id,k,fp,ah,out_data,statement_timestamp()+interval '5 minutes');
+ RETURN jsonb_build_object('status',200,'data',out_data);
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.prune_actions(p_limit integer) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE n bigint;BEGIN
+ IF p_limit IS NULL OR p_limit<1 OR p_limit>1000 THEN RAISE EXCEPTION 'Invalid limit';END IF;
+ DELETE FROM ravdic_desktop_grant_private.action_receipts r WHERE(r.operation,r.session_id,r.idempotency_hash) IN(SELECT x.operation,x.session_id,x.idempotency_hash FROM ravdic_desktop_grant_private.action_receipts x WHERE x.expires_at<=statement_timestamp() ORDER BY x.expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
+ GET DIAGNOSTICS n=ROW_COUNT;RETURN n;
+END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
 ROLLBACK;
