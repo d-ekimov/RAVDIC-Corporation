@@ -48,5 +48,16 @@ export function createUpstreamFirstParty({authBase,publicKey,callbackUrl,localFi
   // Do not retry on ambiguous failure. Caller must claim durable single-use lease before this call.
   return verified(await call('/token?grant_type=refresh_token',{refresh_token:session.refresh}),session.proof,session.proof.aal);
  }
- return Object.freeze({newFlow,exchange,challengeMfa,verifyMfa,refresh,verify});
+ async function info(session){
+  if(!session?.proof||!token(session.access))return null;
+  const proof=await verify(session.access);if(!same(proof,session.proof)||proof.aal!==session.proof.aal)return null;
+  try{
+   const r=await fetchImpl(base.toString()+'/user',{headers:{apikey:publicKey,authorization:'Bearer '+session.access},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});if(!r.ok)return null;
+   const u=await r.json();if(u.id!==proof.subject)return null;
+   const verified=Array.isArray(u.factors)?u.factors.filter(f=>f.status==='verified'):[];const factors=verified.filter(f=>f.factor_type==='totp'&&uuid.test(f.id??'')).map(f=>({id:f.id,type:'totp'}));
+   const email=typeof u.email==='string'&&u.email.length<=254&&u.email.includes('@')?u.email.slice(0,1)+'***@'+u.email.split('@').at(-1):null;
+   return {proof,accountHint:email,requiresMfa:proof.aal!=='aal2'&&verified.length>0,unsupportedMfa:proof.aal!=='aal2'&&verified.length>0&&factors.length===0,factors};
+  }catch{return null;}
+ }
+ return Object.freeze({newFlow,exchange,challengeMfa,verifyMfa,refresh,verify,info});
 }
