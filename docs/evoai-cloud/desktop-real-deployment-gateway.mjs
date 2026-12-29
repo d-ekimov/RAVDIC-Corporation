@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash,createHmac,createCipheriv,createDecipheriv} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {createServer} from 'node:http';
+import {createServer,request as httpRequest} from 'node:http';
 import {Readable} from 'node:stream';
 import {makeService} from '../../services/evoai-gateway/src/server.mjs';
 import {createPgGatewayRuntime,createBrowserBearerVerifier} from '../../services/evoai-gateway/src/gateway-pg-runtime.mjs';
@@ -24,6 +24,7 @@ function totp(s){const msg=Buffer.alloc(8);msg.writeBigUInt64BE(BigInt(Math.floo
 const A=await account('a',true),B=await account('b',false);
 const client=randomUUID();
 sql("UPDATE "+ns+".control SET mode='pilot',authority_key="+quote(client));
+sql("INSERT INTO "+ns+".pilot_subjects(subject_id,enabled,allowed_until) VALUES("+quote(A.id)+",true,statement_timestamp()+interval '1 hour'),("+quote(B.id)+",true,statement_timestamp()+interval '1 hour')");
 sql("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES("+quote(A.id)+",'Fixture A'),("+quote(B.id)+",'Fixture B')");
 sql("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES("+quote(A.id)+",'free',true,statement_timestamp()-interval '1 second')");
 async function authority(browser){const verified=await request('/user',{token:browser});status(verified,[200],'actual browser bearer verification');const c=claims(browser);
@@ -49,7 +50,12 @@ const srv=makeService({enabled:true,origin:publicOrigin,loginPath:'/evoai/login'
 await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});const base='http://127.0.0.1:'+srv.address().port;
 const requestKey=()=> 'k'+gen();
 // Local-only network transport with explicit Host assigned by our trusted test proxy.
-const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{host,'x-ravdic-proxy-token':proxyToken,'x-ravdic-client-ip':'127.0.0.1','x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':requestKey()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
+const names=['__Host-ravdic-flow','__Host-ravdic-csrf'];
+const local=(method,path,body,headers={})=>new Promise((resolve,reject)=>{
+ const payload=body===undefined?null:Buffer.from(JSON.stringify(body));
+ const req=httpRequest(new URL(base+path),{method,headers:{host,'x-ravdic-proxy-token':proxyToken,'x-ravdic-client-ip':'127.0.0.1','x-ravdic-version':'1',...(payload?{'content-type':'application/json','content-length':String(payload.length),'idempotency-key':requestKey()}:{}),...headers}},res=>{const parts=[];res.on('data',c=>parts.push(c));res.on('end',()=>{let data={};try{data=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{}resolve({status:res.statusCode,location:res.headers.location,headers:{getSetCookie:()=>res.headers['set-cookie']??[]},data});});});
+ req.on('error',reject);req.setTimeout(10000,()=>req.destroy(Error('fixture HTTP timeout')));req.end(payload??undefined);
+});
 const uri='http://127.0.0.1:49157/callback';
 async function start(v,s,redirect=uri){return local('GET','/authorize?'+new URLSearchParams({client_id:'evoai-desktop',response_type:'code',redirect_uri:redirect,state:s,method:'site',code_challenge_method:'S256',code_challenge:challenge(v)}));}
 function browserCookies(r){const arr=r.headers.getSetCookie();assert.equal(arr.length,2);for(const h of arr){assert.match(h,/Secure; HttpOnly; SameSite=Lax/);}const cookie=arr.map(h=>h.split(';')[0]).join('; ');const csrf=arr.find(x=>x.startsWith(names[1]+'=')).split(';')[0].split('=')[1];return{cookie,csrf};}
@@ -84,5 +90,18 @@ try{
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
  const revKey=requestKey(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
+ const P=await account('pilot-p',true);sql("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES("+quote(P.id)+",'Pilot fixture')");
+ sql("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES("+quote(P.id)+",'free',true,statement_timestamp()-interval '1 second')");
+ const notPilot=browserCookies(await start(gen(),gen()));assert.equal((await consent(notPilot,P.browser)).status,403,'product access alone must not grant an unapproved pilot');
+ sql("INSERT INTO "+ns+".pilot_subjects(subject_id,enabled,allowed_until) VALUES("+quote(P.id)+",true,statement_timestamp()+interval '1 hour')");
+ const pv=gen(),ps=gen(),pf=browserCookies(await start(pv,ps)),pa=await consent(pf,P.browser);assert.equal(pa.status,200);const pcb=new URL(pa.data.data.redirectUri);
+ const px=await local('POST','/v1/auth/exchange',{clientId:'evoai-desktop',code:pcb.searchParams.get('code'),verifier:pv,redirectUri:uri});assert.equal(px.status,200);const pc=px.data.data;
+ assert.equal((await local('POST','/v1/devices',{deviceId:'pilot-device',name:'Pilot fixture',platform:'windows',version:'1'},authHeader(pc.access))).status,200);
+ assert.equal((await local('GET','/v1/profile',undefined,authHeader(pc.access))).status,200);
+ sql("UPDATE "+ns+".pilot_subjects SET enabled=false WHERE subject_id="+quote(P.id));
+ assert.equal((await local('GET','/v1/profile',undefined,authHeader(pc.access))).status,401);
+ sql("UPDATE "+ns+".pilot_subjects SET enabled=true WHERE subject_id="+quote(P.id));
+ assert.equal((await local('GET','/v1/profile',undefined,authHeader(pc.access))).status,401,'regrant must not revive old session');
+ console.log('CLOSED_PILOT_ALLOWLIST_REVOCATION_AND_NO_RESURRECTION_PASS');
  console.log('DEPLOYABLE_ACCOUNT_SERVICE_REAL_AUTH_PROXY_RATE_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));await pool.end();}

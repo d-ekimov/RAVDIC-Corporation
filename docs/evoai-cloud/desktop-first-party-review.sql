@@ -16,6 +16,14 @@ INSERT INTO ravdic_desktop_grant_private.control(singleton,mode,authority_key) V
 CREATE FUNCTION ravdic_desktop_grant_private.bump_control_generation() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $f$ BEGIN NEW.generation:=gen_random_uuid(); RETURN NEW; END $f$;
 CREATE TRIGGER desktop_control_generation BEFORE UPDATE ON ravdic_desktop_grant_private.control FOR EACH ROW EXECUTE FUNCTION ravdic_desktop_grant_private.bump_control_generation();
 ALTER TABLE ravdic_desktop_grant_private.control ENABLE ROW LEVEL SECURITY;
+CREATE TABLE ravdic_desktop_grant_private.pilot_subjects (
+ subject_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+ enabled boolean NOT NULL DEFAULT false,allowed_until timestamptz NOT NULL,
+ revision uuid NOT NULL DEFAULT gen_random_uuid()
+);
+ALTER TABLE ravdic_desktop_grant_private.pilot_subjects ENABLE ROW LEVEL SECURITY;
+CREATE FUNCTION ravdic_desktop_grant_private.bump_pilot_revision() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $f$ BEGIN NEW.revision:=gen_random_uuid();RETURN NEW;END $f$;
+CREATE TRIGGER pilot_revision_change BEFORE UPDATE ON ravdic_desktop_grant_private.pilot_subjects FOR EACH ROW EXECUTE FUNCTION ravdic_desktop_grant_private.bump_pilot_revision();
 CREATE TABLE ravdic_desktop_grant_private.grants (
   code_hash bytea PRIMARY KEY CHECK(octet_length(code_hash)=32),
   subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -23,6 +31,7 @@ CREATE TABLE ravdic_desktop_grant_private.grants (
   authority_key uuid NOT NULL,
   issued_aal text NOT NULL CHECK(issued_aal IN ('aal1','aal2')),
   product_revision timestamptz NOT NULL,
+  pilot_revision uuid NOT NULL,
   control_generation uuid NOT NULL,
   redirect_uri text NOT NULL CHECK(redirect_uri ~ '^http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/callback$'),
   challenge text NOT NULL CHECK(challenge ~ '^[A-Za-z0-9_-]{43}$'),
@@ -44,6 +53,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
   SELECT 1 FROM auth.sessions s JOIN auth.users u ON u.id=s.user_id JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client
    WHERE u.id=p_subject AND s.id=p_session AND s.oauth_client_id IS NULL AND s.aal::text IN('aal1','aal2')
    AND public.ravdic_user_has_product_access(u.id,'evoai') IS TRUE
+   AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.pilot_subjects p WHERE p.subject_id=u.id AND p.enabled AND p.allowed_until>statement_timestamp())
    AND (s.not_after IS NULL OR s.not_after>statement_timestamp())
    AND u.deleted_at IS NULL AND u.is_anonymous IS FALSE
    AND (u.banned_until IS NULL OR u.banned_until<=statement_timestamp())
@@ -61,8 +71,8 @@ BEGIN
   OR p_expires IS NULL OR p_expires<=statement_timestamp() OR p_expires>statement_timestamp()+interval '2 minutes' OR p_expires>p_claim_expires
   OR NOT ravdic_desktop_grant_private.authoritative_session(p_subject,p_session,p_client)
  THEN RETURN false;END IF;
- INSERT INTO ravdic_desktop_grant_private.grants(code_hash,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,control_generation,redirect_uri,challenge,expires_at,authority_until)
- SELECT p_hash,p_subject,p_session,p_client,s.aal::text,p.updated_at,cfg.generation,p_redirect,p_challenge,p_expires,p_claim_expires FROM auth.sessions s JOIN public.ravdic_user_products p ON p.user_id=s.user_id AND p.product_key='evoai' JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id IS NULL AND s.aal::text=p_claim_aal ON CONFLICT DO NOTHING;
+ INSERT INTO ravdic_desktop_grant_private.grants(code_hash,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,pilot_revision,control_generation,redirect_uri,challenge,expires_at,authority_until)
+ SELECT p_hash,p_subject,p_session,p_client,s.aal::text,p.updated_at,pl.revision,cfg.generation,p_redirect,p_challenge,p_expires,p_claim_expires FROM auth.sessions s JOIN public.ravdic_user_products p ON p.user_id=s.user_id AND p.product_key='evoai' JOIN ravdic_desktop_grant_private.pilot_subjects pl ON pl.subject_id=s.user_id AND pl.enabled AND pl.allowed_until>statement_timestamp() JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id IS NULL AND s.aal::text=p_claim_aal ON CONFLICT DO NOTHING;
  RETURN FOUND;
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.consume_grant(p_code text,p_verifier text,p_redirect text,p_client uuid)
@@ -77,6 +87,7 @@ BEGIN
     AND g.redirect_uri=p_redirect AND g.authority_key=p_client
     AND g.expires_at>statement_timestamp() AND g.authority_until>statement_timestamp()
     AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.control cfg WHERE cfg.singleton AND cfg.generation=g.control_generation)
+    AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.pilot_subjects pl WHERE pl.subject_id=g.subject_id AND pl.enabled AND pl.allowed_until>statement_timestamp() AND pl.revision=g.pilot_revision)
     AND EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=g.upstream_session_id AND s.aal::text=g.issued_aal)
     AND EXISTS(SELECT 1 FROM public.ravdic_user_products p WHERE p.user_id=g.subject_id AND p.product_key='evoai' AND p.updated_at=g.product_revision)
     AND ravdic_desktop_grant_private.authoritative_session(g.subject_id,g.upstream_session_id,g.authority_key)
@@ -105,6 +116,7 @@ CREATE TABLE ravdic_desktop_grant_private.app_sessions (
  authority_key uuid NOT NULL,
  issued_aal text NOT NULL CHECK(issued_aal IN('aal1','aal2')),
  product_revision timestamptz NOT NULL,
+ pilot_revision uuid NOT NULL,
  control_generation uuid NOT NULL,
  device_id text,
  FOREIGN KEY(subject_id,device_id) REFERENCES ravdic_desktop_grant_private.devices(subject_id,device_id),
@@ -128,7 +140,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  AND ravdic_desktop_grant_private.authoritative_session(p.subject_id,p.upstream_session_id,p.authority_key)
  AND EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p.upstream_session_id AND s.aal::text=p.issued_aal)
  AND EXISTS(SELECT 1 FROM public.ravdic_user_products u WHERE u.user_id=p.subject_id AND u.product_key='evoai' AND u.updated_at=p.product_revision)
- AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.control cfg WHERE cfg.singleton AND cfg.generation=p.control_generation)) IS TRUE;
+ AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.control cfg WHERE cfg.singleton AND cfg.generation=p.control_generation)
+ AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.pilot_subjects pl WHERE pl.subject_id=p.subject_id AND pl.enabled AND pl.allowed_until>statement_timestamp() AND pl.revision=p.pilot_revision)) IS TRUE;
 $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.exchange_for_session(
  p_code text,p_verifier text,p_redirect text,p_client uuid,p_id uuid,p_access_hash bytea,p_refresh_hash bytea,
@@ -142,9 +155,10 @@ DECLARE k record;t timestamptz:=statement_timestamp();BEGIN
  SELECT * INTO k FROM ravdic_desktop_grant_private.consume_grant(p_code,p_verifier,p_redirect,p_client);
  IF NOT FOUND THEN RETURN; END IF;
  RETURN QUERY INSERT INTO ravdic_desktop_grant_private.app_sessions AS a(
- id,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,control_generation,access_hash,refresh_hash,access_until,refresh_until,authority_until)
- SELECT p_id,k.subject_id,k.upstream_session_id,p_client,s.aal::text,u.updated_at,cfg.generation,p_access_hash,p_refresh_hash,least(p_access_until,k.authority_until),least(p_refresh_until,k.authority_until),k.authority_until
+ id,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,pilot_revision,control_generation,access_hash,refresh_hash,access_until,refresh_until,authority_until)
+ SELECT p_id,k.subject_id,k.upstream_session_id,p_client,s.aal::text,u.updated_at,pl.revision,cfg.generation,p_access_hash,p_refresh_hash,least(p_access_until,k.authority_until),least(p_refresh_until,k.authority_until),k.authority_until
  FROM auth.sessions s JOIN public.ravdic_user_products u ON u.user_id=s.user_id AND u.product_key='evoai'
+ JOIN ravdic_desktop_grant_private.pilot_subjects pl ON pl.subject_id=s.user_id AND pl.enabled AND pl.allowed_until>statement_timestamp()
  JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client
  WHERE s.id=k.upstream_session_id AND s.user_id=k.subject_id AND s.oauth_client_id IS NULL
  AND ravdic_desktop_grant_private.authoritative_session(k.subject_id,k.upstream_session_id,p_client)
