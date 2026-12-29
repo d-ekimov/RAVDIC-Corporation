@@ -1,7 +1,7 @@
 name: EvoAI account provisional real Auth rehearsal
 on:
   push:
-    branches: ['work/evoai-cloud-002-real-account-auth-20261230']
+    branches: ['work/evoai-cloud-003-account-guard-rehearsal-20261230']
 permissions:
   contents: read
 jobs:

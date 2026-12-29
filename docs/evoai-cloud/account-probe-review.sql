@@ -33,7 +33,7 @@ CREATE FUNCTION public.ravdic_evoai_account_probe_v1(p_expected uuid) RETURNS js
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $f$
 DECLARE a uuid;p public.ravdic_profiles%ROWTYPE;BEGIN
  a:=ravdic_evoai_account_private.current_subject(p_expected);
- IF NOT EXISTS(SELECT 1 FROM ravdic_evoai_account_private.control c JOIN ravdic_evoai_account_private.pilot_accounts p ON p.user_id=a WHERE c.singleton AND c.mode='pilot') THEN RETURN jsonb_build_object('version',1,'state','not_enabled');END IF;
+ IF NOT EXISTS(SELECT 1 FROM ravdic_evoai_account_private.control c JOIN ravdic_evoai_account_private.pilot_accounts pa ON pa.user_id=a WHERE c.singleton AND c.mode='pilot') THEN RETURN jsonb_build_object('version',1,'state','not_enabled');END IF;
  IF public.ravdic_has_product_access('evoai') IS DISTINCT FROM true THEN RETURN jsonb_build_object('version',1,'state','product_access_denied');END IF;
  SELECT * INTO p FROM public.ravdic_profiles WHERE user_id=a;
  IF NOT FOUND THEN RETURN jsonb_build_object('version',1,'state','profile_missing');END IF;

@@ -1,7 +1,7 @@
 name: EvoAI account independent preflight (no deployment)
 on:
   push:
-    branches: ['work/evoai-cloud-001-independent-preflight-20261230']
+    branches: ['work/evoai-cloud-003-account-guard-rehearsal-20261230']
 permissions:
   contents: read
 jobs:
