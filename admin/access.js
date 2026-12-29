@@ -519,7 +519,7 @@
     }
     function prepareAiPriceEvidence(input,actor){
       if(!input||priceBusy||!priceRead||priceRead.actor!==actor||priceRead.marker!==version||priceRead.epoch!==priceEpoch||priceRead.catalogEpoch!==aiEpoch||!validPriceSelection(input.route,input.unit,actor)||input.route!==priceRead.route||input.unit!==priceRead.unit||!uuid(input.observation)||!priceUrl(input.kind,input.url)||!priceVariant(input.variant)||!priceCost(input.cost))return null;
-      const args=Object.freeze({p_observation:input.observation,p_route:input.route,p_unit:input.unit,p_kind:input.kind,p_url:input.url,p_variant.input.variant,p_cost:input.cost});
+      const args=Object.freeze({p_observation:input.observation,p_route:input.route,p_unit:input.unit,p_kind:input.kind,p_url:input.url,p_variant:input.variant,p_cost:input.cost});
       const handle=Object.freeze(Object.create(null));priceConfirmations.set(handle,{actor,marker:version,epoch:priceEpoch,catalogEpoch:aiEpoch,expires:Date.now()+60000,args});return handle;
     }
     async function confirmAiPriceEvidence(handle,actor){
