@@ -89,6 +89,19 @@ CREATE FUNCTION ravdic_ai_price_proposal_private.digest(p ravdic_ai_price_propos
 LANGUAGE sql STABLE SET search_path='' AS $f$
  SELECT encode(sha256(convert_to(ravdic_ai_price_proposal_private.snapshot(p)::text,'UTF8')),'hex')
 $f$;
+CREATE FUNCTION ravdic_ai_price_proposal_private.immutable_proof() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $f$
+BEGIN RAISE EXCEPTION 'Verified tariff evidence is append-only' USING ERRCODE='42501';END $f$;
+CREATE TRIGGER ai_verified_tariffs_immutable BEFORE UPDATE OR DELETE ON ravdic_ai_price_proposal_private.verified_tariffs FOR EACH ROW EXECUTE FUNCTION ravdic_ai_price_proposal_private.immutable_proof();
+CREATE FUNCTION ravdic_ai_price_proposal_private.immutable_proposal() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $f$
+BEGIN
+ IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Price proposal is append-only' USING ERRCODE='42501';END IF;
+ IF ravdic_ai_price_proposal_private.snapshot(NEW) IS DISTINCT FROM ravdic_ai_price_proposal_private.snapshot(OLD)
+ OR NOT (OLD.state='proposed' AND NEW.state IN('approved','rejected') OR OLD.state='approved' AND NEW.state='published')
+ OR (OLD.state='approved' AND (OLD.approval_id,OLD.approved_by,OLD.approved_at) IS DISTINCT FROM (NEW.approval_id,NEW.approved_by,NEW.approved_at)) THEN RAISE EXCEPTION 'Proposal identity is immutable' USING ERRCODE='42501';END IF;
+ RETURN NEW;
+END $f$;
+CREATE TRIGGER ai_price_proposal_immutable BEFORE UPDATE OR DELETE ON ravdic_ai_price_proposal_private.proposals FOR EACH ROW EXECUTE FUNCTION ravdic_ai_price_proposal_private.immutable_proposal();
+
 CREATE FUNCTION ravdic_ai_price_proposal_private.fresh(p ravdic_ai_price_proposal_private.proposals) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $f$
 DECLARE m ravdic_ai_catalog_private.models%ROWTYPE;r ravdic_ai_catalog_private.routes%ROWTYPE;e ravdic_ai_price_proposal_private.verified_tariffs%ROWTYPE; latest uuid;BEGIN
@@ -112,7 +125,7 @@ DECLARE a uuid;m ravdic_ai_catalog_private.models%ROWTYPE;r ravdic_ai_catalog_pr
  PERFORM pg_advisory_xact_lock(hashtextextended('price-proposal:'||p_proposal,0));
  SELECT * INTO p FROM ravdic_ai_price_proposal_private.proposals WHERE proposal_id=p_proposal;
  IF FOUND THEN
-  IF p.created_by IS DISTINCT FROM a OR p.product_key IS DISTINCT FROM p_product OR p.model_id IS DISTINCT FROM p_model OR p.model_revision IS DISTINCT FROM p_revision OR p.proof_id IS DISTINCT FROM p_proof OR p.effective_from IS DISTINCT FROM p_effective OR (CASE WHEN p.markup_kind='explicit_override' THEN p.markup_calculation ELSE NULL END) IS DISTINCT FROM p_override OR p.override_reason IS DISTINCT FROM CASE WHEN p_reason IS NULL THEN NULL ELSE btrim(p_reason) END THEN RAISE EXCEPTION 'Proposal key conflict' USING ERRCODE='22023';END IF;
+  IF p.created_by IS DISTINCT FROM a OR p.product_key IS DISTINCT FROM p_product OR p.model_id IS DISTINCT FROM p_model OR p.model_revision IS DISTINCT FROM p_revision OR p.proof_id IS DISTINCT FROM p_proof OR p.effective_from IS DISTINCT FROM p_effective OR (CASE WHEN p.markup_kind='explicit_override' THEN p.markup_calculation ELSE NULL END) IS DISTINCT FROM p_override OR p.override_reason IS DISTINCT FROM (CASE WHEN p_reason IS NULL THEN NULL ELSE btrim(p_reason) END) THEN RAISE EXCEPTION 'Proposal key conflict' USING ERRCODE='22023';END IF;
   RETURN ravdic_ai_price_proposal_private.snapshot(p)||jsonb_build_object('state',p.state,'digest',ravdic_ai_price_proposal_private.digest(p),'publicationEnabled',false);
  END IF;
  SELECT * INTO m FROM ravdic_ai_catalog_private.models WHERE product_key=p_product AND model_id=p_model FOR SHARE;

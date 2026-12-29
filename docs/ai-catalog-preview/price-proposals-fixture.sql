@@ -60,6 +60,10 @@ DO $f$ DECLARE p jsonb;t timestamptz:=now()+interval '1 hour';id uuid:='40000000
 END $f$;
 RESET ROLE;
 SELECT public.fixture_assert((SELECT count(*)=0 FROM public.ravdic_service_prices WHERE service_id='20000000-0000-0000-0000-000000000010'),'proposal does not publish');
+DO $f$ BEGIN
+ BEGIN UPDATE ravdic_ai_price_proposal_private.verified_tariffs SET cost_calculation=1;RAISE EXCEPTION 'evidence mutable';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ BEGIN UPDATE ravdic_ai_price_proposal_private.proposals SET cost_calculation=1;RAISE EXCEPTION 'proposal mutable';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $f$;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',false);
 SELECT set_config('request.jwt.claims',jsonb_build_object('sub','10000000-0000-0000-0000-000000000001','aal','aal2','role','authenticated','session_id','aaaaaaaa-aaaa-4aaa-8aaa-000000000001','exp',extract(epoch FROM now()+interval '1 hour')::bigint)::text,false);
 SET ROLE authenticated;
