@@ -18,7 +18,7 @@ const quote=x=>"'"+x.replaceAll("'","''")+"'",h=x=>"decode("+quote(hash(x))+",'h
 function sql(s){return execFileSync('psql',[db.toString(),'-v','ON_ERROR_STOP=1','-At','-c',s],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();}
 async function request(path,{method='GET',token=anon,body,form=false,auth=true,origin}={}){const base=auth?'/auth/v1':'/rest/v1';const r=await fetch(api.origin+base+path,{method,headers:{apikey:token===service?service:anon,authorization:'Bearer '+token,'content-type':form?'application/x-www-form-urlencoded':'application/json',...(origin?{origin,referer:origin+'/oauth/consent'}:{})},redirect:'manual',...(body===undefined?{}:{body:form?new URLSearchParams(body):JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),body:await r.json().catch(()=>({}))};}
 function status(x,want,label){assert.ok(want.includes(x.status),label+' status='+x.status);}
-async function account(label,allowed){const email='confidential-'+label+'@example.test',password='Fixture-'+gen();const created=await request('/admin/users',{method:'POST',token:service,body:{email,password,email_confirm:true}});status(created,[200,201],'synthetic user');const id=created.body.id;assert.ok(uidRe.test(id));sql("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES("+quote(id)+",'evoai',"+allowed+")");const logged=await request('/token?grant_type=password',{method:'POST',body:{email,password}});status(logged,[200],'ordinary login');assert.equal(claims(logged.body.access_token).sub,id);return{id,browser:logged.body.access_token};}
+async function account(label,allowed){const email='confidential-'+label+'@example.test',password='Fixture-'+gen();const created=await request('/admin/users',{method:'POST',token:service,body:{email,password,email_confirm:true}});status(created,[200,201],'synthetic user');const id=created.body.id;assert.ok(uidRe.test(id));sql("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES("+quote(id)+",'evoai',"+allowed+")");const logged=await request('/token?grant_type=password',{method:'POST',body:{email,password}});status(logged,[200],'ordinary login');assert.equal(claims(logged.body.access_token).sub,id);return{id,email,password,browser:logged.body.access_token};}
 function b32(s){let value=0,bits=0;const out=[];for(const c of s.toUpperCase().replace(/=+$/,'')){const n='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);if(n<0)throw Error('fixture TOTP');value=(value<<5)|n;bits+=5;if(bits>=8){bits-=8;out.push((value>>bits)&255);}}return Buffer.from(out);}
 function totp(s){const msg=Buffer.alloc(8);msg.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const mac=createHmac('sha1',b32(s)).update(msg).digest(),off=mac[mac.length-1]&15;return String((mac.readUInt32BE(off)&0x7fffffff)%1000000).padStart(6,'0');}
 const A=await account('a',true),B=await account('b',false);
@@ -126,6 +126,24 @@ try{
  const rest=pullE(next.access,page.data.cursor);assert.deepEqual(rest.data.items.map(x=>x.eventId),[e2]);assert.equal(ackE(next.access,e2).status,200);assert.deepEqual(pullE(next.access,rest.data.cursor).data.items,[]);
  assert.equal(pullE(gen(),rest.data.cursor).status,401);
  assert.equal(sql("SELECT has_function_privilege('ravdic_evoai_gateway','"+ev+".publish_fixture(uuid,text,text,text,jsonb,timestamptz)','EXECUTE')"),'f');
+ // Two actual registered devices of the same fixture account must acknowledge independently.
+ const C=await account('events-c',true);
+ sql("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES("+quote(C.id)+",'Event C')");
+ sql("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES("+quote(C.id)+",'free',true,statement_timestamp()-interval '1 second')");
+ async function desktopForEvent(browser,deviceId){const v=gen(),st=gen(),f=browserCookies(await start(v,st));const c=await consent(f,browser);assert.equal(c.status,302);const cb=new URL(c.location);assert.equal(cb.searchParams.get('state'),st);const result=await local('POST','/v1/auth/exchange',{clientId:'evoai-desktop',code:cb.searchParams.get('code'),verifier:v,redirectUri:uri});assert.equal(result.status,200);const credentials=result.data.data;assert.equal(credentials.userId,C.id);const r=await local('POST','/v1/devices',{deviceId,name:'Event fixture',platform:'windows',version:'1.2.0'},authHeader(credentials.access));assert.equal(r.status,200);return credentials;}
+ const c1=await desktopForEvent(C.browser,'events-device-one');
+ const login2=await request('/token?grant_type=password',{method:'POST',body:{email:C.email,password:C.password}});status(login2,[200],'second device Auth');
+ const c2=await desktopForEvent(login2.body.access_token,'events-device-two');
+ const ids=Array.from({length:52},()=>requestKey());for(const item of ids)assert.equal(publishE(C.id,item,'waifu','result',{fixture:'synthetic-page'}),'t');
+ const cpage=pullE(c1.access);assert.equal(cpage.status,200);assert.equal(cpage.data.items.length,50);assert.equal(cpage.data.more,true);
+ assert.equal(pullE(c2.access,cpage.data.cursor).status,409,'cursor bound to device');assert.equal(pullE(next.access,cpage.data.cursor).status,409,'cursor bound to account');
+ assert.equal(ackE(c2.access,ids[0]).status,403,'not yet delivered to device two');
+ for(const item of cpage.data.items)assert.equal(ackE(c1.access,item.eventId).status,200);
+ const ctail=pullE(c1.access,cpage.data.cursor);assert.equal(ctail.data.items.length,2);assert.equal(ctail.data.more,false);
+ const still=pullE(c2.access);assert.equal(still.data.items.length,50);assert.equal(still.data.more,true);
+ assert.ok(still.data.items.some(y=>y.eventId===cpage.data.items[0].eventId),'first-device ack must not consume second-device delivery');
+ assert.equal(ackE(next.access,ids[0]).status,403);
+ console.log('DURABLE_EVENT_TWO_DEVICE_ISOLATION_AND_50_LIMIT_PASS');
  console.log('DURABLE_EVENT_FIXTURE_AT_LEAST_ONCE_AND_DEVICE_ACK_PASS');
  const revKey=requestKey(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);

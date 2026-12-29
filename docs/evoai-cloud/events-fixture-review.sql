@@ -75,7 +75,7 @@ DECLARE x record;d ravdic_desktop_grant_private.devices%ROWTYPE;items jsonb;more
  page AS MATERIALIZED(SELECT * FROM eligible ORDER BY revision LIMIT 50),
  mark_delivery AS(INSERT INTO ravdic_evoai_events_private.delivery(subject_id,device_id,event_id)
   SELECT subject_id,x.device_id,event_id FROM page ON CONFLICT DO NOTHING RETURNING event_id)
- SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('version',1,'product','evoai','userId',p.subject_id,'eventId',p.event_id,'owner',p.owner,'type',p.event_type,'payload',p.payload) ORDER BY p.revision) FROM page),'[]'),
+ SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('version',1,'product','evoai','userId',p.subject_id,'eventId',p.event_id,'owner',p.owner,'type',p.event_type,'payload',p.payload) ORDER BY p.revision) FROM page p),'[]'),
  (SELECT count(*)>50 FROM eligible) INTO items,more;
  INSERT INTO ravdic_evoai_events_private.poll_cursor(subject_id,device_id,expires_at) VALUES(x.subject_id,x.device_id,statement_timestamp()+interval '1 hour') RETURNING cursor_id INTO cid;
  RETURN jsonb_build_object('status',200,'data',jsonb_build_object('cursor',cid,'more',more,'items',items));
