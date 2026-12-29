@@ -607,7 +607,8 @@ DECLARE a ravdic_desktop_grant_private.app_sessions%ROWTYPE;v ravdic_desktop_gra
  IF NOT FOUND OR NOT ravdic_desktop_grant_private.app_session_renewable(a) THEN RETURN jsonb_build_object('state','denied');END IF;
  IF a.authority_until>statement_timestamp()+interval '5 minutes' THEN RETURN jsonb_build_object('state','not_needed');END IF;
  SELECT * INTO v FROM ravdic_desktop_grant_private.upstream_vault z WHERE z.upstream_session_id=a.upstream_session_id AND z.subject_id=a.subject_id AND z.authority_key=a.authority_key AND z.issued_aal=a.issued_aal AND z.control_generation=a.control_generation AND z.pilot_revision=a.pilot_revision FOR UPDATE;
- IF NOT FOUND OR v.state IN('ambiguous','revoked') THEN RETURN jsonb_build_object('state','reauth_required');END IF;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_configured');END IF;
+ IF v.state IN('ambiguous','revoked') THEN RETURN jsonb_build_object('state','reauth_required');END IF;
  IF v.state='refreshing' THEN
   IF v.lease_until<=statement_timestamp() THEN
    UPDATE ravdic_desktop_grant_private.upstream_vault z SET state='ambiguous',ciphertext=NULL,lease_hash=NULL,lease_until=NULL WHERE z.upstream_session_id=v.upstream_session_id;
@@ -616,7 +617,7 @@ DECLARE a ravdic_desktop_grant_private.app_sessions%ROWTYPE;v ravdic_desktop_gra
   END IF;
   RETURN jsonb_build_object('state','busy');END IF;
  UPDATE ravdic_desktop_grant_private.upstream_vault z SET state='refreshing',lease_hash=p_lease_hash,lease_until=statement_timestamp()+interval '30 seconds' WHERE z.upstream_session_id=v.upstream_session_id;
- RETURN jsonb_build_object('state','claimed','userId',v.subject_id,'upstreamSessionId',v.upstream_session_id,'keyVersion',v.key_version,'ciphertext',encode(v.ciphertext,'hex'));
+ RETURN jsonb_build_object('state','claimed','userId',v.subject_id,'upstreamSessionId',v.upstream_session_id,'issuedAal',v.issued_aal,'keyVersion',v.key_version,'ciphertext',encode(v.ciphertext,'hex'));
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.commit_upstream_renewal(p_id uuid,p_lease_hash bytea,p_subject uuid,p_session uuid,p_aal text,p_exp timestamptz,p_key text,p_cipher bytea) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
