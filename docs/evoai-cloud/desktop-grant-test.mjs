@@ -19,6 +19,7 @@ assert.equal(check(code,gen()),'');assert.equal(check(code,v,'http://127.0.0.1:4
 const results=await Promise.all(Array.from({length:10},()=>asyncRead(consume(code,v))));
 assert.equal(results.filter(x=>x===A+':'+S).length,1);assert.equal(results.filter(x=>x==='').length,9);assert.equal(check(code,v),'');
 for(let i=0;i<20;i++){const c=gen(),p=gen();assert.equal(issue(c,p),'t');assert.equal(check(c,p),A+':'+S);assert.equal(check(c,p),'');}
-code=gen();v=gen();assert.equal(issue(code,v),'t');read("INSERT INTO auth.mfa_factors VALUES('"+A+"','verified')");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');read("UPDATE auth.sessions SET aal='aal2' WHERE id='"+S+"'");assert.equal(check(code,v),A+':'+S);
+code=gen();v=gen();assert.equal(issue(code,v),'t');read("INSERT INTO auth.mfa_factors VALUES('"+A+"','verified')");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');read("UPDATE auth.sessions SET aal='aal2' WHERE id='"+S+"'");assert.equal(check(code,v),'');
+code=gen();v=gen();assert.equal(issue(code,v),'t');assert.equal(check(code,v),A+':'+S);
 code=gen();v=gen();assert.equal(issue(code,v),'t');read("DELETE FROM auth.sessions WHERE id='"+S+"'");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
 console.log('DESKTOP_ONE_TIME_GRANT_ATOMIC_BOUNDARY_PASS');

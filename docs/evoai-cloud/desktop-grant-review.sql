@@ -8,6 +8,7 @@ CREATE TABLE ravdic_desktop_grant_private.grants (
   subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   upstream_session_id uuid NOT NULL REFERENCES auth.sessions(id) ON DELETE CASCADE,
   upstream_client_id uuid NOT NULL,
+  issued_aal text NOT NULL CHECK(issued_aal IN ('aal1','aal2')),
   redirect_uri text NOT NULL CHECK(redirect_uri ~ '^http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/callback$'),
   challenge text NOT NULL CHECK(challenge ~ '^[A-Za-z0-9_-]{43}$'),
   expires_at timestamptz NOT NULL,
@@ -42,8 +43,8 @@ BEGIN
   OR p_expires IS NULL OR p_expires<=statement_timestamp() OR p_expires>statement_timestamp()+interval '2 minutes'
   OR NOT ravdic_desktop_grant_private.authoritative_session(p_subject,p_session,p_client)
  THEN RETURN false;END IF;
- INSERT INTO ravdic_desktop_grant_private.grants(code_hash,subject_id,upstream_session_id,upstream_client_id,redirect_uri,challenge,expires_at)
- VALUES(p_hash,p_subject,p_session,p_client,p_redirect,p_challenge,p_expires) ON CONFLICT DO NOTHING;
+ INSERT INTO ravdic_desktop_grant_private.grants(code_hash,subject_id,upstream_session_id,upstream_client_id,issued_aal,redirect_uri,challenge,expires_at)
+ SELECT p_hash,p_subject,p_session,p_client,s.aal::text,p_redirect,p_challenge,p_expires FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id=p_client AND s.aal::text IN('aal1','aal2') ON CONFLICT DO NOTHING;
  RETURN FOUND;
 END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.consume_grant(p_code text,p_verifier text,p_redirect text,p_client uuid)
@@ -57,6 +58,7 @@ BEGIN
     AND g.challenge=translate(rtrim(encode(sha256(convert_to(p_verifier,'UTF8')),'base64'),'='),'+/','-_')
     AND g.redirect_uri=p_redirect AND g.upstream_client_id=p_client
     AND g.expires_at>statement_timestamp()
+    AND EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=g.upstream_session_id AND s.aal::text=g.issued_aal)
     AND ravdic_desktop_grant_private.authoritative_session(g.subject_id,g.upstream_session_id,g.upstream_client_id)
   RETURNING g.subject_id,g.upstream_session_id;
 END $f$;
