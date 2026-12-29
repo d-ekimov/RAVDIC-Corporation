@@ -13,6 +13,9 @@ const consume=(code,v,redirect=uri,client=C)=>"SELECT subject_id||':'||upstream_
 const check=(code,v,redirect,client)=>read(consume(code,v,redirect,client));
 assert.equal(read("SELECT has_schema_privilege('authenticated','"+ns+"','USAGE')"),'f');
 assert.equal(read("SELECT has_function_privilege('authenticated','"+ns+".consume_grant(text,text,text,uuid)','EXECUTE')"),'f');
+assert.equal(issue(gen(),gen()),'f');
+read("UPDATE "+ns+".control SET mode='pilot',upstream_client_id='"+C+"'");
+assert.equal(issue(gen(),gen(),B,D),'f');
 for(const u of ['http://127.0.0.1:0/callback','http://127.0.0.1:65536/callback','http://127.0.0.1:80/callback','http://127.0.0.1:049152/callback','http://localhost:49152/callback','http://127.0.0.1:49152/callback?bad=1','http://127.0.0.1:49152/callback#frag','http://127.0.0.1:49152/callback/','https://127.0.0.1:49152/callback','http://127.0.0.1.evil.invalid:49152/callback'])assert.equal(issue(gen(),gen(),A,S,C,u),'f');
 let code=gen(),v=gen();assert.equal(issue(code,v,B,S),'f');assert.equal(issue(code,v,A,S,D),'f');assert.equal(issue(code,v,A,S,C,uri,"statement_timestamp()-interval '1 second'"),'f');assert.equal(issue(code,v,A,S,C,uri,"statement_timestamp()+interval '3 minutes'"),'f');assert.equal(issue(code,v),'t');assert.equal(issue(code,v),'f');
 assert.equal(check(code,gen()),'');assert.equal(check(code,v,'http://127.0.0.1:49153/callback'),'');assert.equal(check(code,v,uri,D),'');
@@ -21,5 +24,13 @@ assert.equal(results.filter(x=>x===A+':'+S).length,1);assert.equal(results.filte
 for(let i=0;i<20;i++){const c=gen(),p=gen();assert.equal(issue(c,p),'t');assert.equal(check(c,p),A+':'+S);assert.equal(check(c,p),'');}
 code=gen();v=gen();assert.equal(issue(code,v),'t');read("INSERT INTO auth.mfa_factors VALUES('"+A+"','verified')");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');read("UPDATE auth.sessions SET aal='aal2' WHERE id='"+S+"'");assert.equal(check(code,v),'');
 code=gen();v=gen();assert.equal(issue(code,v),'t');assert.equal(check(code,v),A+':'+S);
+code=gen();v=gen();assert.equal(issue(code,v),'t');
+read("UPDATE public.ravdic_user_products SET allowed=false,updated_at=clock_timestamp() WHERE user_id='"+A+"'");
+assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
+read("UPDATE public.ravdic_user_products SET allowed=true,updated_at=clock_timestamp() WHERE user_id='"+A+"'");
+assert.equal(check(code,v),'');code=gen();v=gen();assert.equal(issue(code,v),'t');
+read("UPDATE auth.oauth_clients SET client_type='public' WHERE id='"+C+"'");
+assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
+read("UPDATE auth.oauth_clients SET client_type='confidential' WHERE id='"+C+"'");
 code=gen();v=gen();assert.equal(issue(code,v),'t');read("DELETE FROM auth.sessions WHERE id='"+S+"'");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
 console.log('DESKTOP_ONE_TIME_GRANT_ATOMIC_BOUNDARY_PASS');
