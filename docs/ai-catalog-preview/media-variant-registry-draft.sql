@@ -5,12 +5,12 @@ REVOKE ALL ON SCHEMA ravdic_ai_media_catalog_private FROM PUBLIC,anon,authentica
 CREATE TABLE ravdic_ai_media_catalog_private.control(singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),review_enabled boolean NOT NULL DEFAULT false);
 INSERT INTO ravdic_ai_media_catalog_private.control DEFAULT VALUES;
 CREATE TABLE ravdic_ai_media_catalog_private.modes(
- mode_key text PRIMARY KEY CHECK(mode_key~'^[a-z][a-z0-9._-]{1,119}$'),model_id text NOT NULL,category text NOT NULL CHECK(category IN('image','video','audio','research','search')),
+ mode_key text PRIMARY KEY CHECK(mode_key~'^[a-z][a-z0-9._-]{1,91}$'),model_id text NOT NULL,category text NOT NULL CHECK(category IN('image','video','audio','research','search')),
  provider_key text NOT NULL,provider_slug text NOT NULL,default_name text NOT NULL,variant text NOT NULL,source_state text NOT NULL CHECK(source_state IN('pipeline_tested','metadata_only','unverified','provider_unavailable','voice_unverified','account_unit_unverified')),
  required_units text[] NOT NULL CHECK(array_position(required_units,NULL) IS NULL),contract jsonb NOT NULL CHECK(jsonb_typeof(contract)='object'),
  product_key text NOT NULL DEFAULT 'ai_studio' REFERENCES public.ravdic_products(product_key),
  -- Finance identity is per exact variant, not the shared provider slug.
- billing_identity text GENERATED ALWAYS AS ('variant:'||mode_key) STORED UNIQUE
+ billing_identity text GENERATED ALWAYS AS ('variant.'||mode_key) STORED UNIQUE
 );
 CREATE TABLE ravdic_ai_media_catalog_private.settings(
  mode_key text PRIMARY KEY REFERENCES ravdic_ai_media_catalog_private.modes(mode_key),name text NOT NULL CHECK(length(btrim(name)) BETWEEN 1 AND 100 AND name!~'[<>]'),sort_order int NOT NULL CHECK(sort_order BETWEEN 0 AND 100000),

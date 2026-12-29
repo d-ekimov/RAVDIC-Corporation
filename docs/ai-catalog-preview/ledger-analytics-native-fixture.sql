@@ -46,10 +46,10 @@ RESET ROLE;
 UPDATE ravdic_ai_ledger_analytics_private.control SET review_enabled=true;
 -- Actual existing kernel, synthetic test-only prices and bonus balance from prior cases.
 INSERT INTO public.ravdic_billing_units(unit_key,name_ru,name_en) VALUES('video_second','Fixture video sec','Fixture video sec') ON CONFLICT DO NOTHING;
-SELECT public.ravdic_create_billing_service('ai_studio','variant:gemini-omni-flash-1-2.image.360p','genapi','variant:gemini-omni-flash-1-2.image.360p','Synthetic image video','Synthetic image video');
-SELECT public.ravdic_publish_service_price((SELECT service_id FROM public.ravdic_billing_services WHERE service_key='variant:gemini-omni-flash-1-2.image.360p'),'RUB','video_second',1,100000,5000,transaction_timestamp());
-SELECT public.ravdic_set_billing_service_enabled((SELECT service_id FROM public.ravdic_billing_services WHERE service_key='variant:gemini-omni-flash-1-2.image.360p'),true);
-SELECT public.ravdic_create_usage_request('10000000-0000-4000-8000-000000000003',(SELECT service_id FROM public.ravdic_billing_services WHERE service_key='variant:gemini-omni-flash-1-2.image.360p'),'RUB','fixture-analytics-video');
+SELECT public.ravdic_create_billing_service('ai_studio','variant.gemini-omni-flash-1-2.image.360p','genapi','variant.gemini-omni-flash-1-2.image.360p','Synthetic image video','Synthetic image video');
+SELECT public.ravdic_publish_service_price((SELECT service_id FROM public.ravdic_billing_services WHERE service_key='variant.gemini-omni-flash-1-2.image.360p'),'RUB','video_second',1,100000,5000,transaction_timestamp());
+SELECT public.ravdic_set_billing_service_enabled((SELECT service_id FROM public.ravdic_billing_services WHERE service_key='variant.gemini-omni-flash-1-2.image.360p'),true);
+SELECT public.ravdic_create_usage_request('10000000-0000-4000-8000-000000000003',(SELECT service_id FROM public.ravdic_billing_services WHERE service_key='variant.gemini-omni-flash-1-2.image.360p'),'RUB','fixture-analytics-video');
 SELECT public.ravdic_reserve_usage_request((SELECT request_id FROM public.ravdic_usage_requests WHERE idempotency_key='fixture-analytics-video'),40,clock_timestamp()+interval '1 hour');
 SELECT public.ravdic_begin_usage_execution((SELECT request_id FROM public.ravdic_usage_requests WHERE idempotency_key='fixture-analytics-video'));
 SELECT public.ravdic_record_usage_item((SELECT request_id FROM public.ravdic_usage_requests WHERE idempotency_key='fixture-analytics-video'),'video_second',3);

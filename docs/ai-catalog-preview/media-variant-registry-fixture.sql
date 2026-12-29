@@ -18,10 +18,10 @@ SELECT public.fixture_assert((public.ravdic_ai_media_catalog_read_v1()->>'review
 RESET ROLE;
 UPDATE ravdic_ai_media_catalog_private.control SET review_enabled=true;
 INSERT INTO public.ravdic_billing_services VALUES
- ('20000000-0000-0000-0000-000000000020','ai_studio','variant:gemini-omni-flash-1-2.text.360p','genapi','variant:gemini-omni-flash-1-2.text.360p',true),
- ('20000000-0000-0000-0000-000000000021','ai_studio','variant:gemini-omni-flash-1-2.image.360p','genapi','variant:gemini-omni-flash-1-2.image.360p',true),
+ ('20000000-0000-0000-0000-000000000020','ai_studio','variant.gemini-omni-flash-1-2.text.360p','genapi','variant.gemini-omni-flash-1-2.text.360p',true),
+ ('20000000-0000-0000-0000-000000000021','ai_studio','variant.gemini-omni-flash-1-2.image.360p','genapi','variant.gemini-omni-flash-1-2.image.360p',true),
  ('20000000-0000-0000-0000-000000000022','ai_studio','ordinary-gemini-slug','genapi','gemini-omni-flash-1-2',true),
- ('20000000-0000-0000-0000-000000000023','ai_studio','variant:tavily.search.basic','tavily','variant:tavily.search.basic',true);
+ ('20000000-0000-0000-0000-000000000023','ai_studio','variant.tavily.search.basic','tavily','variant.tavily.search.basic',true);
 SET ROLE authenticated;
 SELECT public.fixture_assert(jsonb_array_length(public.ravdic_ai_media_catalog_read_v1()->'rows')=28,'all modes read');
 SELECT public.fixture_assert(jsonb_array_length(public.ravdic_ai_media_catalog_services_v1('gemini-omni-flash-1-2.image.360p',1)->'rows')=1,'exact service choice only');
