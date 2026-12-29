@@ -18,6 +18,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ravdic-local-admin"
           cd "$RUNNER_TEMP/ravdic-local-admin"
           npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-admin-init.log" 2>&1
+          if [ ! -f supabase/config.toml ]; then npx --yes supabase@3.8.0 config convert --to toml >/dev/null; fi
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path('supabase/config.toml');s=p.read_text()
+          pattern=r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)'
+          section='[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true\n\n'
+          if re.search(pattern,s): s=re.sub(pattern,lambda _:section,s,count=1)
+          else: s+='\n'+section
+          p.write_text(s)
+          PY
           npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-admin-start.log" 2>&1 || { tail -40 "$RUNNER_TEMP/ravdic-admin-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
           umask 077
           npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-admin.env"
