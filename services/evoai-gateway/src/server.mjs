@@ -10,6 +10,10 @@ import pg from 'pg';
 import {createAccountBoundary} from './account-http-boundary.mjs';
 import {createBrowserConsentBoundary} from './browser-consent-http.mjs';
 import {createPgGatewayRuntime,createBrowserBearerVerifier} from './gateway-pg-runtime.mjs';
+import {createUpstreamFirstParty} from './upstream-first-party.mjs';
+import {createProviderBff} from './provider-bff-runtime.mjs';
+import {createBffBrowserBoundary} from './provider-bff-http.mjs';
+import {createBffLoginAssets} from '../web/bff-assets.mjs';
 import {createLoginAssets} from '../web/login-assets.mjs';
 const roleFileName='ravdic_evoai_gateway_login';
 function readSecret(path){if(typeof path!=='string'||!path.startsWith('/')||!statSync(path).isFile())throw Error('Secret file required');const value=readFileSync(path,'utf8').trim();if(!value||value.length>65536)throw Error('Invalid secret configuration');return value;}
@@ -29,17 +33,24 @@ export function loadGatewayConfig(env=process.env){
  const loginPath=env.EVOAI_LOGIN_PATH;if(!safePath(loginPath))throw Error('Fixed login path required');
  const methods=(env.EVOAI_LOGIN_METHODS??'').split(',').filter(Boolean);if(!methods.length||methods.some(m=>!['site','email'].includes(m)))throw Error('Unapproved login method');
  const serveLoginAssets=env.EVOAI_SERVE_LOGIN_ASSETS==='true';if(serveLoginAssets&&(loginPath!=='/evoai/login'||methods.some(m=>m!=='site')))throw Error('Built-in login supports approved site/Google method only');
+ const bffEnabled=env.EVOAI_BFF_ENABLED==='true';
+ if(bffEnabled&&(env.EVOAI_BFF_APPROVED!=='true'||!serveLoginAssets||loginPath!=='/evoai/login'||methods.length!==1||methods[0]!=='site'))throw Error('Explicit BFF pilot approval and login assets required');
+ const publicKey=readSecret(env.EVOAI_PUBLISHABLE_KEY_FILE);if(!publicKey.startsWith('sb_publishable_')){let claims;try{claims=JSON.parse(Buffer.from(publicKey.split('.')[1],'base64url').toString('utf8'));}catch{throw Error('Publishable key required');}if(claims.role!=='anon')throw Error('Publishable key required');}
  const accessTtlMs=integer(env.EVOAI_ACCESS_TTL_MS,60000,900000),refreshTtlMs=integer(env.EVOAI_REFRESH_TTL_MS,accessTtlMs,30*86400000);
- return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey:readSecret(env.EVOAI_PUBLISHABLE_KEY_FILE),dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,accessTtlMs,refreshTtlMs};
+ return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey,dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,bffEnabled,accessTtlMs,refreshTtlMs};
 }
 const digest=v=>createHash('sha256').update(v).digest();
-export function makeService(config,{runtime,verifyBrowserBearer}={}){
- let browser,account,assets;
+export function makeService(config,{runtime,verifyBrowserBearer,providerBff}={}){
+ let browser,account,assets,bffBoundary;
  if(config.enabled){if(!runtime||typeof verifyBrowserBearer!=='function')throw Error('Gateway dependencies required');
   account=createAccountBoundary({enabled:true,backend:runtime.backend});
   // Rate checks happen at the single trusted listener before either boundary. No raw IP retained.
   browser=createBrowserConsentBoundary({enabled:true,origin:config.origin,loginPath:config.loginPath,enabledMethods:config.methods,runtime,verifyBrowserBearer,rateLimit:async()=>true});
-  if(config.serveLoginAssets)assets=createLoginAssets({enabled:true,origin:config.origin,authUrl:config.authBase,publicKey:config.publicKey});
+  if(config.bffEnabled){
+   if(!providerBff||!config.serveLoginAssets)throw Error('BFF service dependencies required');
+   bffBoundary=createBffBrowserBoundary({enabled:true,origin:config.origin,authBase:config.authBase,loginPath:config.loginPath,bff:providerBff});
+   assets=createBffLoginAssets({enabled:true,origin:config.origin});
+  }else if(config.serveLoginAssets)assets=createLoginAssets({enabled:true,origin:config.origin,authUrl:config.authBase,publicKey:config.publicKey});
  }
  function reply(res,status,data=null){res.writeHead(status,{'cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff',...(data===null?{}:{'content-type':'application/json'})});res.end(data===null?'':JSON.stringify(data));}
  return createServer({maxHeaderSize:16*1024,requestTimeout:10000,headersTimeout:5000,keepAliveTimeout:5000},async(req,res)=>{
@@ -53,12 +64,13 @@ export function makeService(config,{runtime,verifyBrowserBearer}={}){
    const supplied=req.headers['x-ravdic-proxy-token'],ip=req.headers['x-ravdic-client-ip'];
    if(typeof supplied!=='string'||supplied.length>1024||!timingSafeEqual(digest(supplied),digest(config.proxyToken))||typeof ip!=='string'||!isIP(ip))return reply(res,403);
    const u=new URL(req.url,config.origin);if(u.origin!==config.origin)return reply(res,400);
-   const group=(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/evoai/login')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
+   const group=(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/evoai/login')||u.pathname.startsWith('/evoai/auth/')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
    const bucket=createHmac('sha256',config.rateKey).update(group+'|'+ip.toLowerCase()).digest();
    if(!await runtime.takeRate(bucket,group==='auth'?30:180,60))return reply(res,429);
    const headers=new Headers();for(const [k,v] of Object.entries(req.headers)){if(k==='x-ravdic-proxy-token'||k==='x-ravdic-client-ip'||v===undefined)continue;for(const x of Array.isArray(v)?v:[v])headers.append(k,x);}
    const init={method:req.method,headers};if(!['GET','HEAD'].includes(req.method)){init.body=Readable.toWeb(req);init.duplex='half';}
-   const handler=assets&&(u.pathname==='/evoai/login'||u.pathname.startsWith('/evoai/login/'))?assets:u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')?browser:account;
+   if(config.bffEnabled&&u.pathname==='/evoai/consent'&&req.method==='POST')return reply(res,503);
+   const handler=bffBoundary&&u.pathname.startsWith('/evoai/auth/')?bffBoundary:assets&&(u.pathname==='/evoai/login'||u.pathname.startsWith('/evoai/login/'))?assets:u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')?browser:account;
    const response=await handler(new Request(u,init));
    const h=Object.fromEntries(response.headers),cs=response.headers.getSetCookie();if(cs.length)h['set-cookie']=cs;
    const body=Buffer.from(await response.arrayBuffer());res.writeHead(response.status,h);res.end(body);
@@ -66,12 +78,15 @@ export function makeService(config,{runtime,verifyBrowserBearer}={}){
  });
 }
 export async function launch(env=process.env){
- const config=loadGatewayConfig(env);let pool,runtime,verifyBrowserBearer;
+ const config=loadGatewayConfig(env);let pool,runtime,verifyBrowserBearer,providerBff,maintenanceTimer,maintenanceActive=false;
  if(config.enabled){pool=new pg.Pool({connectionString:config.dbUrl,ssl:{rejectUnauthorized:true,...(config.ca?{ca:config.ca}:{})},max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
   pool.on('error',()=>{});
-  runtime=createPgGatewayRuntime({pool,authorityKey:config.authorityKey,activeKeyVersion:config.activeKeyVersion,keyring:config.keys,accessTtlMs:config.accessTtlMs,refreshTtlMs:config.refreshTtlMs});
+  const upstream=config.bffEnabled?createUpstreamFirstParty({authBase:config.authBase,publicKey:config.publicKey,callbackUrl:config.origin+'/evoai/auth/callback'}):null;
+  runtime=createPgGatewayRuntime({pool,authorityKey:config.authorityKey,activeKeyVersion:config.activeKeyVersion,keyring:config.keys,accessTtlMs:config.accessTtlMs,refreshTtlMs:config.refreshTtlMs,upstreamTransport:upstream});
+  if(config.bffEnabled){providerBff=createProviderBff({pool,authorityKey:config.authorityKey,activeKeyVersion:config.activeKeyVersion,keyring:config.keys,transport:upstream,enabled:true});
+   maintenanceTimer=setInterval(async()=>{if(maintenanceActive)return;maintenanceActive=true;try{await providerBff.reap(100);await runtime.reapExpiredUpstream(100);}catch{}finally{maintenanceActive=false;}},60000);maintenanceTimer.unref();}
   verifyBrowserBearer=createBrowserBearerVerifier({authBase:config.authBase,publicKey:config.publicKey});}
- const server=makeService(config,{runtime,verifyBrowserBearer});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(config.port,'127.0.0.1',resolve);});
- return{server,async close(){await new Promise(resolve=>server.close(resolve));if(pool)await pool.end();}};
+ const server=makeService(config,{runtime,verifyBrowserBearer,providerBff});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(config.port,'127.0.0.1',resolve);});
+ return{server,async close(){if(maintenanceTimer)clearInterval(maintenanceTimer);await new Promise(resolve=>server.close(resolve));if(pool)await pool.end();}};
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){launch().then(({close})=>{process.once('SIGTERM',()=>close().finally(()=>process.exit(0)));process.once('SIGINT',()=>close().finally(()=>process.exit(0)));console.log('EvoAI account gateway listener started (readiness checked separately)');}).catch(()=>{console.error('EvoAI gateway configuration/startup unavailable');process.exitCode=1;});}
