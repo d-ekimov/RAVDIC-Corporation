@@ -1,7 +1,7 @@
 name: Disposable desktop authorization-code boundary
 on:
   push:
-    branches: ['work/evoai-cloud-006-product-bound-grants-20261230']
+    branches: ['work/evoai-cloud-007-opaque-session-boundary-20261230']
 permissions:
   contents: read
 jobs:
@@ -37,3 +37,4 @@ jobs:
           JS
           psql -h 127.0.0.1 -U postgres -d desktop_grant_fixture -v ON_ERROR_STOP=1 -f /tmp/desktop-grant-local.sql
           node "$dir/desktop-grant-test.mjs"
+          node "$dir/desktop-session-test.mjs"

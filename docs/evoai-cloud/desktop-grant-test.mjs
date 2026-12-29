@@ -29,8 +29,10 @@ read("UPDATE public.ravdic_user_products SET allowed=false,updated_at=clock_time
 assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
 read("UPDATE public.ravdic_user_products SET allowed=true,updated_at=clock_timestamp() WHERE user_id='"+A+"'");
 assert.equal(check(code,v),'');code=gen();v=gen();assert.equal(issue(code,v),'t');
-read("UPDATE auth.oauth_clients SET client_type='public' WHERE id='"+C+"'");
+read("UPDATE auth.oauth_clients SET client_type='public',updated_at=clock_timestamp() WHERE id='"+C+"'");
 assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
-read("UPDATE auth.oauth_clients SET client_type='confidential' WHERE id='"+C+"'");
+read("UPDATE auth.oauth_clients SET client_type='confidential',updated_at=clock_timestamp() WHERE id='"+C+"'");
+assert.equal(check(code,v),'');
+code=gen();v=gen();assert.equal(issue(code,v),'t');read("UPDATE "+ns+".control SET mode='disabled'");assert.equal(check(code,v),'');read("UPDATE "+ns+".control SET mode='pilot'");assert.equal(check(code,v),'');
 code=gen();v=gen();assert.equal(issue(code,v),'t');read("DELETE FROM auth.sessions WHERE id='"+S+"'");assert.equal(check(code,v),'');assert.equal(issue(gen(),gen()),'f');
 console.log('DESKTOP_ONE_TIME_GRANT_ATOMIC_BOUNDARY_PASS');
