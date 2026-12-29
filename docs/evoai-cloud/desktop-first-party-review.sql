@@ -561,7 +561,7 @@ CREATE TABLE ravdic_desktop_grant_private.upstream_vault(
  CHECK((state='refreshing')=(lease_hash IS NOT NULL AND lease_until IS NOT NULL)),CHECK(lease_hash IS NULL OR octet_length(lease_hash)=32)
 );
 ALTER TABLE ravdic_desktop_grant_private.upstream_vault ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON ravdic_desktop_grant_private.upstream_vault FROM PUBLIC,anon,authenticated,service_role,ravdic_evoai_gateway;
+REVOKE ALL ON ravdic_desktop_grant_private.upstream_vault FROM PUBLIC,anon,authenticated,service_role;
 -- Only a future trusted server-side PKCE/BFF, after official Auth verification, may call this.
 CREATE FUNCTION ravdic_desktop_grant_private.store_upstream_fixture(p_subject uuid,p_session uuid,p_authority uuid,p_aal text,p_exp timestamptz,p_key text,p_cipher bytea) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
