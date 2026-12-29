@@ -18,6 +18,7 @@ const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true
 const AI_CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiCatalogEnabled===true;
 const AI_PRICING_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPricingEvidenceEnabled===true;
 const AI_PROPOSAL_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPriceProposalEnabled===true;
+const AI_PUBLIC_PRICE_SNAPSHOT_ENABLED=window.RAVDICCloud?.config?.aiPublicPriceSnapshotEnabled===true;
 const AI_MEDIA_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiMediaCatalogEnabled===true;
 const AI_ANALYTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiAnalyticsEnabled===true;
 const AI_LEDGER_ANALYTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiLedgerAnalyticsEnabled===true;
@@ -586,6 +587,11 @@ function aiPricingBind(){
  sel.onchange=choose;unit.onchange=choose;
  $('ai-price-read').disabled=!available||!sel.value||Boolean(aiPrice.handle);$('ai-price-read').onclick=()=>priceLoad();
  $('ai-price-summary').textContent=priceSummaryText(aiPrice.summary);
+ // Public observations are display/prefill only; the existing AAL2 review and confirm still apply.
+ let pub=$('ai-price-public-card');if(pub)pub.replaceChildren();
+ const observed=AI_PUBLIC_PRICE_SNAPSHOT_ENABLED&&aiPricingCanUse()?window.RAVDICPublicTariffs?.cardObservation(sel.value,unit.value):null;
+ if(observed){if(!pub){pub=document.createElement('section');pub.id='ai-price-public-card';$('ai-price-summary').after(pub);}const p=document.createElement('p');p.textContent=t('Публичное наблюдение (не тариф аккаунта): ','Public observation (not account tariff): ')+observed.cost+' ₽ / 1000 · '+observed.variant+' · '+observed.observedAt+' · '+observed.url+' · '+(observed.mcpCorroborated===true?t('Каталог MCP совпадает.','MCP catalog agrees.'):t('MCP не подтверждает точный вариант.','MCP does not confirm the exact variant.'))+' '+observed.note;pub.append(p);
+ const use=document.createElement('button');use.type='button';use.textContent=t('Подставить публичную карточку для проверки','Use public card for review');use.disabled=!editable||aiPrice.route!==observed.route||aiPrice.unit!==observed.unit;use.onclick=()=>{if(!editable||!aiPricingCanUse()||aiPrice.route!==observed.route||aiPrice.unit!==observed.unit)return;aiPrice.kind=observed.kind;aiPrice.url=observed.url;aiPrice.variant=observed.variant;aiPrice.cost=observed.cost;aiPrice.message=t('Поля заполнены из публичного источника. Тариф не изменён.','Fields filled from a public source. Tariff unchanged.');render();};pub.append(use);}
  kind.value=aiPrice.kind;kind.disabled=!editable;kind.onchange=()=>{aiPrice.kind=kind.value;aiPrice.url=kind.value==='public_index'?'https://gen-api.ru/pricing':'';render();};
  for(const [k,id] of [['url','ai-price-url'],['variant','ai-price-variant'],['cost','ai-price-cost']]){const el=$(id);el.value=aiPrice[k];el.disabled=!editable||(k==='url'&&aiPrice.kind==='public_index');el.oninput=()=>{aiPrice[k]=el.value;};}
  $('ai-price-review').disabled=!editable;
@@ -693,6 +699,8 @@ function aiMediaBind(){
  $('ai-media-reload').disabled=!available||Boolean(aiMedia.handle);$('ai-media-reload').onclick=()=>mediaModeLoad();
  const select=$('ai-media-mode');aiOptions(select,aiMedia.rows,r=>r.modeKey,r=>r.name+' · '+r.variant+' · '+r.state,target?.modeKey);select.disabled=!available||Boolean(aiMedia.handle);select.onchange=()=>{mediaModePick(aiMedia.rows.find(x=>x.modeKey===select.value));render();};
  $('ai-media-summary').textContent=target?[target.provider+' / '+target.providerSlug+' · '+target.variant,t('Статус проверки','Evidence state')+': '+target.sourceState,t('Отдельная идентичность тарификации','Separate billing identity')+': '+target.billingIdentity,t('Единицы (кандидат)','Candidate units')+': '+(target.requiredUnits.join(', ')||t('не подтверждены','unverified')),t('Тариф подтверждён','Tariff verified')+': '+(target.priceProofValid?t('Да','Yes'):t('Нет','No')),JSON.stringify(target.contract,null,2)].join('\n'):'';
+ const publicMedia=AI_PUBLIC_PRICE_SNAPSHOT_ENABLED&&aiMediaCanUse()&&access.keys.has('finance.pricing_manage')&&target?window.RAVDICPublicTariffs?.mediaObservation(target.modeKey):null;
+ if(publicMedia)$('ai-media-summary').textContent+='\n'+t('Публичное наблюдение, не тариф аккаунта: ','Public observation, not account tariff: ')+(publicMedia.rate??'—')+' '+publicMedia.currency+' / '+publicMedia.quantity+' '+publicMedia.unit+' · '+publicMedia.source+' · '+publicMedia.note;
  for(const [id,key] of [['ai-media-name','name'],['ai-media-order','sortOrder']]){const e=$(id);e.value=form?.[key]??'';e.disabled=!editable||!form;e.oninput=()=>{if(form)form[key]=key==='sortOrder'?(e.value===''?NaN:Number(e.value)):e.value;};}
  const state=$('ai-media-state');state.value=form?.state||'disabled';state.disabled=!editable||!form;for(const opt of state.options)if(opt.value==='configured')opt.disabled=!(target?.priceProofValid&&target?.bindingValid);
  state.onchange=()=>{if(form){form.state=state.value;if(form.state!=='configured'){form.mobileEnabled=false;form.webEnabled=false;}render();}};

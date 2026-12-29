@@ -1,0 +1,12 @@
+name: Public provider observation review candidate
+on:
+  push:
+    branches: ['work/199-public-price-evidence-review-20261230']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check admin/app.js && node --test tests/public-price-observations.test.cjs tests/ai-price-evidence-admin.test.cjs tests/ai-media-catalog-admin.test.cjs tests/ai-ledger-analytics-admin.test.cjs
