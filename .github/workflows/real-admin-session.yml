@@ -1,0 +1,37 @@
+name: Real AI admin current session and MFA
+on:
+  push:
+    branches: ['work/167-ai-admin-live-session-20261229']
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          node -e "const fs=require('node:fs');const p='docs/ai-catalog-preview/admin-current-session-draft.sql';const s=fs.readFileSync(p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync('docs/ai-catalog-preview/admin-current-session-fixture.sql',s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'))"
+      - name: Start official disposable local Supabase
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-admin"
+          cd "$RUNNER_TEMP/ravdic-local-admin"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-admin-init.log" 2>&1
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-admin-start.log" 2>&1 || { tail -40 "$RUNNER_TEMP/ravdic-admin-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-admin.env"
+      - name: Actual Auth MFA and protected catalog RPC
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-admin.env"
+          set +a
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/real-admin-session-bootstrap.sql
+          node docs/ai-catalog-preview/real-admin-session-rehearsal.mjs
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-admin" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-admin.env"
