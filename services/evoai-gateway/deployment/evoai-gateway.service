@@ -1,0 +1,32 @@
+# Review template only. Not installed or started.
+[Unit]
+Description=RAVDIC EvoAI account gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=evoai-gateway
+Group=evoai-gateway
+WorkingDirectory=/opt/ravdic/evoai-gateway
+Environment=NODE_ENV=production EVOAI_GATEWAY_ENABLED=false EVOAI_GATEWAY_PORT=8787
+EnvironmentFile=-/etc/ravdic/evoai-gateway.env
+ExecStart=/usr/bin/node /opt/ravdic/evoai-gateway/src/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

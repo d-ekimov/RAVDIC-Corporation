@@ -1,0 +1,25 @@
+name: EvoAI reproducible gateway package
+on:
+  push:
+    branches: ['work/evoai-cloud-034-reproducible-gateway-package-20261230']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          cd services/evoai-gateway
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          docker build --pull -t evoai-gateway-fixture .
+          cid=$(docker run --detach --network host --read-only --cap-drop ALL --security-opt no-new-privileges -e EVOAI_GATEWAY_PORT=18787 evoai-gateway-fixture)
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:18787/healthz > /tmp/evoai-health.json; then break; fi; sleep 1; done
+          node -e "require('node:assert/strict').deepEqual(JSON.parse(require('node:fs').readFileSync('/tmp/evoai-health.json')), {running:true,enabled:false})"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Ravdic-Version: 1' http://127.0.0.1:18787/v1/health)" = 503
+          test "$(docker inspect --format '{{.Config.User}}' "$cid")" = node
+          echo GATEWAY_DISABLED_NONROOT_CONTAINER_PASS
