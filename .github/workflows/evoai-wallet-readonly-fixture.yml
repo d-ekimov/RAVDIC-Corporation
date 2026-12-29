@@ -56,10 +56,11 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/desktop-gateway-role-local.sql
           npm install --prefix "$dir" --no-save --ignore-scripts --no-audit --no-fund pg@8.23.1
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/wallet-shape-fixture.sql"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/wallet-readonly-review.sql"
+          psql "$DB_URL" -At -c "SELECT md5(pg_get_functiondef('public.ravdic_check_wallet_restriction(uuid,text,text)'::regprocedure));" > /tmp/wallet-fixture-hash
           node - <<'JS'
-          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/wallet-readonly-review.sql','utf8');if(s.match(/^ROLLBACK;/gm).length!==1||!s.endsWith('ROLLBACK;\n'))throw Error('fixture guard');fs.writeFileSync('/tmp/wallet-readonly-local.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/wallet-readonly-review.sql','utf8');if(s.match(/^ROLLBACK;/gm).length!==1||!s.endsWith('ROLLBACK;\n'))throw Error('fixture guard');const h=fs.readFileSync('/tmp/wallet-fixture-hash','utf8').trim(),prod='e21752ca2d60307e786a490bd976c391';if(!/^[a-f0-9]{32}$/.test(h)||s.split(prod).length!==2)throw Error('fixture restriction guard');const d=s.replace(prod,h);fs.writeFileSync('/tmp/wallet-readonly-rollback.sql',d);fs.writeFileSync('/tmp/wallet-readonly-local.sql',d.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
           JS
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/wallet-readonly-rollback.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/wallet-readonly-local.sql
           node "$dir/desktop-real-pg-gateway.mjs"
       - if: always()

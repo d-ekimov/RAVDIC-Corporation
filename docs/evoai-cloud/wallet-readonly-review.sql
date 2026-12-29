@@ -3,6 +3,9 @@
 BEGIN;
 CREATE SCHEMA ravdic_evoai_wallet_private;
 REVOKE ALL ON SCHEMA ravdic_evoai_wallet_private FROM PUBLIC,anon,authenticated,service_role;
+DO $f$ DECLARE p oid:=to_regprocedure('public.ravdic_check_wallet_restriction(uuid,text,text)');BEGIN
+ IF p IS NULL OR md5(pg_get_functiondef(p)) IS DISTINCT FROM 'e21752ca2d60307e786a490bd976c391' OR has_function_privilege('authenticated',p,'execute') THEN RAISE EXCEPTION 'Existing restriction helper drift';END IF;
+END $f$;
 CREATE TABLE ravdic_evoai_wallet_private.control(singleton boolean PRIMARY KEY CHECK(singleton),mode text NOT NULL CHECK(mode IN('disabled','fixture')),currency text NOT NULL CHECK(currency~'^[A-Z]{3}$'));
 INSERT INTO ravdic_evoai_wallet_private.control VALUES(true,'disabled','RUB');
 ALTER TABLE ravdic_evoai_wallet_private.control ENABLE ROW LEVEL SECURITY;
@@ -45,14 +48,14 @@ DECLARE x record;c public.ravdic_currencies%ROWTYPE;items jsonb;bad boolean;BEGI
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
  IF NOT EXISTS(SELECT 1 FROM public.ravdic_wallets w WHERE w.user_id=x.subject_id AND w.currency_code=c.currency_code) THEN RETURN jsonb_build_object('status',503);END IF;
  -- Use settled usage only, exact ledger amount if present. Never infer character owner.
- WITH page AS MATERIALIZED(SELECT s.request_id,s.created_at,s.amount_minor,a.service_key,l.entry_id,l.amount_minor AS ledger_amount
+ WITH page AS MATERIALIZED(SELECT s.request_id,s.created_at,s.amount_minor,s.ledger_entry_id,a.service_key,l.entry_id,l.operation_type,l.amount_minor AS ledger_amount
  FROM public.ravdic_usage_settlements s JOIN public.ravdic_usage_requests r ON r.request_id=s.request_id AND r.user_id=s.user_id AND r.currency_code=s.currency_code
  JOIN public.ravdic_billing_services a ON a.service_id=r.service_id AND a.product_key='evoai'
  LEFT JOIN public.ravdic_wallet_ledger l ON l.entry_id=s.ledger_entry_id AND l.user_id=s.user_id AND l.currency_code=s.currency_code AND l.product_key='evoai'
  WHERE s.user_id=x.subject_id AND s.currency_code=c.currency_code ORDER BY s.created_at DESC,s.request_id DESC LIMIT 200)
  SELECT coalesce(jsonb_agg(jsonb_build_object('amount',CASE WHEN q.entry_id IS NULL THEN '0' ELSE q.ledger_amount::text END,'at',floor(extract(epoch FROM q.created_at)*1000)::bigint,
  'category',q.service_key,'currency',c.currency_code,'scale',c.minor_units) ORDER BY q.created_at DESC,q.request_id DESC),'[]'),
- coalesce(bool_or((q.entry_id IS NULL AND q.amount_minor<>0) OR (q.entry_id IS NOT NULL AND(abs(q.ledger_amount::numeric)<>abs(q.amount_minor::numeric))) OR q.service_key!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'),false)
+ coalesce(bool_or((q.entry_id IS NULL AND(q.amount_minor<>0 OR q.ledger_entry_id IS NOT NULL)) OR (q.entry_id IS NOT NULL AND(q.operation_type<>'charge' OR q.ledger_amount::numeric<>-q.amount_minor::numeric OR q.amount_minor<=0)) OR q.service_key!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$'),false)
  INTO items,bad FROM page q;
  IF bad THEN RETURN jsonb_build_object('status',503);END IF;
  RETURN jsonb_build_object('status',200,'data',jsonb_build_object('items',items));

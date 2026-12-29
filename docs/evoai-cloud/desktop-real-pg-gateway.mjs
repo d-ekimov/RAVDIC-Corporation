@@ -118,7 +118,7 @@ try{
  sql("INSERT INTO public.ravdic_wallet_fund_balances VALUES("+aQ+",'RUB','synthetic',9007199254740993,123),("+bQ+",'RUB','synthetic',777,0)");
  const bal=rd('read_balance');assert.equal(bal.status,200);assert.equal(bal.data.available,'9007199254740870');assert.equal(bal.data.reserved,'123');assert.equal(bal.data.scale,2);
  const entry=randomUUID(),other=randomUUID(),foreign=randomUUID(),svc=randomUUID(),svcOther=randomUUID(),req=randomUUID(),reqOther=randomUUID();
- sql("INSERT INTO public.ravdic_wallet_ledger(entry_id,user_id,currency_code,operation_type,amount_minor,product_key) VALUES("+[entry,A.id,'RUB','usage'].map(quote).join(',')+",-99,'evoai'),("+[other,A.id,'RUB','usage'].map(quote).join(',')+",-88,'ai-studio'),("+[foreign,B.id,'RUB','usage'].map(quote).join(',')+",-777,'evoai')");
+ sql("INSERT INTO public.ravdic_wallet_ledger(entry_id,user_id,currency_code,operation_type,amount_minor,product_key) VALUES("+[entry,A.id,'RUB','charge'].map(quote).join(',')+",-99,'evoai'),("+[other,A.id,'RUB','charge'].map(quote).join(',')+",-88,'ai-studio'),("+[foreign,B.id,'RUB','charge'].map(quote).join(',')+",-777,'evoai')");
  sql("INSERT INTO public.ravdic_billing_services(service_id,product_key,service_key) VALUES("+quote(svc)+",'evoai','fixture-model'),("+quote(svcOther)+",'ai-studio','other-model')");
  sql("INSERT INTO public.ravdic_usage_requests VALUES("+[req,A.id,svc,'RUB'].map(quote).join(',')+"),("+[reqOther,A.id,svcOther,'RUB'].map(quote).join(',')+")");
  sql("INSERT INTO public.ravdic_usage_settlements(request_id,user_id,currency_code,ledger_entry_id,amount_minor) VALUES("+[req,A.id,'RUB',entry].map(quote).join(',')+",99),("+[reqOther,A.id,'RUB',other].map(quote).join(',')+",88)");
