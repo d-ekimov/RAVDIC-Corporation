@@ -42,7 +42,7 @@ const rejected=await request('/user',{token:access});assert.ok(rejected.status>=
 const access2=gen(),refresh2=gen();
 assert.equal(sql("SELECT subject_id||':'||session_id FROM "+ns+".rotate_session("+[appId,refresh].map(quote).join(',')+","+h(access2)+","+h(refresh2)+",statement_timestamp()+interval '10 minutes')"),A.id+':'+appId);
 assert.equal(authenticate(access),'');assert.equal(authenticate(access2),A.id+':'+appId);
-const revoked=await request('/user/oauth/grants/'+client,{token:A.browser,method:'DELETE'});status(revoked,[200,204],'upstream grant revocation');
+const revoked=await request('/user/oauth/grants?client_id='+encodeURIComponent(client),{token:A.browser,method:'DELETE'});status(revoked,[200,204],'upstream grant revocation');
 assert.equal(authenticate(access2),'','upstream revocation must immediately block app session');
 console.log('CONFIDENTIAL_IDP_DESKTOP_OPAQUE_ROUNDTRIP_PASS');
 // MFA feasibility: official upstream may not preserve AAL2 on OAuth client sessions.
