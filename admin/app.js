@@ -17,6 +17,7 @@ const STAFF_CONSOLE_VERIFIED=window.RAVDICCloud?.config?.staffConsoleEnabled===t
 const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true;
 const AI_CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiCatalogEnabled===true;
 const AI_PRICING_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPricingEvidenceEnabled===true;
+const AI_PROPOSAL_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPriceProposalEnabled===true;
 const AI_ANALYTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiAnalyticsEnabled===true;
 const DIALOGUES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.dialoguesEnabled===true;
 let dialogueTarget=null;
@@ -569,7 +570,7 @@ async function aiSubmit(){if(!aiCatalogCanManage()||aiCatalog.busy||aiCatalog.un
 const aiPriceInitial=()=>({route:'',unit:'input_token',kind:'public_index',url:'https://gen-api.ru/pricing',variant:'',cost:'',summary:null,handle:null,review:'',message:'',busy:false});
 let aiPrice=aiPriceInitial(),priceGeneration=0;
 function aiPricingCanUse(){return AI_PRICING_BACKEND_VERIFIED&&aiCatalogCanUse()&&access.keys.has('finance.pricing_manage');}
-function priceReset(){priceGeneration++;aiPrice=aiPriceInitial();}
+function priceReset(){priceGeneration++;aiPrice=aiPriceInitial();proposalReset();}
 function priceRate(v){if(v===null)return '—';const n=BigInt(v),sign=n<0n?'-':'',a=n<0n?-n:n;return sign+(a/1000000n).toString()+'.'+(a%1000000n).toString().padStart(6,'0');}
 function priceSummaryText(x){if(!x)return '';const states={needs_sources:t('Не хватает источников','Missing sources'),conflict:t('Источники противоречат','Sources disagree'),variant_unconfirmed:t('Вариант не подтверждён','Unconfirmed variant'),stale_observation:t('Устаревшее наблюдение','Stale observation'),matching_public_unverified:t('Публичные цены совпадают, но не подтверждены','Matching public prices, unverified')};let lines=[states[x.status],t('Единица: ₽ / 1000 токенов. Публикация отключена.','Unit: RUB / 1000 tokens. Publication disabled.')];for(const [label,row] of [[t('Таблица','Index'),x.publicIndex],[t('Карточка','Card'),x.modelCard]]){lines.push(label+': '+(row?row.source+' · '+row.variant+' · '+row.recordedAt+'\n'+t('Было / стало / разница / кандидат цены','Previous / current / delta / proposed sale')+': '+[row.previousCostCalculation,row.costCalculation,row.deltaCalculation,row.proposedSaleCalculation].map(priceRate).join(' / '):'—'));}return lines.join('\n');}
 function aiPricingBind(){
@@ -609,6 +610,73 @@ async function priceSubmit(){
  aiPrice.cost='';await priceLoad(r.changed?t('Наблюдение записано; тариф не изменён.','Observation recorded; tariff unchanged.'):t('Наблюдение уже записано.','Observation already recorded.'));
 }
 
+
+
+const proposalInitial=()=>({model:'',proof:'',proofs:null,list:null,selected:'',effective:'',override:'',reason:'',handle:null,review:'',busy:false,uncertain:false,message:''});
+let aiProposal=proposalInitial(),proposalGeneration=0;
+function proposalReset(){proposalGeneration++;aiProposal=proposalInitial();}
+function aiProposalCanUse(){return AI_PROPOSAL_BACKEND_VERIFIED&&aiCatalogCanUse()&&access.keys.has('finance.pricing_manage');}
+function proposalMicros(value){if(value==='')return null;if(!/^(0|[1-9][0-9]{0,12})(\.[0-9]{1,6})?$/.test(value))return undefined;const [a,b='']=value.split('.');const n=BigInt(a)*1000000n+BigInt(b.padEnd(6,'0'));return n<=9223372036854775807n?n.toString():undefined;}
+function proposalPriceText(x){
+ if(!x)return '—';return priceRate(x.costCalculation)+' + '+priceRate(x.markupCalculation)+' = '+priceRate((BigInt(x.costCalculation)+BigInt(x.markupCalculation)).toString())+' ₽ / '+x.quantityPerRate;
+}
+function proposalSummary(x){
+ if(!x)return '';return [x.modelId+' · '+x.unit,t('Предыдущая цена','Previous rate')+': '+proposalPriceText(x.previousPrice),t('Предлагаемая цена','Proposed rate')+': '+proposalPriceText(x),t('Наценка','Markup')+': '+x.markupKind+(x.overrideReason?' · '+x.overrideReason:''),t('Вступает в силу (UTC)','Effective (UTC)')+': '+new Date(x.effectiveFrom).toISOString(),t('Статус','State')+': '+x.state,t('Публикация отключена','Publication disabled')].join('\n');
+}
+function aiProposalBind(){
+ const status=$('ai-proposal-status');if(!status)return;
+ const available=aiProposalCanUse()&&!aiProposal.busy&&!aiCatalog.busy,editable=available&&!aiProposal.handle&&!aiProposal.uncertain;
+ status.textContent=aiProposal.busy?t('Загрузка…','Loading…'):aiProposal.message||t('Публикация отключена.','Publication disabled.');
+ const model=$('ai-proposal-model');aiOptions(model,aiCatalog.rows,r=>r.id,r=>r.name,aiProposal.model);model.disabled=!editable;
+ model.onchange=()=>{aiProposal.model=model.value;aiProposal.proofs=null;aiProposal.proof='';aiProposal.handle=null;aiProposal.review='';render();};
+ const proof=$('ai-proposal-proof'),proofs=aiProposal.proofs?.rows||[];
+ aiOptions(proof,proofs,r=>r.proofId,r=>r.unit+' · '+priceRate(r.costCalculation)+' ₽ / '+r.quantityPerRate+(r.fresh?'':' · '+t('устарело','stale')),aiProposal.proof);proof.disabled=!editable;
+ proof.onchange=()=>{aiProposal.proof=proof.value;render();};
+ const selectedProof=proofs.find(x=>x.proofId===aiProposal.proof);
+ $('ai-proposal-proof-summary').textContent=selectedProof?t('Проверенная себестоимость','Verified cost')+': '+priceRate(selectedProof.costCalculation)+' ₽ / '+selectedProof.quantityPerRate+'\n'+t('Предыдущая цена','Previous rate')+': '+proposalPriceText(selectedProof.previousPrice)+'\n'+t('Срок доказательства','Evidence until')+': '+selectedProof.verifiedUntil:aiProposal.proofs?.state==='binding_required'?t('Сначала необходимо точное подключение сервиса тарификации.','Exact billing service binding required first.'):aiProposal.proofs?t('Нет подтверждённых единиц тарификации.','No verified tariff units.'):'';
+ for(const [id,key] of [['ai-proposal-effective','effective'],['ai-proposal-override','override'],['ai-proposal-reason','reason']]){const e=$(id);e.value=aiProposal[key];e.disabled=!editable;e.oninput=()=>{aiProposal[key]=e.value;};}
+ $('ai-proposal-proof-read').disabled=!available||!aiProposal.model||Boolean(aiProposal.handle);$('ai-proposal-proof-read').onclick=()=>proposalLoad(true);
+ $('ai-proposal-list-read').disabled=!available||Boolean(aiProposal.handle);$('ai-proposal-list-read').onclick=()=>proposalLoad(false);
+ $('ai-proposal-prepare').disabled=!editable||!selectedProof?.fresh;
+ $('ai-proposal-prepare').onclick=()=>{
+  if(!editable||!selectedProof?.fresh||!globalThis.crypto?.randomUUID)return;
+  const effective=new Date(aiProposal.effective+'Z'),override=proposalMicros(aiProposal.override);
+  if(!Number.isFinite(effective.getTime())||override===undefined){aiProposal.message=t('Проверьте дату UTC и точную сумму наценки.','Check UTC date and exact markup.');render();return;}
+  const handle=authController.prepareAiPriceProposal({proposalId:crypto.randomUUID(),proofId:selectedProof.proofId,effectiveFrom:effective.toISOString(),override,reason:override===null?null:aiProposal.reason.trim()},access.user.id);
+  if(!handle){aiProposal.message=t('Предложение не прошло проверку. Обновите тарифы.','Proposal validation failed. Reload tariffs.');render();return;}
+  aiProposal.handle=handle;aiProposal.review=[aiProposal.model+' · '+selectedProof.unit,t('Себестоимость','Cost')+': '+priceRate(selectedProof.costCalculation)+' ₽ / '+selectedProof.quantityPerRate,t('Наценка','Markup')+': '+(override===null?t('Правило ТЗ','Specification default'):priceRate(override)+' ₽ · '+aiProposal.reason),t('Дата UTC','UTC date')+': '+effective.toISOString(),t('Создаётся только предложение. Списаний и публикации нет.','Only a proposal is created. No charges or publication.')].join('\n');render();
+ };
+ const rows=aiProposal.list?.rows||[],list=$('ai-proposal-list');aiOptions(list,rows,r=>r.proposalId,r=>r.modelId+' · '+r.unit+' · '+r.state,aiProposal.selected);list.disabled=!editable;list.onchange=()=>{aiProposal.selected=list.value;render();};
+ const selected=rows.find(x=>x.proposalId===aiProposal.selected);$('ai-proposal-summary').textContent=proposalSummary(selected);
+ for(const [id,decision] of [['ai-proposal-approve','approve'],['ai-proposal-reject','reject']]){
+  const el=$(id);el.disabled=!editable||aiProposal.list?.canApprove!==true||selected?.state!=='proposed'||decision==='approve'&&!selected.fresh;
+  el.onclick=()=>{if(el.disabled)return;const h=authController.prepareAiPriceDecision(selected.proposalId,decision,access.user.id);if(!h)return;aiProposal.handle=h;aiProposal.review=t(decision==='approve'?'Согласовать предложение, без публикации':'Отклонить предложение',decision==='approve'?'Approve proposal, no publication':'Reject proposal')+'\n'+proposalSummary(selected);render();};
+ }
+ $('ai-proposal-confirm-panel').hidden=!aiProposal.handle;$('ai-proposal-confirm-text').textContent=aiProposal.review;
+ $('ai-proposal-confirm').disabled=!available||!aiProposal.handle;$('ai-proposal-confirm').onclick=()=>proposalSubmit();
+ $('ai-proposal-cancel').disabled=!available;$('ai-proposal-cancel').onclick=()=>{aiProposal.handle=null;aiProposal.review='';render();};
+}
+async function proposalLoad(proofs,message=''){
+ if(!aiProposalCanUse()||aiProposal.busy||route()!=='products'||proofs&&!aiProposal.model)return;
+ const mark=++proposalGeneration,actor=access.user.id,model=aiProposal.model;aiProposal.busy=true;aiProposal.handle=null;aiProposal.review='';if(proofs){aiProposal.proofs=null;aiProposal.proof='';}aiProposal.list=null;render();
+ let a=null;if(proofs)a=await authController.aiPriceProofsRead('ai_studio',model,actor);
+ if(suspended||mark!==proposalGeneration||route()!=='products'||access.user?.id!==actor)return;
+ if(a&&['forbidden','stale'].includes(a.state)){aiProposal.busy=false;await refresh(false);return;}
+ const b=await authController.aiPriceProposalsRead(actor);
+ if(suspended||mark!==proposalGeneration||route()!=='products'||access.user?.id!==actor)return;
+ aiProposal.busy=false;if(['forbidden','stale'].includes(b.state)){await refresh(false);return;}
+ if(proofs)aiProposal.proofs=a?.state==='ok'?a.data:null;aiProposal.list=b.state==='ok'?b.data:null;
+ aiProposal.uncertain=b.state!=='ok'||proofs&&a?.state!=='ok';aiProposal.message=aiProposal.uncertain?t('Источник недоступен.','Source unavailable.'):message;render();
+}
+async function proposalSubmit(){
+ if(!aiProposalCanUse()||aiProposal.busy||!aiProposal.handle||route()!=='products')return;
+ const mark=++proposalGeneration,actor=access.user.id,h=aiProposal.handle;aiProposal.busy=true;aiProposal.handle=null;render();
+ const r=await authController.confirmAiPriceProposal(h,actor);
+ if(suspended||mark!==proposalGeneration||route()!=='products'||access.user?.id!==actor)return;
+ aiProposal.busy=false;if(['forbidden','stale'].includes(r.state)){await refresh(false);return;}
+ if(r.state!=='ok'){aiProposal.uncertain=true;aiProposal.message=t('Результат не подтверждён. Обновите данные, автоматического повтора нет.','Result not confirmed. Reload; no automatic retry.');render();return;}
+ aiProposal.proof='';await proposalLoad(Boolean(aiProposal.model),t('Предложение обновлено. Тариф не опубликован.','Proposal updated. No price published.'));
+}
 
 const aiAnalyticsInitial=()=>({filters:{from:new Date(Date.now()-7*86400000).toISOString().slice(0,10),until:new Date(Date.now()+86400000).toISOString().slice(0,10),product:'ai_studio',provider:'',model:'',family:'',category:''},selection:'',data:null,busy:false,message:''});
 let aiAnalytics=aiAnalyticsInitial(),aiAnalyticsGeneration=0;
@@ -758,7 +826,7 @@ function render(){
  if(access.state==='authorized'&&id==='finance'&&FINANCE_READ_BACKEND_VERIFIED)financeBind();
  if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
- if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();if(AI_PRICING_BACKEND_VERIFIED)aiPricingBind();}
+ if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();if(AI_PRICING_BACKEND_VERIFIED)aiPricingBind();if(AI_PROPOSAL_BACKEND_VERIFIED)aiProposalBind();}
  if(access.state==='authorized'&&overviewRoute(id))bindOverview();if(access.state==='authorized'&&id==='analytics'&&AI_ANALYTICS_BACKEND_VERIFIED)aiAnalyticsBind();
 }
 function renderRows(kind,result){
@@ -812,7 +880,7 @@ async function refresh(reloadRows=true){
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedAiAnalyticsBackend:AI_ANALYTICS_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedAiPriceProposalBackend:AI_PROPOSAL_BACKEND_VERIFIED,verifiedAiAnalyticsBackend:AI_ANALYTICS_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}

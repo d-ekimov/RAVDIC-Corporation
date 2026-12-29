@@ -534,6 +534,66 @@
     }
 
 
+
+    // Verified account tariff proposals, never a publication route.
+    const proposalAllowed=()=>options.verifiedAiPriceProposalBackend===true&&options.verifiedAiCatalogBackend===true;
+    const proposalUnit=v=>typeof v==='string'&&/^[a-z][a-z0-9_]{0,79}$/.test(v);
+    const proposalDigest=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+    const proposalQty=v=>Number.isSafeInteger(v)&&v>0&&v<=1000000000&&1000000000%v===0;
+    const proposalMoney=v=>priceInt(v)&&BigInt(v)<=9223372036854775807n;
+    const proposalBase=x=>x===null||exactFields(x,['priceId','version','quantityPerRate','costCalculation','markupCalculation','effectiveFrom'])&&uuid(x.priceId)&&Number.isSafeInteger(x.version)&&x.version>0&&proposalQty(x.quantityPerRate)&&proposalMoney(x.costCalculation)&&proposalMoney(x.markupCalculation)&&supportTimestamp(x.effectiveFrom);
+    const proofRow=x=>exactFields(x,['proofId','unit','quantityPerRate','costCalculation','verifiedAt','verifiedUntil','fresh','previousPrice'])&&uuid(x.proofId)&&proposalUnit(x.unit)&&proposalQty(x.quantityPerRate)&&proposalMoney(x.costCalculation)&&supportTimestamp(x.verifiedAt)&&supportTimestamp(x.verifiedUntil)&&Date.parse(x.verifiedUntil)>Date.parse(x.verifiedAt)&&typeof x.fresh==='boolean'&&proposalBase(x.previousPrice);
+    const proposalFields=['proposalId','product','modelId','revision','routeKey','serviceId','proofId','unit','currency','previousPrice','quantityPerRate','costCalculation','markupCalculation','saleCalculation','markupKind','overrideReason','effectiveFrom','createdBy','createdAt','state','digest'];
+    const proposalRow=(x,list=false)=>exactFields(x,[...proposalFields,...(list?['fresh','approvedAt','publishedPriceId']:['publicationEnabled'])])&&uuid(x.proposalId)&&x.product==='ai_studio'&&aiId(x.modelId)&&Number.isSafeInteger(x.revision)&&x.revision>0&&aiRoute(x.routeKey)&&uuid(x.serviceId)&&uuid(x.proofId)&&proposalUnit(x.unit)&&x.currency==='RUB'&&proposalBase(x.previousPrice)&&proposalQty(x.quantityPerRate)&&proposalMoney(x.costCalculation)&&proposalMoney(x.markupCalculation)&&typeof x.saleCalculation==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(x.saleCalculation)&&BigInt(x.saleCalculation)===BigInt(x.costCalculation)+BigInt(x.markupCalculation)&&['token_default','non_token_default','explicit_override'].includes(x.markupKind)&&(x.markupKind==='explicit_override'?plain(x.overrideReason,500):x.overrideReason===null)&&(x.markupKind!=='token_default'||x.quantityPerRate===1000&&x.markupCalculation==='5000')&&(x.markupKind!=='non_token_default'||BigInt(x.markupCalculation)*20n===BigInt(x.costCalculation))&&supportTimestamp(x.effectiveFrom)&&uuid(x.createdBy)&&supportTimestamp(x.createdAt)&&['proposed','approved','rejected','published'].includes(x.state)&&proposalDigest(x.digest)&&(list?typeof x.fresh==='boolean'&&(x.approvedAt===null||supportTimestamp(x.approvedAt))&&(x.publishedPriceId===null||uuid(x.publishedPriceId)):(x.publicationEnabled===false));
+    let proposalEpoch=0,proofRead=null,proposalList=null,proposalBusy=false;
+    const proposalConfirmations=new WeakMap();
+    function clearProposal(){proposalEpoch++;proofRead=null;proposalList=null;}
+    function proposalScope(actor){return proposalAllowed()&&aiActor===actor&&aiMarker===version;}
+    async function aiPriceProofsRead(product,model,actor){
+      if(!proposalScope(actor)||proposalBusy)return {state:'unavailable'};
+      clearProposal();const row=aiRows.get(aiKey(product,model));if(!row)return {state:'invalid'};
+      const marker=version,epoch=proposalEpoch,catalogEpoch=aiEpoch;
+      const r=await scopedCall(true,pricePermissions,'ravdic_ai_price_proofs_read_v1',{p_product:product,p_model:model},actor,false);
+      if(r.state!=='ok')return r;if(marker!==version||epoch!==proposalEpoch||catalogEpoch!==aiEpoch)return {state:'stale'};
+      const x=r.data;
+      if(exactFields(x,['state','rows'])&&['disabled','unavailable','binding_required'].includes(x.state)&&Array.isArray(x.rows)&&x.rows.length===0)return {state:'ok',data:x};
+      if(!exactFields(x,['state','product','modelId','revision','routeKey','rows'])||x.state!=='ok'||x.product!==product||x.modelId!==model||x.revision!==row.revision||x.routeKey!==row.routeKey||!Array.isArray(x.rows)||x.rows.length>20||x.rows.some(v=>!proofRow(v))||new Set(x.rows.map(v=>v.proofId)).size!==x.rows.length||new Set(x.rows.map(v=>v.unit)).size!==x.rows.length)return {state:'unavailable'};
+      proofRead={actor,marker,epoch,catalogEpoch,product,model,revision:row.revision,rows:new Map(x.rows.map(v=>[v.proofId,Object.freeze({...v})]))};
+      return {state:'ok',data:x};
+    }
+    async function aiPriceProposalsRead(actor){
+      if(!proposalScope(actor)||proposalBusy)return {state:'unavailable'};
+      const marker=version,epoch=proposalEpoch,catalogEpoch=aiEpoch;
+      const r=await scopedCall(true,pricePermissions,'ravdic_ai_price_proposals_read_v1',{p_limit:50},actor,false);
+      if(r.state!=='ok')return r;if(marker!==version||epoch!==proposalEpoch||catalogEpoch!==aiEpoch)return {state:'stale'};
+      const x=r.data;
+      if(!exactFields(x,['version','reviewEnabled','publicationEnabled','canApprove','rows'])||x.version!==1||typeof x.reviewEnabled!=='boolean'||x.publicationEnabled!==false||typeof x.canApprove!=='boolean'||!Array.isArray(x.rows)||x.rows.length>50||!x.reviewEnabled&&(x.rows.length||x.canApprove)||x.rows.some(v=>!proposalRow(v,true))||new Set(x.rows.map(v=>v.proposalId)).size!==x.rows.length)return {state:'unavailable'};
+      proposalList={actor,marker,epoch,catalogEpoch,canApprove:x.canApprove,rows:new Map(x.rows.map(v=>[v.proposalId,Object.freeze({...v})]))};
+      return {state:'ok',data:x};
+    }
+    function prepareAiPriceProposal(input,actor){
+      if(!proposalScope(actor)||proposalBusy||!proofRead||proofRead.actor!==actor||proofRead.marker!==version||proofRead.epoch!==proposalEpoch||proofRead.catalogEpoch!==aiEpoch||!input||!uuid(input.proposalId)||!supportTimestamp(input.effectiveFrom))return null;
+      const proof=proofRead.rows.get(input.proofId),time=Date.parse(input.effectiveFrom);if(!proof?.fresh||time<=Date.now()||time>Date.now()+90*86400000||input.override!==null&&!proposalMoney(input.override)||input.override!==null&&!plain(input.reason,500)||input.override===null&&input.reason!==null)return null;
+      const args=Object.freeze({p_proposal:input.proposalId,p_product:proofRead.product,p_model:proofRead.model,p_revision:proofRead.revision,p_proof:proof.proofId,p_effective:input.effectiveFrom,p_override:input.override,p_reason:input.reason});
+      const handle=Object.freeze(Object.create(null));proposalConfirmations.set(handle,{actor,marker:version,epoch:proposalEpoch,catalogEpoch:aiEpoch,expires:Date.now()+60000,name:'ravdic_ai_price_propose_v1',args});return handle;
+    }
+    function prepareAiPriceDecision(proposalId,decision,actor){
+      if(!proposalScope(actor)||proposalBusy||!proposalList?.canApprove||proposalList.actor!==actor||proposalList.marker!==version||proposalList.epoch!==proposalEpoch||proposalList.catalogEpoch!==aiEpoch||!['approve','reject'].includes(decision))return null;
+      const p=proposalList.rows.get(proposalId);if(!p||p.state!=='proposed'||decision==='approve'&&!p.fresh)return null;
+      const args=Object.freeze({p_proposal:p.proposalId,p_digest:p.digest,p_decision:decision,p_confirmed:true});
+      const handle=Object.freeze(Object.create(null));proposalConfirmations.set(handle,{actor,marker:version,epoch:proposalEpoch,catalogEpoch:aiEpoch,expires:Date.now()+60000,name:'ravdic_ai_price_decide_v1',args});return handle;
+    }
+    async function confirmAiPriceProposal(handle,actor){
+      if(!proposalAllowed()||proposalBusy)return {state:'unavailable'};
+      const info=proposalConfirmations.get(handle);if(!info)return {state:'invalid'};proposalConfirmations.delete(handle);
+      if(info.actor!==actor||info.marker!==version||info.epoch!==proposalEpoch||info.catalogEpoch!==aiEpoch||Date.now()>=info.expires)return {state:'stale'};
+      proposalBusy=true;
+      try{const r=await scopedCall(true,pricePermissions,info.name,info.args,actor,true);if(r.state!=='ok')return r;
+        if(info.name==='ravdic_ai_price_propose_v1')return proposalRow(r.data)&&r.data.proposalId===info.args.p_proposal&&r.data.proofId===info.args.p_proof&&r.data.modelId===info.args.p_model&&r.data.revision===info.args.p_revision&&Date.parse(r.data.effectiveFrom)===Date.parse(info.args.p_effective)?{state:'ok',data:r.data}:{state:'uncertain'};
+        return exactFields(r.data,['state','publicationEnabled'])&&r.data.publicationEnabled===false&&['approved','rejected'].includes(r.data.state)?{state:'ok',data:r.data}:{state:'uncertain'};
+      }finally{clearProposal();proposalBusy=false;}
+    }
+
     // Read-only aggregate contract. Runtime and public RPC stay disabled pending deployment review.
     const analyticsCounts=['requests','uniqueUsers','startedRequests','verifiedSettled','legacySettled','reviewRequired','cancelled','pending','notStarted','settledRequests','settledLedgerDiscrepancies','settledProofDiscrepancies','reviewedSettlements','unknownCostRequests','verifiedVideoOperations','verifiedAudioOperations','verifiedResearchOperations','verifiedSearchOperations','recordedFailedTasks'];
     const analyticsSums=['verifiedInputTokens','verifiedOutputTokens','verifiedImages','verifiedVideoSeconds','verifiedAudioCharacters','verifiedCostAtoms','verifiedMarkupAtoms','recordedWalletChargeMinor','recordedCompensationAtoms'];
@@ -617,7 +677,7 @@
       if(!x||!fields.every(k=>typeof x[k]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(x[k]))||!supportTimestamp(x.checked_at)||!supportTimestamp(x.db_started_at)||Date.parse(x.db_started_at)>Date.parse(x.checked_at)||BigInt(x.active_connections)>BigInt(x.client_connections)||BigInt(x.rls_tables)>BigInt(x.public_tables)||BigInt(x.db_bytes)<=0n)return {state:'unavailable'};
       return {state:'ok',data:Object.fromEntries([...fields,'checked_at','db_started_at'].map(k=>[k,x[k]]))};
     }
-    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,aiPriceEvidenceRead,prepareAiPriceEvidence,confirmAiPriceEvidence,aiAnalyticsRead,searchUsers,userDetail,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,aiPriceEvidenceRead,prepareAiPriceEvidence,confirmAiPriceEvidence,aiPriceProofsRead,aiPriceProposalsRead,prepareAiPriceProposal,prepareAiPriceDecision,confirmAiPriceProposal,aiAnalyticsRead,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,cmsImage,mediaKey,supportOnly});
 });

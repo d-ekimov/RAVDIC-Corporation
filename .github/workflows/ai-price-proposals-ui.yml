@@ -1,0 +1,13 @@
+name: Existing admin price proposal UI candidate
+on:
+  push:
+    branches: ['work/169-ai-price-proposal-admin-ui-20261229']
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check admin/access.js && node --check admin/app.js && node --check admin/pages.js && node --check shared/ravdic-cloud.js
+      - run: node --test tests/*.test.cjs
