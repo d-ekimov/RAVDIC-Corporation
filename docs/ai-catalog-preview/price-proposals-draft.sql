@@ -147,12 +147,13 @@ DECLARE a uuid;m ravdic_ai_catalog_private.models%ROWTYPE;r ravdic_ai_catalog_pr
 END $f$;
 CREATE FUNCTION ravdic_ai_price_proposal_private.read_proposals(p_limit integer) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $f$
-BEGIN
- PERFORM ravdic_ai_catalog_private.assert_access('finance.pricing_manage');
+DECLARE a uuid;can_approve boolean;BEGIN
+ a:=ravdic_ai_catalog_private.assert_access('finance.pricing_manage');
  PERFORM ravdic_ai_catalog_private.assert_access('ai_catalog.read');
- IF NOT ravdic_ai_price_proposal_private.review_enabled() THEN RETURN jsonb_build_object('version',1,'reviewEnabled',false,'publicationEnabled',false,'rows','[]'::jsonb);END IF;
+ SELECT EXISTS(SELECT 1 FROM public.ravdic_user_roles WHERE user_id=a AND role_key='owner') INTO can_approve;
+ IF NOT ravdic_ai_price_proposal_private.review_enabled() THEN RETURN jsonb_build_object('version',1,'reviewEnabled',false,'publicationEnabled',false,'canApprove',false,'rows','[]'::jsonb);END IF;
  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 THEN RAISE EXCEPTION 'Invalid page' USING ERRCODE='22023';END IF;
- RETURN jsonb_build_object('version',1,'reviewEnabled',true,'publicationEnabled',false,'rows',
+ RETURN jsonb_build_object('version',1,'reviewEnabled',true,'publicationEnabled',false,'canApprove',can_approve,'rows',
  coalesce((SELECT jsonb_agg(ravdic_ai_price_proposal_private.snapshot(p)||jsonb_build_object('state',p.state,'digest',ravdic_ai_price_proposal_private.digest(p),'fresh',ravdic_ai_price_proposal_private.fresh(p),'approvedAt',p.approved_at,'publishedPriceId',p.published_price_id) ORDER BY p.created_at DESC,p.proposal_id DESC) FROM (SELECT * FROM ravdic_ai_price_proposal_private.proposals ORDER BY created_at DESC,proposal_id DESC LIMIT p_limit) p),'[]'::jsonb));
 END $f$;
 CREATE FUNCTION ravdic_ai_price_proposal_private.read_proofs(p_product text,p_model text) RETURNS jsonb
