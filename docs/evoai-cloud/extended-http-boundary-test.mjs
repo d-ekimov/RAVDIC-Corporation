@@ -12,7 +12,7 @@ const g={model:'fixture',kind:'text',owner:'robot',product:'evoai',messages:[{ro
 assert.equal((await req(enabled,'POST','/v1/ai/generate',g)).status,503);
 assert.equal((await req(enabled,'POST','/v1/privacy/account',{product:'other'})).status,400);
 assert.equal((await req(enabled,'POST','/v1/privacy/account',{product:'evoai'})).status,200);
-const testOnly=createAccountBoundary({enabled:true,backend:{generate:()=>({status:200,data:{requestId:'fixture',reply:'synthetic'}}),stream:()=>({status:200,data:{}})},projectionValidators:{model:()=>true}});
+let streamCalls=0;const testOnly=createAccountBoundary({enabled:true,backend:{generate:()=>({status:200,data:{requestId:'fixture',reply:'synthetic'}}),stream:()=>{streamCalls++;return {status:200,data:{}};}},projectionValidators:{model:()=>true}});
 assert.equal((await req(testOnly,'POST','/v1/ai/generate',g)).status,200);
-assert.equal((await req(testOnly,'POST','/v1/ai/stream',g)).status,503);
+assert.equal((await req(testOnly,'POST','/v1/ai/stream',g)).status,503);assert.equal(streamCalls,0,'unimplemented stream must never reach backend');
 console.log('EXTENDED_ACCOUNT_ROUTE_BOUNDARY_FAIL_CLOSED_PASS');
