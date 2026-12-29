@@ -1,7 +1,7 @@
 name: Integrated AI admin real Auth MFA and mode review
 on:
   push:
-    branches: ['work/174-integrated-admin-ledger-analytics-20261229']
+    branches: ['work/174-integrated-admin-ledger-analytics-20261229','work/202-reconciled-corporation-release-20261230']
 permissions:
   contents: read
 jobs:

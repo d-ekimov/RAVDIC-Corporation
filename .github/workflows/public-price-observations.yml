@@ -1,7 +1,7 @@
 name: Public provider observation review candidate
 on:
   push:
-    branches: ['work/199-public-price-evidence-review-20261230']
+    branches: ['work/199-public-price-evidence-review-20261230','work/202-reconciled-corporation-release-20261230']
 permissions:
   contents: read
 jobs:
@@ -9,4 +9,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - run: node --check admin/app.js && node --test tests/public-price-observations.test.cjs tests/ai-price-evidence-admin.test.cjs tests/ai-media-catalog-admin.test.cjs tests/ai-ledger-analytics-admin.test.cjs
+      - run: node --check admin/app.js && node --check auth/mobile-captcha/challenge.js && node --test tests/public-price-observations.test.cjs tests/ai-price-evidence-admin.test.cjs tests/ai-media-catalog-admin.test.cjs tests/ai-ledger-analytics-admin.test.cjs
