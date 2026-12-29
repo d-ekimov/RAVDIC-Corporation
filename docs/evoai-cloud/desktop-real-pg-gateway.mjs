@@ -75,7 +75,8 @@ const srv=createServer(async(req,res)=>{try{
  const response=await route(new Request(u,init));const bytes=Buffer.from(await response.arrayBuffer());return send(res,response.status,Object.fromEntries(response.headers),bytes);
 }catch{return send(res,503);}});
 await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});base='http://127.0.0.1:'+srv.address().port;
-const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{'x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':gen()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
+const requestKey=()=> 'k'+gen();
+const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{'x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':requestKey()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
 const uri='http://127.0.0.1:49157/callback';
 async function start(v,s,redirect=uri){return local('GET','/authorize?'+new URLSearchParams({client_id:'evoai-desktop',response_type:'code',redirect_uri:redirect,state:s,method:'site',code_challenge_method:'S256',code_challenge:challenge(v)}));}
 function browserCookies(r){const arr=r.headers.getSetCookie();assert.equal(arr.length,2);for(const h of arr){assert.match(h,/Secure; HttpOnly; SameSite=Lax/);}const cookie=arr.map(h=>h.split(';')[0]).join('; ');const csrf=arr.find(x=>x.startsWith(names[1]+'=')).split(';')[0].split('=')[1];return{cookie,csrf};}
@@ -87,7 +88,7 @@ try{
  let v=gen(),state=gen(),startR=await start(v,state);assert.equal(startR.status,302);assert.equal(startR.location,'/consent');let flow=browserCookies(startR);
  assert.equal((await consent(flow,upgraded,'https://not-approved.invalid')).status,403);assert.equal((await consent(flow,upgraded,base,gen())).status,403);
  let accepted=await consent(flow,upgraded);assert.equal(accepted.status,302);let cb=new URL(accepted.location);assert.equal(cb.origin+cb.pathname,uri);assert.equal(cb.searchParams.get('state'),state);assert.deepEqual([...cb.searchParams.keys()],['code','state']);assert.ok(!accepted.location.includes(upgraded));assert.equal((await consent(flow,upgraded)).status,403);
- const code=cb.searchParams.get('code'),ik=gen(),exchangeBody={clientId:'evoai-desktop',code,verifier:v,redirectUri:uri};
+ const code=cb.searchParams.get('code'),ik=requestKey(),exchangeBody={clientId:'evoai-desktop',code,verifier:v,redirectUri:uri};
  assert.equal((await local('POST','/v1/auth/exchange',{...exchangeBody,verifier:gen()})).status,401);
  let result=await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik});assert.equal(result.status,200);assert.equal(result.data.version,1);const creds=result.data.data;assert.equal(creds.userId,A.id);assert.ok(creds.refreshExpires<=claims(upgraded).exp*1000,'desktop session must not outlive verified authority');
  assert.deepEqual((await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik})).data,result.data);
@@ -95,11 +96,11 @@ try{
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,503,'profile before device registration fails closed');
  const reg=await local('POST','/v1/devices',{deviceId:'http-fixture',name:'Fixture',platform:'windows',version:'1.2.0'},authHeader(creds.access));assert.equal(reg.status,200);assert.equal(reg.data.data.deviceId,'http-fixture');
  const profile=await local('GET','/v1/profile',undefined,authHeader(creds.access));assert.equal(profile.status,200);assert.equal(profile.data.data.userId,A.id);
- const editBody={displayName:'Fixture HTTP',revision:profile.data.data.revision},editKey=gen();const edit=await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey});assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey})).data,edit.data);assert.equal((await local('PATCH','/v1/profile',{...editBody,displayName:'changed proof'},{...authHeader(creds.access),'idempotency-key':editKey})).status,409);
+ const editBody={displayName:'Fixture HTTP',revision:profile.data.data.revision},editKey=requestKey();const edit=await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey});assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey})).data,edit.data);assert.equal((await local('PATCH','/v1/profile',{...editBody,displayName:'changed proof'},{...authHeader(creds.access),'idempotency-key':editKey})).status,409);
  assert.equal((await local('PATCH','/v1/profile',{displayName:'Stale',revision:profile.data.data.revision},authHeader(creds.access))).status,409);
  const list=await local('GET','/v1/devices',undefined,authHeader(creds.access));assert.equal(list.status,200);assert.equal(list.data.data.items.length,1);
  const name=await local('PATCH','/v1/devices',{deviceId:'http-fixture',name:'New name'},authHeader(creds.access));assert.equal(name.status,200);assert.equal(name.data.data.name,'New name');
- const rk=gen(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.equal(next.refreshExpires,creds.refreshExpires);assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
+ const rk=requestKey(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.equal(next.refreshExpires,creds.refreshExpires);assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,401);assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,200);
  assert.equal((await local('POST','/v1/devices/revoke',{deviceId:'foreign'},authHeader(next.access))).status,403);
  // Product denied user cannot reach desktop grant; upstream private account remains untouched.
@@ -115,17 +116,17 @@ try{
  sql("INSERT INTO "+syn+".consent(subject_id,device_id,category,allowed) VALUES("+quote(A.id)+",'http-fixture','memory',true)");
  const initial=syncPull(next.access,null);assert.equal(initial.status,200);assert.deepEqual(initial.data.items,[]);
  const value={fixture:'synthetic-alpha'},digest=hash(JSON.stringify(value).replace(':',': '));
- const record={version:1,product:'evoai',userId:A.id,eventId:gen(),owner:'robot',category:'memory',recordId:'fixture-record',digest,deleted:false,value,deviceId:'http-fixture',baseRevision:0};
+ const record={version:1,product:'evoai',userId:A.id,eventId:requestKey(),owner:'robot',category:'memory',recordId:'fixture-record',digest,deleted:false,value,deviceId:'http-fixture',baseRevision:0};
  assert.equal(syncPush(next.access,[{...record,userId:B.id}]).status,400);
  assert.equal(syncPush(next.access,[{...record,value:{secret:'not-a-fixture'}}]).status,400);
  const one=syncPush(next.access,[record]);assert.equal(one.status,200);assert.deepEqual(syncPush(next.access,[record]),one);
  assert.equal(syncPush(next.access,[{...record,value:{fixture:'synthetic-beta'},digest:hash('{"fixture": "synthetic-beta"}')}]).status,409);
  const page=syncPull(next.access,initial.data.cursor);assert.equal(page.status,200);assert.equal(page.data.items.length,1);assert.equal(page.data.items[0].owner,'robot');assert.deepEqual(page.data.items[0].value,value);
  // Atomic batch failure: valid first record then stale conflict leaves no new content.
- const r2={...record,eventId:gen(),owner:'waifu',recordId:'other'};
- assert.equal(syncPush(next.access,[r2,{...record,eventId:gen()}]).status,409);
+ const r2={...record,eventId:requestKey(),owner:'waifu',recordId:'other'};
+ assert.equal(syncPush(next.access,[r2,{...record,eventId:requestKey()}]).status,409);
  assert.equal(syncPull(next.access,page.data.cursor).data.items.length,0);
- const del={...record,eventId:gen(),baseRevision:one.data.items[0].revision,digest:hash('null'),deleted:true,value:null};
+ const del={...record,eventId:requestKey(),baseRevision:one.data.items[0].revision,digest:hash('null'),deleted:true,value:null};
  const removed=syncPush(next.access,[del]);assert.equal(removed.status,200);const tomb=syncPull(next.access,page.data.cursor);assert.equal(tomb.data.items[0].deleted,true);assert.equal(tomb.data.items[0].value,null);
  assert.equal(sql("SELECT count(*) FROM "+syn+".records WHERE subject_id="+quote(A.id)+" AND value IS NOT NULL"),'0');
  sql("UPDATE "+syn+".consent SET allowed=false WHERE subject_id="+quote(A.id)+" AND device_id='http-fixture'");
@@ -134,7 +135,7 @@ try{
  assert.equal(syncPull(next.access,tomb.data.cursor).status,409,'old cursor after consent change must not revive');
  assert.equal(syncPull(next.access,null).data.items[0].value,null);
  console.log('SYNC_SYNTHETIC_PROJECTION_CAS_CONSENT_TOMBSTONE_PASS');
- const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
+ const revKey=requestKey(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
  console.log('REAL_HTTP_PARAMETERIZED_PRIVATE_GATEWAY_ROLE_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));await pool.end();}
