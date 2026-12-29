@@ -1,0 +1,57 @@
+name: EvoAI account provisional real Auth rehearsal
+on:
+  push:
+    branches: ['work/evoai-cloud-002-real-account-auth-20261230']
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Start official disposable local Supabase with TOTP
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-evoai"
+          cd "$RUNNER_TEMP/ravdic-local-evoai"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-evoai-init.log" 2>&1
+          if [ ! -f supabase/config.toml ]; then npx --yes supabase@3.8.0 config convert --to toml >/dev/null; fi
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path('supabase/config.toml');s=p.read_text()
+          pattern=r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)'
+          section='[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true\n\n'
+          if re.search(pattern,s): s=re.sub(pattern,lambda _:section,s,count=1)
+          else: s+='\n'+section
+          p.write_text(s)
+          PY
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-evoai-start.log" 2>&1 || { tail -40 "$RUNNER_TEMP/ravdic-evoai-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-evoai.env"
+      - name: Verify actual login, MFA, product access and revoked sessions
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-evoai.env"
+          set +a
+          dir=docs/evoai-cloud
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/account-probe-real-base.sql"
+          psql "$DB_URL" -At -c "SELECT md5(pg_get_functiondef('public.ravdic_has_product_access(text)'::regprocedure))" > /tmp/evoai-real-fixture-hash
+          node - <<'JS'
+          const fs=require('node:fs'),d='docs/evoai-cloud/';let s=fs.readFileSync(d+'account-probe-review.sql','utf8'),h=fs.readFileSync('/tmp/evoai-real-fixture-hash','utf8').trim(),actual='18615e2aba45c5abb1cf2366c6dd4889';
+          if(!/^[a-f0-9]{32}$/.test(h)||s.split(actual).length!==2||!s.endsWith('ROLLBACK;\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('fixture guard');
+          s=s.replace(actual,h);fs.writeFileSync(d+'account-probe-real-rollback.sql',s);fs.writeFileSync(d+'account-probe-real-install.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/account-probe-real-rollback.sql"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/account-probe-real-install.sql"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "GRANT EXECUTE ON FUNCTION public.ravdic_evoai_account_probe_v1(uuid) TO authenticated; NOTIFY pgrst,'reload schema';"
+          node "$dir/account-probe-real-auth.mjs"
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-evoai" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-evoai.env"
