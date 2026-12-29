@@ -22,6 +22,7 @@ $f$;
 REVOKE ALL ON FUNCTION ravdic_desktop_grant_private.gateway_health(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION ravdic_desktop_grant_private.gateway_health(uuid) TO ravdic_evoai_gateway;
 GRANT EXECUTE ON FUNCTION ravdic_desktop_grant_private.begin_browser(bytea,bytea,uuid,text,text,text,text,timestamptz) TO ravdic_evoai_gateway;
+GRANT EXECUTE ON FUNCTION ravdic_desktop_grant_private.browser_context(text,text,uuid) TO ravdic_evoai_gateway;
 GRANT EXECUTE ON FUNCTION ravdic_desktop_grant_private.finish_browser(text,text,uuid,uuid,uuid,text,timestamptz,bytea,boolean) TO ravdic_evoai_gateway;
 GRANT EXECUTE ON FUNCTION ravdic_desktop_grant_private.exchange_idempotent(bytea,bytea,text,bytea,text,text,text,uuid,uuid,bytea,bytea,timestamptz,timestamptz) TO ravdic_evoai_gateway;
 GRANT EXECUTE ON FUNCTION ravdic_desktop_grant_private.refresh_idempotent(bytea,bytea,text,bytea,uuid,text,bytea,bytea,timestamptz) TO ravdic_evoai_gateway;

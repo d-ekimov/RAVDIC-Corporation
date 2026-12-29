@@ -539,5 +539,13 @@ DECLARE n bigint;BEGIN
  DELETE FROM ravdic_desktop_grant_private.action_receipts r WHERE(r.operation,r.session_id,r.idempotency_hash) IN(SELECT x.operation,x.session_id,x.idempotency_hash FROM ravdic_desktop_grant_private.action_receipts x WHERE x.expires_at<=statement_timestamp() ORDER BY x.expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
  GET DIAGNOSTICS n=ROW_COUNT;RETURN n;
 END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.browser_context(p_nonce text,p_csrf text,p_authority uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT jsonb_build_object('method',b.method,'expiresAt',floor(extract(epoch FROM b.expires_at)*1000)::bigint)
+ FROM ravdic_desktop_grant_private.browser_pending b
+ JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=b.authority_key AND cfg.generation=b.control_generation
+ WHERE coalesce(p_nonce,'')~'^[A-Za-z0-9_-]{43}$' AND coalesce(p_csrf,'')~'^[A-Za-z0-9_-]{43}$'
+ AND b.nonce_hash=sha256(convert_to(p_nonce,'UTF8')) AND b.csrf_hash=sha256(convert_to(p_csrf,'UTF8')) AND b.authority_key=p_authority AND b.expires_at>statement_timestamp();
+$f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
 ROLLBACK;

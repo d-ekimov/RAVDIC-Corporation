@@ -5,6 +5,7 @@ const ns='ravdic_desktop_grant_private';
 const statements=Object.freeze({
  health:'SELECT '+ns+'.gateway_health($1::uuid) AS value',
  begin:'SELECT '+ns+'.begin_browser($1::bytea,$2::bytea,$3::uuid,$4::text,$5::text,$6::text,$7::text,$8::timestamptz) AS value',
+ context:'SELECT '+ns+'.browser_context($1::text,$2::text,$3::uuid) AS value',
  finish:'SELECT '+ns+'.finish_browser($1::text,$2::text,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::timestamptz,$8::bytea,$9::boolean) AS value',
  exchange:'SELECT '+ns+'.exchange_idempotent($1::bytea,$2::bytea,$3::text,$4::bytea,$5::text,$6::text,$7::text,$8::uuid,$9::uuid,$10::bytea,$11::bytea,$12::timestamptz,$13::timestamptz) AS value',
  refresh:'SELECT '+ns+'.refresh_idempotent($1::bytea,$2::bytea,$3::text,$4::bytea,$5::uuid,$6::text,$7::bytea,$8::bytea,$9::timestamptz) AS value',
@@ -47,7 +48,8 @@ export function createPgGatewayRuntime({pool,authorityKey,activeKeyVersion,keyri
  };
  async function beginBrowser({redirectUri,state,challenge,method}){const nonce=gen(),csrf=gen();const available=await query('begin',[hash(nonce),hash(csrf),authorityKey,redirectUri,state,challenge,method,new Date(Date.now()+8*60000)]);return available===true?{nonce,csrf}:null;}
  async function finishBrowser({nonce,csrf,proof,approve}){if(!proof||!isUuid(proof.subject)||!isUuid(proof.session)||!['aal1','aal2'].includes(proof.aal)||!Number.isSafeInteger(proof.exp)||proof.exp*1000<=Date.now())return null;const code=gen();const r=await query('finish',[nonce,csrf,authorityKey,proof.subject,proof.session,proof.aal,new Date(proof.exp*1000),hash(code),approve]);if(r?.state!=='authorized')return r;return{...r,code};}
- return Object.freeze({backend,beginBrowser,finishBrowser});
+ async function browserContext({nonce,csrf}){return query('context',[nonce,csrf,authorityKey]);}
+ return Object.freeze({backend,beginBrowser,browserContext,finishBrowser});
 }
 export function createBrowserBearerVerifier({authBase,publicKey,localFixture=false,fetchImpl=fetch}){
  const url=new URL(authBase);if(url.username||url.password||url.search||url.hash||url.pathname!=='/auth/v1'||(!localFixture&&url.protocol!=='https:')||(localFixture&&!(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname)&&url.port==='54321'))||typeof publicKey!=='string'||publicKey.length<20)throw Error('Invalid Auth origin');
