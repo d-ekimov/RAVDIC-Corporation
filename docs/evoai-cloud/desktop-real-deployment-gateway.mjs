@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash,createHmac,createCipheriv,createDecipheriv} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {createServer} from 'node:http';
+import {createServer,request as httpRequest} from 'node:http';
 import {Readable} from 'node:stream';
 import {makeService} from '../../services/evoai-gateway/src/server.mjs';
 import {createPgGatewayRuntime,createBrowserBearerVerifier} from '../../services/evoai-gateway/src/gateway-pg-runtime.mjs';
@@ -49,7 +49,12 @@ const srv=makeService({enabled:true,origin:publicOrigin,loginPath:'/evoai/login'
 await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});const base='http://127.0.0.1:'+srv.address().port;
 const requestKey=()=> 'k'+gen();
 // Local-only network transport with explicit Host assigned by our trusted test proxy.
-const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{host,'x-ravdic-proxy-token':proxyToken,'x-ravdic-client-ip':'127.0.0.1','x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':requestKey()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
+const names=['__Host-ravdic-flow','__Host-ravdic-csrf'];
+const local=(method,path,body,headers={})=>new Promise((resolve,reject)=>{
+ const payload=body===undefined?null:Buffer.from(JSON.stringify(body));
+ const req=httpRequest(new URL(base+path),{method,headers:{host,'x-ravdic-proxy-token':proxyToken,'x-ravdic-client-ip':'127.0.0.1','x-ravdic-version':'1',...(payload?{'content-type':'application/json','content-length':String(payload.length),'idempotency-key':requestKey()}:{}),...headers}},res=>{const parts=[];res.on('data',c=>parts.push(c));res.on('end',()=>{let data={};try{data=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{}resolve({status:res.statusCode,location:res.headers.location,headers:{getSetCookie:()=>res.headers['set-cookie']??[]},data});});});
+ req.on('error',reject);req.setTimeout(10000,()=>req.destroy(Error('fixture HTTP timeout')));req.end(payload??undefined);
+});
 const uri='http://127.0.0.1:49157/callback';
 async function start(v,s,redirect=uri){return local('GET','/authorize?'+new URLSearchParams({client_id:'evoai-desktop',response_type:'code',redirect_uri:redirect,state:s,method:'site',code_challenge_method:'S256',code_challenge:challenge(v)}));}
 function browserCookies(r){const arr=r.headers.getSetCookie();assert.equal(arr.length,2);for(const h of arr){assert.match(h,/Secure; HttpOnly; SameSite=Lax/);}const cookie=arr.map(h=>h.split(';')[0]).join('; ');const csrf=arr.find(x=>x.startsWith(names[1]+'=')).split(';')[0].split('=')[1];return{cookie,csrf};}
