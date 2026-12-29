@@ -1,0 +1,21 @@
+name: EvoAI account gateway package (disabled)
+on:
+  push:
+    branches: ['work/evoai-cloud-032-deployable-account-gateway-20261230']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          cd services/evoai-gateway
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          printf 'LOCKFILE_BASE64='
+          base64 -w0 package-lock.json
+          printf '\n'
