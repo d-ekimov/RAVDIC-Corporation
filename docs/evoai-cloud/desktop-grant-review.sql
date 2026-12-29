@@ -203,11 +203,12 @@ DECLARE x record;a ravdic_desktop_grant_private.app_sessions%ROWTYPE;d ravdic_de
  OR p_name~'[[:cntrl:]]' OR p_platform~'[[:cntrl:]]' OR p_version~'[[:cntrl:]]' THEN RETURN NULL;END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_access(p_access);
  IF NOT FOUND THEN RETURN NULL; END IF;
+ -- Acquire the per-owner enrollment lock before row locks, same order as revocation.
+ PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
  SELECT * INTO a FROM ravdic_desktop_grant_private.app_sessions z WHERE z.id=x.session_id AND z.subject_id=x.subject_id FOR UPDATE;
  IF NOT FOUND OR a.access_hash<>sha256(convert_to(p_access,'UTF8')) OR a.access_until<=statement_timestamp()
  OR NOT ravdic_desktop_grant_private.app_session_live(a) OR (a.device_id IS NOT NULL AND a.device_id<>p_device) THEN RETURN NULL;END IF;
- -- Serialize device enrollment per owner. Prevent unbounded device list.
- PERFORM pg_advisory_xact_lock(hashtextextended(a.subject_id::text,0));
+ -- Owner lock already held. Prevent unbounded device list.
  SELECT * INTO d FROM ravdic_desktop_grant_private.devices y WHERE y.subject_id=a.subject_id AND y.device_id=p_device FOR UPDATE;
  IF FOUND THEN
   IF d.revoked_at IS NOT NULL THEN RETURN NULL;END IF;
