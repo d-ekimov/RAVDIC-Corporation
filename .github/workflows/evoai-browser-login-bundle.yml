@@ -1,0 +1,23 @@
+name: EvoAI local browser login bundle
+on:
+  push:
+    branches: ['work/evoai-cloud-039-browser-login-assets-20261230']
+permissions:
+  contents: read
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          cd services/evoai-gateway/web
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+          node login-assets-test.mjs
+          printf 'WEB_LOCKFILE_BASE64='
+          base64 -w0 package-lock.json
+          printf '\n'
