@@ -594,6 +594,50 @@
       }finally{clearProposal();proposalBusy=false;}
     }
 
+
+    const mediaModeAllowed=()=>options.verifiedAiMediaCatalogBackend===true&&options.verifiedAiCatalogBackend===true;
+    const modeId=v=>typeof v==='string'&&/^[a-z][a-z0-9._-]{1,119}$/.test(v);
+    function validContract(v,depth=0){if(depth>3)return false;if(typeof v==='boolean'||v===null)return true;if(typeof v==='string')return v.length<=120&&!/[<>]/.test(v);if(typeof v==='number')return Number.isSafeInteger(v)&&v>=0&&v<=1000000000;if(Array.isArray(v))return v.length<=30&&v.every(x=>validContract(x,depth+1));return v&&typeof v==='object'&&Object.keys(v).length<=20&&Object.entries(v).every(([k,x])=>/^[A-Za-z][A-Za-z0-9_]{0,60}$/.test(k)&&validContract(x,depth+1));}
+    const mediaFields=['modeKey','name','sortOrder','state','mobileEnabled','webEnabled','billingServiceId','revision','modelId','category','provider','providerSlug','variant','sourceState','billingIdentity','requiredUnits','contract','bindingValid','priceProofValid'];
+    const validMode=x=>exactFields(x,mediaFields)&&modeId(x.modeKey)&&aiId(x.modelId)&&['image','video','audio','research','search'].includes(x.category)&&plain(x.name,100)&&aiOrder(x.sortOrder)&&aiStates.has(x.state)&&typeof x.mobileEnabled==='boolean'&&typeof x.webEnabled==='boolean'&&(x.state==='configured'?uuid(x.billingServiceId)&&(x.mobileEnabled||x.webEnabled):!x.mobileEnabled&&!x.webEnabled)&&(x.billingServiceId===null||uuid(x.billingServiceId))&&Number.isSafeInteger(x.revision)&&x.revision>0&&plain(x.provider,80)&&plain(x.providerSlug,120)&&plain(x.variant,120)&&['pipeline_tested','metadata_only','unverified','provider_unavailable','voice_unverified','account_unit_unverified'].includes(x.sourceState)&&x.billingIdentity==='variant:'+x.modeKey&&Array.isArray(x.requiredUnits)&&x.requiredUnits.length<=20&&x.requiredUnits.every(proposalUnit)&&new Set(x.requiredUnits).size===x.requiredUnits.length&&validContract(x.contract)&&JSON.stringify(x.contract).length<=4096&&typeof x.bindingValid==='boolean'&&typeof x.priceProofValid==='boolean';
+    let modeEpoch=0,modeData=null,modeServices=null,modeBusy=false;
+    const modeConfirmations=new WeakMap();
+    function clearModes(){modeEpoch++;modeData=null;modeServices=null;}
+    async function aiMediaModesRead(actor){
+      if(!mediaModeAllowed()||modeBusy)return {state:'unavailable'};
+      clearModes();const marker=version,epoch=modeEpoch;
+      const r=await scopedCall(true,'ai_catalog.read','ravdic_ai_media_catalog_read_v1',{},actor,false);
+      if(r.state!=='ok')return r;if(marker!==version||epoch!==modeEpoch)return {state:'stale'};
+      const x=r.data;if(!exactFields(x,['version','reviewEnabled','runtimeEnabled','rows'])||x.version!==1||typeof x.reviewEnabled!=='boolean'||x.runtimeEnabled!==false||!Array.isArray(x.rows)||x.rows.length>200||!x.reviewEnabled&&x.rows.length||x.rows.some(v=>!validMode(v))||new Set(x.rows.map(v=>v.modeKey)).size!==x.rows.length)return {state:'unavailable'};
+      modeData={actor,marker,epoch,rows:new Map(x.rows.map(v=>[v.modeKey,Object.freeze({...v})]))};return {state:'ok',data:x};
+    }
+    async function aiMediaServicesRead(mode,actor){
+      if(!mediaModeAllowed()||modeBusy||modeData?.actor!==actor||modeData.marker!==version)return {state:'unavailable'};
+      modeServices=null;const m=modeData.rows.get(mode),marker=version,epoch=modeEpoch;if(!m)return {state:'invalid'};
+      const r=await scopedCall(true,pricePermissions,'ravdic_ai_media_catalog_services_v1',{p_mode:mode,p_revision:m.revision},actor,false);
+      if(r.state!=='ok')return r;if(marker!==version||epoch!==modeEpoch)return {state:'stale'};
+      const x=r.data;if(exactFields(x,['state','rows'])&&['disabled','unavailable'].includes(x.state)&&Array.isArray(x.rows)&&!x.rows.length)return {state:'ok',data:x};
+      if(!exactFields(x,['state','modeKey','revision','rows'])||x.state!=='ok'||x.modeKey!==mode||x.revision!==m.revision||!Array.isArray(x.rows)||x.rows.length>20||x.rows.some(v=>!exactFields(v,['serviceId','enabled'])||!uuid(v.serviceId)||typeof v.enabled!=='boolean')||new Set(x.rows.map(v=>v.serviceId)).size!==x.rows.length)return {state:'unavailable'};
+      modeServices={actor,marker,epoch,mode,revision:m.revision,ids:new Set(x.rows.map(v=>v.serviceId))};return {state:'ok',data:x};
+    }
+    function prepareAiMediaMode(input,actor){
+      if(!mediaModeAllowed()||modeBusy||modeData?.actor!==actor||modeData.marker!==version||!input)return null;
+      const m=modeData.rows.get(input.modeKey);if(!m)return null;let name,args,permission;
+      if(input.action==='bind'){
+        if(!modeServices||modeServices.actor!==actor||modeServices.marker!==version||modeServices.epoch!==modeEpoch||modeServices.mode!==m.modeKey||modeServices.revision!==m.revision||input.serviceId!==null&&!modeServices.ids.has(input.serviceId))return null;
+        name='ravdic_ai_media_catalog_bind_v1';permission=pricePermissions;args={p_mode:m.modeKey,p_revision:m.revision,p_service:input.serviceId};
+      }else if(input.action==='update'){
+        if(!plain(input.name,100)||!aiOrder(input.sortOrder)||!aiStates.has(input.state)||typeof input.mobileEnabled!=='boolean'||typeof input.webEnabled!=='boolean'||input.state==='configured'&&(!m.bindingValid||!m.priceProofValid||!input.mobileEnabled&&!input.webEnabled)||input.state!=='configured'&&(input.mobileEnabled||input.webEnabled))return null;
+        name='ravdic_ai_media_catalog_update_v1';permission=['ai_catalog.manage','ai_catalog.read'];args={p_mode:m.modeKey,p_revision:m.revision,p_name:input.name.trim(),p_order:input.sortOrder,p_state:input.state,p_mobile:input.mobileEnabled,p_web:input.webEnabled};
+      }else return null;
+      const h=Object.freeze(Object.create(null));modeConfirmations.set(h,{actor,marker:version,epoch:modeEpoch,expires:Date.now()+60000,name,args:Object.freeze(args),permission});return h;
+    }
+    async function confirmAiMediaMode(handle,actor){
+      if(!mediaModeAllowed()||modeBusy)return {state:'unavailable'};const x=modeConfirmations.get(handle);if(!x)return {state:'invalid'};modeConfirmations.delete(handle);
+      if(x.actor!==actor||x.marker!==version||x.epoch!==modeEpoch||Date.now()>=x.expires)return {state:'stale'};
+      modeBusy=true;try{const r=await scopedCall(true,x.permission,x.name,x.args,actor,true);return r.state==='ok'?(typeof r.data==='boolean'?{state:'ok',changed:r.data}:{state:'uncertain'}):r;}finally{clearModes();modeBusy=false;}
+    }
+
     // Read-only aggregate contract. Runtime and public RPC stay disabled pending deployment review.
     const analyticsCounts=['requests','uniqueUsers','startedRequests','verifiedSettled','legacySettled','reviewRequired','cancelled','pending','notStarted','settledRequests','settledLedgerDiscrepancies','settledProofDiscrepancies','reviewedSettlements','unknownCostRequests','verifiedVideoOperations','verifiedAudioOperations','verifiedResearchOperations','verifiedSearchOperations','recordedFailedTasks'];
     const analyticsSums=['verifiedInputTokens','verifiedOutputTokens','verifiedImages','verifiedVideoSeconds','verifiedAudioCharacters','verifiedCostAtoms','verifiedMarkupAtoms','recordedWalletChargeMinor','recordedCompensationAtoms'];
@@ -677,7 +721,7 @@
       if(!x||!fields.every(k=>typeof x[k]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(x[k]))||!supportTimestamp(x.checked_at)||!supportTimestamp(x.db_started_at)||Date.parse(x.db_started_at)>Date.parse(x.checked_at)||BigInt(x.active_connections)>BigInt(x.client_connections)||BigInt(x.rls_tables)>BigInt(x.public_tables)||BigInt(x.db_bytes)<=0n)return {state:'unavailable'};
       return {state:'ok',data:Object.fromEntries([...fields,'checked_at','db_started_at'].map(k=>[k,x[k]]))};
     }
-    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,aiPriceEvidenceRead,prepareAiPriceEvidence,confirmAiPriceEvidence,aiPriceProofsRead,aiPriceProposalsRead,prepareAiPriceProposal,prepareAiPriceDecision,confirmAiPriceProposal,aiAnalyticsRead,searchUsers,userDetail,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,aiPriceEvidenceRead,prepareAiPriceEvidence,confirmAiPriceEvidence,aiPriceProofsRead,aiPriceProposalsRead,prepareAiPriceProposal,prepareAiPriceDecision,confirmAiPriceProposal,aiMediaModesRead,aiMediaServicesRead,prepareAiMediaMode,confirmAiMediaMode,aiAnalyticsRead,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,cmsImage,mediaKey,supportOnly});
 });

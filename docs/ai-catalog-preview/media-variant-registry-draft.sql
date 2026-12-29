@@ -96,6 +96,19 @@ BEGIN
  IF NOT ravdic_ai_media_catalog_private.enabled() THEN RETURN jsonb_build_object('version',1,'reviewEnabled',false,'runtimeEnabled',false,'rows','[]'::jsonb);END IF;
  RETURN jsonb_build_object('version',1,'reviewEnabled',true,'runtimeEnabled',false,'rows',coalesce((SELECT jsonb_agg(ravdic_ai_media_catalog_private.snapshot(s)||jsonb_build_object('modelId',m.model_id,'category',m.category,'provider',m.provider_key,'providerSlug',m.provider_slug,'variant',m.variant,'sourceState',m.source_state,'billingIdentity',m.billing_identity,'requiredUnits',m.required_units,'contract',m.contract,'bindingValid',ravdic_ai_media_catalog_private.service_matches(m,s.billing_service_id,false),'priceProofValid',ravdic_ai_media_catalog_private.proven(m,s.billing_service_id)) ORDER BY s.sort_order,m.mode_key) FROM ravdic_ai_media_catalog_private.settings s JOIN ravdic_ai_media_catalog_private.modes m USING(mode_key)),'[]'::jsonb));
 END $f$;
+CREATE FUNCTION ravdic_ai_media_catalog_private.read_services(p_mode text,p_revision bigint) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $f$
+DECLARE m ravdic_ai_media_catalog_private.modes%ROWTYPE;o ravdic_ai_media_catalog_private.settings%ROWTYPE;rows jsonb;BEGIN
+ PERFORM ravdic_ai_catalog_private.assert_access('finance.pricing_manage');PERFORM ravdic_ai_catalog_private.assert_access('ai_catalog.read');
+ IF NOT ravdic_ai_media_catalog_private.enabled() THEN RETURN jsonb_build_object('state','disabled','rows','[]'::jsonb);END IF;
+ SELECT * INTO o FROM ravdic_ai_media_catalog_private.settings WHERE mode_key=p_mode;
+ IF NOT FOUND OR o.revision IS DISTINCT FROM p_revision THEN RAISE EXCEPTION 'Catalog changed; reload' USING ERRCODE='40001';END IF;
+ SELECT * INTO m FROM ravdic_ai_media_catalog_private.modes WHERE mode_key=p_mode;
+ IF cardinality(m.required_units)=0 OR m.source_state='provider_unavailable' OR o.state NOT IN('draft','disabled') THEN RETURN jsonb_build_object('state','unavailable','rows','[]'::jsonb);END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('serviceId',s.service_id,'enabled',s.is_enabled) ORDER BY s.service_id),'[]'::jsonb) INTO rows FROM public.ravdic_billing_services s WHERE ravdic_ai_media_catalog_private.service_matches(m,s.service_id,false);
+ RETURN jsonb_build_object('state','ok','modeKey',p_mode,'revision',p_revision,'rows',rows);
+END $f$;
+
 CREATE FUNCTION ravdic_ai_media_catalog_private.bind_service(p_mode text,p_revision bigint,p_service uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE a uuid;m ravdic_ai_media_catalog_private.modes%ROWTYPE;o ravdic_ai_media_catalog_private.settings%ROWTYPE;n ravdic_ai_media_catalog_private.settings%ROWTYPE;BEGIN
@@ -125,8 +138,9 @@ DECLARE a uuid;m ravdic_ai_media_catalog_private.modes%ROWTYPE;o ravdic_ai_media
 END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_ai_media_catalog_private FROM PUBLIC,anon,authenticated,service_role;
 CREATE FUNCTION public.ravdic_ai_media_catalog_read_v1() RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $f$ SELECT ravdic_ai_media_catalog_private.read_modes() $f$;
+CREATE FUNCTION public.ravdic_ai_media_catalog_services_v1(p_mode text,p_revision bigint) RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $f$ SELECT ravdic_ai_media_catalog_private.read_services(p_mode,p_revision) $f$;
 CREATE FUNCTION public.ravdic_ai_media_catalog_bind_v1(p_mode text,p_revision bigint,p_service uuid) RETURNS boolean LANGUAGE sql SET search_path='' AS $f$ SELECT ravdic_ai_media_catalog_private.bind_service(p_mode,p_revision,p_service) $f$;
 CREATE FUNCTION public.ravdic_ai_media_catalog_update_v1(p_mode text,p_revision bigint,p_name text,p_order int,p_state text,p_mobile boolean,p_web boolean) RETURNS boolean LANGUAGE sql SET search_path='' AS $f$ SELECT ravdic_ai_media_catalog_private.update_mode(p_mode,p_revision,p_name,p_order,p_state,p_mobile,p_web) $f$;
-REVOKE ALL ON FUNCTION public.ravdic_ai_media_catalog_read_v1(),public.ravdic_ai_media_catalog_bind_v1(text,bigint,uuid),public.ravdic_ai_media_catalog_update_v1(text,bigint,text,int,text,boolean,boolean) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION public.ravdic_ai_media_catalog_read_v1(),public.ravdic_ai_media_catalog_services_v1(text,bigint),public.ravdic_ai_media_catalog_bind_v1(text,bigint,uuid),public.ravdic_ai_media_catalog_update_v1(text,bigint,text,int,text,boolean,boolean) FROM PUBLIC,anon,authenticated,service_role;
 -- Future exact UI review only; no grants, no finance services, no provider routes or activation.
 ROLLBACK;

@@ -18,6 +18,7 @@ const CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.catalogEnabled===true
 const AI_CATALOG_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiCatalogEnabled===true;
 const AI_PRICING_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPricingEvidenceEnabled===true;
 const AI_PROPOSAL_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPriceProposalEnabled===true;
+const AI_MEDIA_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiMediaCatalogEnabled===true;
 const AI_ANALYTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiAnalyticsEnabled===true;
 const DIALOGUES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.dialoguesEnabled===true;
 let dialogueTarget=null;
@@ -570,7 +571,7 @@ async function aiSubmit(){if(!aiCatalogCanManage()||aiCatalog.busy||aiCatalog.un
 const aiPriceInitial=()=>({route:'',unit:'input_token',kind:'public_index',url:'https://gen-api.ru/pricing',variant:'',cost:'',summary:null,handle:null,review:'',message:'',busy:false});
 let aiPrice=aiPriceInitial(),priceGeneration=0;
 function aiPricingCanUse(){return AI_PRICING_BACKEND_VERIFIED&&aiCatalogCanUse()&&access.keys.has('finance.pricing_manage');}
-function priceReset(){priceGeneration++;aiPrice=aiPriceInitial();proposalReset();}
+function priceReset(){priceGeneration++;aiPrice=aiPriceInitial();proposalReset();mediaModeReset();}
 function priceRate(v){if(v===null)return '—';const n=BigInt(v),sign=n<0n?'-':'',a=n<0n?-n:n;return sign+(a/1000000n).toString()+'.'+(a%1000000n).toString().padStart(6,'0');}
 function priceSummaryText(x){if(!x)return '';const states={needs_sources:t('Не хватает источников','Missing sources'),conflict:t('Источники противоречат','Sources disagree'),variant_unconfirmed:t('Вариант не подтверждён','Unconfirmed variant'),stale_observation:t('Устаревшее наблюдение','Stale observation'),matching_public_unverified:t('Публичные цены совпадают, но не подтверждены','Matching public prices, unverified')};let lines=[states[x.status],t('Единица: ₽ / 1000 токенов. Публикация отключена.','Unit: RUB / 1000 tokens. Publication disabled.')];for(const [label,row] of [[t('Таблица','Index'),x.publicIndex],[t('Карточка','Card'),x.modelCard]]){lines.push(label+': '+(row?row.source+' · '+row.variant+' · '+row.recordedAt+'\n'+t('Было / стало / разница / кандидат цены','Previous / current / delta / proposed sale')+': '+[row.previousCostCalculation,row.costCalculation,row.deltaCalculation,row.proposedSaleCalculation].map(priceRate).join(' / '):'—'));}return lines.join('\n');}
 function aiPricingBind(){
@@ -676,6 +677,57 @@ async function proposalSubmit(){
  aiProposal.busy=false;if(['forbidden','stale'].includes(r.state)){await refresh(false);return;}
  if(r.state!=='ok'){aiProposal.uncertain=true;aiProposal.message=t('Результат не подтверждён. Обновите данные, автоматического повтора нет.','Result not confirmed. Reload; no automatic retry.');render();return;}
  aiProposal.proof='';await proposalLoad(Boolean(aiProposal.model),t('Предложение обновлено. Тариф не опубликован.','Proposal updated. No price published.'));
+}
+
+
+const mediaModeInitial=()=>({rows:[],target:null,form:null,services:null,selectedService:'',busy:false,uncertain:false,handle:null,review:'',message:''});
+let aiMedia=mediaModeInitial(),mediaModeGeneration=0;
+function mediaModeReset(){mediaModeGeneration++;aiMedia=mediaModeInitial();}
+function aiMediaCanUse(){return AI_MEDIA_BACKEND_VERIFIED&&aiCatalogCanUse();}
+function mediaModePick(m){aiMedia.target=m||null;aiMedia.form=m?{action:'update',modeKey:m.modeKey,name:m.name,sortOrder:m.sortOrder,state:m.state,mobileEnabled:m.mobileEnabled,webEnabled:m.webEnabled}:null;aiMedia.services=null;aiMedia.selectedService='';aiMedia.handle=null;aiMedia.review='';}
+function aiMediaBind(){
+ const status=$('ai-media-status');if(!status)return;
+ const available=aiMediaCanUse()&&!aiMedia.busy,editable=available&&access.keys.has('ai_catalog.manage')&&!aiMedia.uncertain&&!aiMedia.handle,target=aiMedia.target,form=aiMedia.form;
+ status.textContent=aiMedia.busy?t('Загрузка…','Loading…'):aiMedia.message||t('Генерация из этого каталога отключена.','Dispatch from this catalog is disabled.');
+ $('ai-media-reload').disabled=!available||Boolean(aiMedia.handle);$('ai-media-reload').onclick=()=>mediaModeLoad();
+ const select=$('ai-media-mode');aiOptions(select,aiMedia.rows,r=>r.modeKey,r=>r.name+' · '+r.variant+' · '+r.state,target?.modeKey);select.disabled=!available||Boolean(aiMedia.handle);select.onchange=()=>{mediaModePick(aiMedia.rows.find(x=>x.modeKey===select.value));render();};
+ $('ai-media-summary').textContent=target?[target.provider+' / '+target.providerSlug+' · '+target.variant,t('Статус проверки','Evidence state')+': '+target.sourceState,t('Отдельная идентичность тарификации','Separate billing identity')+': '+target.billingIdentity,t('Единицы (кандидат)','Candidate units')+': '+(target.requiredUnits.join(', ')||t('не подтверждены','unverified')),t('Тариф подтверждён','Tariff verified')+': '+(target.priceProofValid?t('Да','Yes'):t('Нет','No')),JSON.stringify(target.contract,null,2)].join('\n'):'';
+ for(const [id,key] of [['ai-media-name','name'],['ai-media-order','sortOrder']]){const e=$(id);e.value=form?.[key]??'';e.disabled=!editable||!form;e.oninput=()=>{if(form)form[key]=key==='sortOrder'?(e.value===''?NaN:Number(e.value)):e.value;};}
+ const state=$('ai-media-state');state.value=form?.state||'disabled';state.disabled=!editable||!form;for(const opt of state.options)if(opt.value==='configured')opt.disabled=!(target?.priceProofValid&&target?.bindingValid);
+ state.onchange=()=>{if(form){form.state=state.value;if(form.state!=='configured'){form.mobileEnabled=false;form.webEnabled=false;}render();}};
+ for(const [id,k] of [['ai-media-mobile','mobileEnabled'],['ai-media-web','webEnabled']]){const e=$(id);e.checked=form?.[k]===true;e.disabled=!editable||!form||form.state!=='configured';e.onchange=()=>{if(form)form[k]=e.checked;};}
+ $('ai-media-review').disabled=!editable||!form;$('ai-media-review').onclick=()=>{if(!editable||!form)return;const h=authController.prepareAiMediaMode(form,access.user.id);if(!h){aiMedia.message=t('Проверьте параметры и подтверждение тарифа.','Check parameters and tariff proof.');render();return;}aiMedia.handle=h;aiMedia.review=target.modeKey+'\n'+target.name+' → '+form.name+'\n'+target.state+' → '+form.state+'\n'+t('Приложение / сайт','Mobile / web')+': '+form.mobileEnabled+' / '+form.webEnabled;render();};
+ const finance=available&&access.keys.has('finance.pricing_manage')&&!aiMedia.uncertain&&!aiMedia.handle;
+ $('ai-media-services').disabled=!finance||!target;$('ai-media-services').onclick=()=>mediaModeServices();
+ const svc=$('ai-media-service'),rows=aiMedia.services?.state==='ok'?aiMedia.services.rows:[];aiOptions(svc,rows,r=>r.serviceId,r=>r.serviceId+(r.enabled?'':' · '+t('отключён','disabled')),aiMedia.selectedService);if(aiMedia.services?.state==='ok'&&target?.billingServiceId){const opt=document.createElement('option');opt.value='__unbind';opt.textContent=t('Снять привязку','Remove binding');svc.append(opt);svc.value=aiMedia.selectedService;}
+ svc.disabled=!finance||aiMedia.services?.state!=='ok';svc.onchange=()=>{aiMedia.selectedService=svc.value;$('ai-media-bind').disabled=!finance||!svc.value;};
+ $('ai-media-bind').disabled=!finance||!aiMedia.selectedService;$('ai-media-bind').onclick=()=>{if(!finance||!target||!aiMedia.selectedService)return;const v=aiMedia.selectedService==='__unbind'?null:aiMedia.selectedService,h=authController.prepareAiMediaMode({action:'bind',modeKey:target.modeKey,serviceId:v},access.user.id);if(!h)return;aiMedia.handle=h;aiMedia.review=target.billingIdentity+'\n'+(target.billingServiceId||'—')+' → '+(v||'—')+'\n'+t('Привязка не включает генерацию или списания.','Binding does not enable generation or spending.');render();};
+ $('ai-media-confirm-panel').hidden=!aiMedia.handle;$('ai-media-confirm-text').textContent=aiMedia.review;$('ai-media-confirm').disabled=!available||!aiMedia.handle;$('ai-media-confirm').onclick=()=>mediaModeSubmit();$('ai-media-cancel').disabled=!available;$('ai-media-cancel').onclick=()=>{aiMedia.handle=null;aiMedia.review='';render();};
+}
+async function mediaModeLoad(message=''){
+ if(!aiMediaCanUse()||aiMedia.busy||route()!=='products')return;
+ const mark=++mediaModeGeneration,actor=access.user.id,current=aiMedia.target?.modeKey;aiMedia.busy=true;aiMedia.handle=null;aiMedia.rows=[];render();
+ const r=await authController.aiMediaModesRead(actor);
+ if(suspended||mark!==mediaModeGeneration||route()!=='products'||access.user?.id!==actor)return;
+ aiMedia.busy=false;if(['forbidden','stale'].includes(r.state)){await refresh(false);return;}
+ aiMedia.rows=r.state==='ok'?r.data.rows:[];aiMedia.uncertain=r.state!=='ok';mediaModePick(aiMedia.rows.find(x=>x.modeKey===current));aiMedia.message=r.state==='ok'?message:t('Каталог режимов недоступен.','Mode catalog unavailable.');render();
+}
+async function mediaModeServices(){
+ if(!aiMediaCanUse()||aiMedia.busy||!aiMedia.target||route()!=='products')return;
+ const mark=++mediaModeGeneration,actor=access.user.id,mode=aiMedia.target.modeKey;aiMedia.busy=true;aiMedia.services=null;aiMedia.selectedService='';render();
+ const r=await authController.aiMediaServicesRead(mode,actor);
+ if(suspended||mark!==mediaModeGeneration||route()!=='products'||access.user?.id!==actor)return;
+ aiMedia.busy=false;if(['forbidden','stale'].includes(r.state)){await refresh(false);return;}
+ aiMedia.services=r.state==='ok'?r.data:null;aiMedia.message=aiMedia.services?.rows?.length?'':t('Нет доступного сервиса для точного варианта.','No available service for exact variant.');render();
+}
+async function mediaModeSubmit(){
+ if(!aiMediaCanUse()||aiMedia.busy||!aiMedia.handle||route()!=='products')return;
+ const mark=++mediaModeGeneration,actor=access.user.id,h=aiMedia.handle;aiMedia.busy=true;aiMedia.handle=null;render();
+ const r=await authController.confirmAiMediaMode(h,actor);
+ if(suspended||mark!==mediaModeGeneration||route()!=='products'||access.user?.id!==actor)return;
+ aiMedia.busy=false;if(['forbidden','stale'].includes(r.state)){await refresh(false);return;}
+ if(r.state!=='ok'){aiMedia.uncertain=true;aiMedia.message=t('Результат не подтверждён. Обновите список.','Result not confirmed. Reload list.');render();return;}
+ await mediaModeLoad(t('Кандидат режима обновлён; запуск отключён.','Mode candidate updated; dispatch disabled.'));
 }
 
 const aiAnalyticsInitial=()=>({filters:{from:new Date(Date.now()-7*86400000).toISOString().slice(0,10),until:new Date(Date.now()+86400000).toISOString().slice(0,10),product:'ai_studio',provider:'',model:'',family:'',category:''},selection:'',data:null,busy:false,message:''});
@@ -826,7 +878,7 @@ function render(){
  if(access.state==='authorized'&&id==='finance'&&FINANCE_READ_BACKEND_VERIFIED)financeBind();
  if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
- if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();if(AI_PRICING_BACKEND_VERIFIED)aiPricingBind();if(AI_PROPOSAL_BACKEND_VERIFIED)aiProposalBind();}
+ if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();if(AI_PRICING_BACKEND_VERIFIED)aiPricingBind();if(AI_PROPOSAL_BACKEND_VERIFIED)aiProposalBind();if(AI_MEDIA_BACKEND_VERIFIED)aiMediaBind();}
  if(access.state==='authorized'&&overviewRoute(id))bindOverview();if(access.state==='authorized'&&id==='analytics'&&AI_ANALYTICS_BACKEND_VERIFIED)aiAnalyticsBind();
 }
 function renderRows(kind,result){
@@ -880,7 +932,7 @@ async function refresh(reloadRows=true){
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedAiPriceProposalBackend:AI_PROPOSAL_BACKEND_VERIFIED,verifiedAiAnalyticsBackend:AI_ANALYTICS_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedAiPriceProposalBackend:AI_PROPOSAL_BACKEND_VERIFIED,verifiedAiMediaCatalogBackend:AI_MEDIA_BACKEND_VERIFIED,verifiedAiAnalyticsBackend:AI_ANALYTICS_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}

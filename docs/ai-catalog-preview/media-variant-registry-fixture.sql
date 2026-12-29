@@ -9,8 +9,8 @@ DO $f$ BEGIN
  IF (SELECT count(*) FROM ravdic_ai_media_catalog_private.modes WHERE model_id='gemini-omni-flash-1-2')<>12 OR (SELECT count(DISTINCT billing_identity) FROM ravdic_ai_media_catalog_private.modes WHERE model_id='gemini-omni-flash-1-2')<>12 THEN RAISE EXCEPTION 'mode identities collapsed';END IF;
 END $f$;
 GRANT USAGE ON SCHEMA ravdic_ai_media_catalog_private TO authenticated;
-GRANT EXECUTE ON FUNCTION ravdic_ai_media_catalog_private.read_modes(),ravdic_ai_media_catalog_private.bind_service(text,bigint,uuid),ravdic_ai_media_catalog_private.update_mode(text,bigint,text,int,text,boolean,boolean) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.ravdic_ai_media_catalog_read_v1(),public.ravdic_ai_media_catalog_bind_v1(text,bigint,uuid),public.ravdic_ai_media_catalog_update_v1(text,bigint,text,int,text,boolean,boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION ravdic_ai_media_catalog_private.read_modes(),ravdic_ai_media_catalog_private.read_services(text,bigint),ravdic_ai_media_catalog_private.bind_service(text,bigint,uuid),ravdic_ai_media_catalog_private.update_mode(text,bigint,text,int,text,boolean,boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ravdic_ai_media_catalog_read_v1(),public.ravdic_ai_media_catalog_services_v1(text,bigint),public.ravdic_ai_media_catalog_bind_v1(text,bigint,uuid),public.ravdic_ai_media_catalog_update_v1(text,bigint,text,int,text,boolean,boolean) TO authenticated;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',false);
 SELECT set_config('request.jwt.claims',jsonb_build_object('sub','10000000-0000-0000-0000-000000000001','aal','aal2','role','authenticated','session_id','aaaaaaaa-aaaa-4aaa-8aaa-000000000001','exp',extract(epoch FROM now()+interval '1 hour')::bigint)::text,false);
 SET ROLE authenticated;
@@ -24,6 +24,7 @@ INSERT INTO public.ravdic_billing_services VALUES
  ('20000000-0000-0000-0000-000000000023','ai_studio','variant:tavily.search.basic','tavily','variant:tavily.search.basic',true);
 SET ROLE authenticated;
 SELECT public.fixture_assert(jsonb_array_length(public.ravdic_ai_media_catalog_read_v1()->'rows')=28,'all modes read');
+SELECT public.fixture_assert(jsonb_array_length(public.ravdic_ai_media_catalog_services_v1('gemini-omni-flash-1-2.image.360p',1)->'rows')=1,'exact service choice only');
 DO $f$ DECLARE mode text:='gemini-omni-flash-1-2.image.360p';BEGIN
  FOR i IN 20..22 LOOP
   IF i<>21 THEN
