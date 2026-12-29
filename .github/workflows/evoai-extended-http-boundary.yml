@@ -1,0 +1,14 @@
+name: EvoAI extended HTTP boundary fixture
+on:
+  push:
+    branches: ['work/evoai-cloud-030-full-http-contract-boundary-20261230']
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node docs/evoai-cloud/account-http-boundary-test.mjs && node docs/evoai-cloud/extended-http-boundary-test.mjs

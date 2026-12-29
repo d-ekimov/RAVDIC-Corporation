@@ -16,6 +16,6 @@ assert.equal((await call(app,'GET','/v1/profile',undefined,{authorization:'Beare
 assert.equal((await call(app,'POST','/v1/devices',{deviceId:'owned',name:'a'.repeat(65),platform:'windows',version:'1'},{authorization:'Bearer '+tok})).status,400);
 assert.equal((await call(app,'POST','/v1/devices',{deviceId:'owned',name:'Fixture',platform:'windows',version:'1'},{authorization:'Bearer '+tok})).status,200);
 assert.equal((await call(app,'PATCH','/v1/profile',{displayName:'Fixture',revision:1},{authorization:'Bearer '+tok})).status,409);
-assert.equal((await call(app,'POST','/v1/ai/generate',{model:'test'},{authorization:'Bearer '+tok})).status,404);
+assert.equal((await call(app,'POST','/v1/ai/generate',{model:'test'},{authorization:'Bearer '+tok})).status,503);
 assert.equal((await call(createAccountBoundary({enabled:true,backend:{health:async()=>({status:200,data:{available:true,token:tok}})}}),'GET','/v1/health')).status,503);
 console.log('ACCOUNT_HTTP_STRICT_ENVELOPE_INPUT_OUTPUT_PASS');

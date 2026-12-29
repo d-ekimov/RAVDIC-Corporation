@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {createAccountBoundary} from './account-http-boundary.mjs';
+const a='A'.repeat(43),u='11111111-1111-4111-8111-111111111111';
+const req=(app,method,p,body)=>app(new Request('https://fixture.invalid'+p,{method,headers:{'x-ravdic-version':'1',authorization:'Bearer '+a,...(body===undefined?{}:{'content-type':'application/json','idempotency-key':'fixture'})},...(body===undefined?{}:{body:JSON.stringify(body)})}));
+const enabled=createAccountBoundary({enabled:true,backend:{getBalance:()=>({status:200,data:{currency:'RUB',scale:2,available:'9007199254740993',reserved:'0',at:10}}),getModels:()=>({status:200,data:{items:[]}}),syncPush:()=>({status:200,data:{items:[]}}),generate:()=>({status:200,data:{requestId:'fixture',reply:'synthetic'}}),privacyAccount:()=>({status:200,data:{accepted:true,receipt:'fixture'}}),stream:()=>({status:200,data:{}})}});
+assert.equal((await req(enabled,'GET','/v1/balance')).status,200);
+assert.equal((await req(enabled,'GET','/v1/models')).status,200);
+assert.equal((await req(enabled,'POST','/v1/telegram/link',{})).status,503);
+assert.equal((await req(enabled,'POST','/v1/sync/push',{product:'evoai',items:[]})).status,503);
+assert.equal((await req(enabled,'POST','/v1/sync/push',{product:'other',items:[]})).status,400);
+const g={model:'fixture',kind:'text',owner:'robot',product:'evoai',messages:[{role:'user',content:'synthetic'}],attachments:[]};
+assert.equal((await req(enabled,'POST','/v1/ai/generate',g)).status,503);
+assert.equal((await req(enabled,'POST','/v1/privacy/account',{product:'other'})).status,400);
+assert.equal((await req(enabled,'POST','/v1/privacy/account',{product:'evoai'})).status,200);
+const testOnly=createAccountBoundary({enabled:true,backend:{generate:()=>({status:200,data:{requestId:'fixture',reply:'synthetic'}}),stream:()=>({status:200,data:{}})},projectionValidators:{model:()=>true}});
+assert.equal((await req(testOnly,'POST','/v1/ai/generate',g)).status,200);
+assert.equal((await req(testOnly,'POST','/v1/ai/stream',g)).status,503);
+console.log('EXTENDED_ACCOUNT_ROUTE_BOUNDARY_FAIL_CLOSED_PASS');
