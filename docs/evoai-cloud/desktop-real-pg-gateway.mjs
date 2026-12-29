@@ -18,7 +18,7 @@ const quote=x=>"'"+x.replaceAll("'","''")+"'",h=x=>"decode("+quote(hash(x))+",'h
 function sql(s){return execFileSync('psql',[db.toString(),'-v','ON_ERROR_STOP=1','-At','-c',s],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();}
 async function request(path,{method='GET',token=anon,body,form=false,auth=true,origin}={}){const base=auth?'/auth/v1':'/rest/v1';const r=await fetch(api.origin+base+path,{method,headers:{apikey:token===service?service:anon,authorization:'Bearer '+token,'content-type':form?'application/x-www-form-urlencoded':'application/json',...(origin?{origin,referer:origin+'/oauth/consent'}:{})},redirect:'manual',...(body===undefined?{}:{body:form?new URLSearchParams(body):JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),body:await r.json().catch(()=>({}))};}
 function status(x,want,label){assert.ok(want.includes(x.status),label+' status='+x.status);}
-async function account(label,allowed){const email='confidential-'+label+'@example.test',password='Fixture-'+gen();const created=await request('/admin/users',{method:'POST',token:service,body:{email,password,email_confirm:true}});status(created,[200,201],'synthetic user');const id=created.body.id;assert.ok(uidRe.test(id));sql("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES("+quote(id)+",'evoai',"+allowed+")");const logged=await request('/token?grant_type=password',{method:'POST',body:{email,password}});status(logged,[200],'ordinary login');assert.equal(claims(logged.body.access_token).sub,id);return{id,browser:logged.body.access_token};}
+async function account(label,allowed){const email='confidential-'+label+'@example.test',password='Fixture-'+gen();const created=await request('/admin/users',{method:'POST',token:service,body:{email,password,email_confirm:true}});status(created,[200,201],'synthetic user');const id=created.body.id;assert.ok(uidRe.test(id));sql("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES("+quote(id)+",'evoai',"+allowed+")");const logged=await request('/token?grant_type=password',{method:'POST',body:{email,password}});status(logged,[200],'ordinary login');assert.equal(claims(logged.body.access_token).sub,id);return{id,email,password,browser:logged.body.access_token};}
 function b32(s){let value=0,bits=0;const out=[];for(const c of s.toUpperCase().replace(/=+$/,'')){const n='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);if(n<0)throw Error('fixture TOTP');value=(value<<5)|n;bits+=5;if(bits>=8){bits-=8;out.push((value>>bits)&255);}}return Buffer.from(out);}
 function totp(s){const msg=Buffer.alloc(8);msg.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const mac=createHmac('sha1',b32(s)).update(msg).digest(),off=mac[mac.length-1]&15;return String((mac.readUInt32BE(off)&0x7fffffff)%1000000).padStart(6,'0');}
 const A=await account('a',true),B=await account('b',false);
@@ -107,5 +107,44 @@ try{
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
  const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
+ // Local-only repeated lifecycle test. Real Auth logins with fixture users, no external provider.
+ const C=await account('cycle-c',true),D=await account('cycle-d',true);
+ sql("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES("+quote(C.id)+",'Cycle C'),("+quote(D.id)+",'Cycle D')");
+ sql("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES("+quote(C.id)+",'free',true,statement_timestamp()-interval '1 second'),("+quote(D.id)+",'free',true,statement_timestamp()-interval '1 second')");
+ async function desktopLogin(account,browser,deviceId){
+  const v=gen(),st=gen(),f=browserCookies(await start(v,st));const c=await consent(f,browser);assert.equal(c.status,302);const cb=new URL(c.location);assert.equal(cb.searchParams.get('state'),st);assert.equal(cb.origin+cb.pathname,uri);
+  const body={clientId:'evoai-desktop',code:cb.searchParams.get('code'),verifier:v,redirectUri:uri},ik=gen(),res=await local('POST','/v1/auth/exchange',body,{'idempotency-key':ik});assert.equal(res.status,200);const credentials=res.data.data;assert.equal(credentials.userId,account.id);
+  const reg=await local('POST','/v1/devices',{deviceId,name:'Cycle Device',platform:'windows',version:'1.2.0'},authHeader(credentials.access));assert.equal(reg.status,200);assert.equal(reg.data.data.deviceId,deviceId);
+  return{body,ik,credentials};
+ }
+ const firstC=await desktopLogin(C,C.browser,'cycle-c-owned'),firstD=await desktopLogin(D,D.browser,'cycle-d-owned');
+ // Both owner device rows now exist. Logout leaves each registered device active.
+ for(const x of [firstC,firstD]){const k=gen(),b={sessionId:x.credentials.sessionId};const r=await local('POST','/v1/auth/logout',b,{...authHeader(x.credentials.access),'idempotency-key':k});assert.equal(r.status,200);assert.deepEqual((await local('POST','/v1/auth/logout',b,{...authHeader(x.credentials.access),'idempotency-key':k})).data,r.data);}
+ let cycles=0,reuseChecks=0,isolationChecks=0,switchChecks=0;
+ for(let i=0;i<100;i++){
+  const acct=i%2===0?C:D,other=i%2===0?D:C,own=i%2===0?'cycle-c-owned':'cycle-d-owned',foreign=i%2===0?'cycle-d-owned':'cycle-c-owned';
+  const sign=await request('/token?grant_type=password',{method:'POST',body:{email:acct.email,password:acct.password}});status(sign,[200],'repeat first-party login');assert.equal(sign.body.user.id,acct.id);
+  const x=await desktopLogin(acct,sign.body.access_token,own),cr=x.credentials;
+  const p=await local('GET','/v1/profile',undefined,authHeader(cr.access));assert.equal(p.status,200);assert.equal(p.data.data.userId,acct.id);assert.notEqual(p.data.data.userId,other.id);
+  const list=await local('GET','/v1/devices',undefined,authHeader(cr.access));assert.equal(list.status,200);assert.ok(list.data.data.items.some(d=>d.deviceId===own));assert.ok(!list.data.data.items.some(d=>d.deviceId===foreign));
+  assert.equal((await local('PATCH','/v1/devices',{deviceId:foreign,name:'foreign' },authHeader(cr.access))).status,403);isolationChecks++;
+  if(i%2===0){assert.equal((await local('POST','/v1/auth/exchange',x.body,{'idempotency-key':gen()})).status,401);reuseChecks++;}
+  const rk=gen(),rb={sessionId:cr.sessionId,refresh:cr.refresh},re=await local('POST','/v1/auth/refresh',rb,{'idempotency-key':rk});assert.equal(re.status,200);const next=re.data.data;assert.equal(next.userId,acct.id);assert.equal(next.refreshExpires,cr.refreshExpires);
+  assert.equal((await local('GET','/v1/profile',undefined,authHeader(cr.access))).status,401);assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,200);
+  const lk=gen(),lb={sessionId:next.sessionId},rev=await local('POST','/v1/auth/logout',lb,{...authHeader(next.access),'idempotency-key':lk});assert.equal(rev.status,200);
+  assert.deepEqual((await local('POST','/v1/auth/logout',lb,{...authHeader(next.access),'idempotency-key':lk})).data,rev.data);
+  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
+  // Revoke the dedicated test browser session after the app session has closed.
+  const up=await request('/logout?scope=local',{token:sign.body.access_token,method:'POST'});status(up,[200,204],'repeat authority logout');
+  cycles++;if(i>0&&i%2===1)switchChecks++;
+ }
+ assert.equal(cycles,100);assert.equal(reuseChecks,50);assert.equal(isolationChecks,100);assert.equal(switchChecks,50);
+ // Actual success path for permanent device revocation, with idempotent replay.
+ const csign=await request('/token?grant_type=password',{method:'POST',body:{email:C.email,password:C.password}});status(csign,[200],'permanent revoke fixture');
+ const cd=await desktopLogin(C,csign.body.access_token,'cycle-c-owned'),dk=gen(),dbody={deviceId:'cycle-c-owned'};
+ const dr=await local('POST','/v1/devices/revoke',dbody,{...authHeader(cd.credentials.access),'idempotency-key':dk});assert.equal(dr.status,200);
+ assert.deepEqual((await local('POST','/v1/devices/revoke',dbody,{...authHeader(cd.credentials.access),'idempotency-key':dk})).data,dr.data);
+ assert.equal((await local('GET','/v1/profile',undefined,authHeader(cd.credentials.access))).status,401);
+ console.log('ACCOUNT_ACCEPTANCE_LOCAL_AUTH_CYCLES='+cycles+';CODE_REPLAY='+reuseChecks+';OWNER_ISOLATION='+isolationChecks+';ACCOUNT_SWITCH='+switchChecks);
  console.log('REAL_HTTP_PARAMETERIZED_PRIVATE_GATEWAY_ROLE_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));await pool.end();}
