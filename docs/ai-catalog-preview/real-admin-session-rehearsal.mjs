@@ -22,7 +22,7 @@ async function login(account){
 }
 function fromBase32(s){let value=0,bits=0;const out=[];for(const c of s.toUpperCase().replace(/=+$/,"")){const v="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);if(v<0)throw Error("fixture secret");value=(value<<5)|v;bits+=5;if(bits>=8){bits-=8;out.push((value>>bits)&255);}}return Buffer.from(out);}
 function totp(secret){const n=BigInt(Math.floor(Date.now()/30000)),msg=Buffer.alloc(8);msg.writeBigUInt64BE(n);const h=createHmac("sha1",fromBase32(secret)).update(msg).digest(),off=h[h.length-1]&15;return String((h.readUInt32BE(off)&0x7fffffff)%1000000).padStart(6,"0");}
-async function enroll(token){const r=await auth("/factors",token,{factor_type:"totp",friendly_name:"Synthetic TOTP"});assert.ok([200,201].includes(r.status));assert.ok(uuid.test(r.data.id)&&typeof r.data.totp.secret==="string");return {id:r.data.id,secret:r.data.totp.secret};}
+async function enroll(token){const r=await auth("/factors",token,{factor_type:"totp",friendly_name:"Synthetic TOTP"});assert.ok([200,201].includes(r.status),'local TOTP enroll status '+r.status);assert.ok(uuid.test(r.data.id)&&typeof r.data.totp.secret==="string");return {id:r.data.id,secret:r.data.totp.secret};}
 const usedCodes=new Map();
 async function stepUp(token,factor){let code=totp(factor.secret);while(usedCodes.get(factor.id)===code){await new Promise(r=>setTimeout(r,1000));code=totp(factor.secret);}usedCodes.set(factor.id,code);const c=await auth("/factors/"+factor.id+"/challenge",token,{});assert.equal(c.status,200);const r=await auth("/factors/"+factor.id+"/verify",token,{challenge_id:c.data.id,code});assert.equal(r.status,200);assert.equal(claims(r.data.access_token).aal,"aal2");return r.data.access_token;}
 async function rpc(name,token,args={}){const r=await fetch(api.origin+"/rest/v1/rpc/"+name,{method:"POST",headers:headers(token),body:JSON.stringify(args)});return {status:r.status,data:await r.json().catch(()=>({}))};}
@@ -35,6 +35,18 @@ const of=await enroll(o1),vf=await enroll(v1),af=await enroll(a1),o2=await stepU
 assert.equal((await read(o1)).status,403,"pre-MFA token denied");
 assert.equal((await read(a2)).status,403,"generic admin no catalog permission");
 assert.equal((await read(v2)).status,200,"viewer AAL2 read only");
+const prices=t=>rpc("ravdic_ai_price_proposals_read_v1",t,{p_limit:10}),media=t=>rpc("ravdic_ai_media_catalog_read_v1",t);
+assert.equal((await prices(v2)).status,403,"viewer has no pricing permission");assert.equal((await prices(a2)).status,403);
+assert.equal((await prices(o2)).data.reviewEnabled,false);assert.equal((await media(o2)).data.reviewEnabled,false);
+sql("UPDATE ravdic_ai_price_proposal_private.control SET review_enabled=true; UPDATE ravdic_ai_media_catalog_private.control SET review_enabled=true;");
+const pr=await prices(o2);assert.equal(pr.status,200);assert.equal(pr.data.canApprove,true);assert.equal(pr.data.publicationEnabled,false);assert.deepEqual(pr.data.rows,[]);
+const md=await media(o2);assert.equal(md.status,200);assert.equal(md.data.rows.length,28);assert.equal(md.data.runtimeEnabled,false);
+const mode=md.data.rows.find(x=>x.modeKey==="gemini-omni-flash-1-2.image.360p"),params={p_mode:mode.modeKey,p_revision:mode.revision,p_name:"Synthetic media name",p_order:mode.sortOrder,p_state:"disabled",p_mobile:false,p_web:false};
+assert.equal((await rpc("ravdic_ai_media_catalog_update_v1",v2,params)).status,403);
+assert.equal((await rpc("ravdic_ai_media_catalog_update_v1",o2,params)).status,200);
+const noProof=await rpc("ravdic_ai_price_proofs_read_v1",o2,{p_product:"ai_studio",p_model:"gpt-4-1-mini"});assert.equal(noProof.data.state,"binding_required");
+assert.notEqual((await rpc("ravdic_ai_price_propose_v1",o2,{p_proposal:crypto.randomUUID(),p_product:"ai_studio",p_model:"gpt-4-1-mini",p_revision:1,p_proof:crypto.randomUUID(),p_effective:new Date(Date.now()+3600000).toISOString(),p_override:null,p_reason:null})).status,200);
+
 let r=await read(o2);assert.equal(r.status,200);assert.equal(r.data.models.length,15);assert.equal(r.data.runtimeEnabled,false);
 const model=r.data.models.find(x=>x.id==="gpt-6-sol");
 const update={p_product:"ai_studio",p_model:model.id,p_expected_revision:model.revision,p_route:model.routeKey,p_name:"Synthetic renamed",p_description_ru:"",p_description_en:"",p_order:model.sortOrder,p_state:"disabled",p_mobile:false,p_web:false};
@@ -44,7 +56,7 @@ const stale=await rpc("ravdic_ai_catalog_admin_update",o2,update);assert.equal(s
 const o3=await stepUp(await login(owner),of);assert.notEqual(claims(o2).session_id,claims(o3).session_id);
 assert.equal((await read(o3)).status,200);
 const logout=await auth("/logout?scope=others",o3,undefined);assert.ok([200,204].includes(logout.status));
-assert.equal((await read(o2)).status,403,"old AAL2 revoked session denied");
+assert.equal((await read(o2)).status,403,"old AAL2 revoked session denied");assert.equal((await prices(o2)).status,403);assert.equal((await media(o2)).status,403);
 assert.equal((await rpc("ravdic_ai_catalog_admin_update",o2,{...update,p_expected_revision:model.revision+1})).status,403);
 assert.equal((await read(o3)).status,200,"new AAL2 session remains current");
 sql("DELETE FROM public.ravdic_user_roles WHERE user_id='"+owner.id+"'");
@@ -55,4 +67,4 @@ sql("UPDATE auth.users SET banned_until=now()+interval '1 hour' WHERE id='"+owne
 assert.equal((await read(o3)).status,403,"banned user denied");
 assert.equal(sql("SELECT count(*) FROM public.ravdic_audit_log WHERE action_key='ai_catalog.model_update'"),"1");
 assert.equal(sql("SELECT count(*) FROM public.ravdic_service_prices"),"0");
-console.log("REAL_AI_ADMIN_SESSION_PASS genuine AAL2, viewer/owner separation, revocation, CAS, no price writes");
+console.log("REAL_AI_ADMIN_INTEGRATED_PASS genuine AAL2, viewer/owner separation, revocation, CAS, 28 media modes, no price writes");
