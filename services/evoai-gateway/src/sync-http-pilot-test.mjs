@@ -51,5 +51,19 @@ try{
  const off=await set(d1,c1.data.revision,[]),on=await set(d1,off.data.revision,['emotion']);assert.equal(on.status,200);assert.notEqual(on.data.epochs.emotion,c1.data.epochs.emotion);assert.equal((await push(d1,[change(d1,c1,{baseRevision:p.data.items[0].revision})])).status,403);
  const tomb=change(d2,c2,{deleted:true,value:null,baseRevision:p.data.items[0].revision}),gone=await push(d2,[tomb]);assert.equal(gone.status,200);assert.equal((await pull(d1)).data.items[0].value,null);assert.equal((await push(d1,[change(d1,on,{baseRevision:gone.data.items[0].revision})])).status,409);
  const dbRows=await admin.query("SELECT wire FROM "+ns+".records");assert.equal(dbRows.rowCount,1);assert.ok(!dbRows.rows[0].wire.includes('Тест'));assert.equal(JSON.parse(dbRows.rows[0].wire)[6],null);
+ // Reviewed local profile/preferences and settings stay product-scoped, not shared RAVDIC profile or wallet.
+ const beforeProfile=await admin.query("SELECT user_id,display_name FROM public.ravdic_profiles WHERE user_id=$1",[a.id]);
+ const profileCats=['profile','settings','emotion'],a1=await set(d1,on.data.revision,profileCats),a2=await set(d2,c2.data.revision,profileCats);assert.equal(a1.status,200);assert.equal(a2.status,200);assert.deepEqual(a1.data.availableCategories,['emotion','profile','settings']);assert.equal(a1.data.epochs.emotion,on.data.epochs.emotion);
+ const pv={version:1,revision:7,values:{displayName:'Fixture',currency:'EUR'}},sv={uiTheme:'dark',uiLanguage:'ru',uiAccent:'purple',uiScale:110,reduceMotion:false,showInterfacePortraits:true,responseLength:'adaptive',allowQuestions:true,allowTopics:false,autoScroll:true,ttsPlaybackRate:1.25};
+ const pChange=change(d1,a1,{category:'profile',owner:'shared',value:pv,consentEpoch:a1.data.epochs.profile}),sChange=change(d1,a1,{category:'settings',owner:'shared',value:sv,consentEpoch:a1.data.epochs.settings});
+ assert.equal((await push(d1,[pChange,sChange])).status,200);
+ const multiPull=await http(server,'POST','/v1/sync/pull',{...d2,body:{product:'evoai',cursor:null,categories:profileCats,limit:50},idempotencyKey:gen()});assert.equal(multiPull.status,200);
+ assert.equal(multiPull.data.items.length,3);const returned=multiPull.data.items.find(x=>x.category==='profile');assert.deepEqual(returned.value,pv);assert.equal(eventDigest(returned),pChange.digest);assert.deepEqual(Object.keys(returned.value.values),['displayName','currency']);
+ const afterProfile=await admin.query("SELECT user_id,display_name FROM public.ravdic_profiles WHERE user_id=$1",[a.id]);assert.deepEqual(afterProfile.rows,beforeProfile.rows);
+ const secret=change(d1,a1,{category:'profile',owner:'shared',value:{...pv,values:{displayName:'password: fixture-secret-not-real',currency:'EUR'}},consentEpoch:a1.data.epochs.profile});assert.equal((await push(d1,[secret])).status,400);
+ const remoteControl=change(d1,a1,{category:'settings',owner:'shared',value:{...sv,screenCaptureAllowed:true},consentEpoch:a1.data.epochs.settings});assert.equal((await push(d1,[remoteControl])).status,400);
+ const badCurrency=change(d1,a1,{category:'profile',owner:'shared',value:{...pv,values:{displayName:'Fixture',currency:'RUB'}},consentEpoch:a1.data.epochs.profile});assert.equal((await push(d1,[badCurrency])).status,400);
+ const forbidden=await http(server,'POST','/v1/sync/pull',{...d3,body:{product:'evoai',cursor:null,categories:['profile'],limit:50},idempotencyKey:gen()});assert.equal(forbidden.status,403);
+ console.log('REVIEWED_PROFILE_SETTINGS_EMOTION_HTTP=PASS;SECRET_SCAN;NO_CAPTURE_PERMISSIONS;PRODUCT_LOCAL_PROFILE_ONLY');
  console.log('ACTUAL_HTTP_AUTH_SYNC_TWO_DEVICES=PASS;OWNER_ISOLATION;WIRE_ORDER;ATOMIC_CAS;CONSENT_EPOCH;PERMANENT_TOMBSTONE;SIGNED_CURSOR');
 }finally{for(const s of [server,disabledServer])if(s?.listening)await new Promise(resolve=>s.close(resolve));if(gateway)await gateway.end();await admin.end();}

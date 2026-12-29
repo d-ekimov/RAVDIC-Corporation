@@ -10,14 +10,15 @@ CREATE TABLE ravdic_evoai_sync_v1.consent_config(
  FOREIGN KEY(subject_id,device_id) REFERENCES ravdic_desktop_grant_private.devices(subject_id,device_id) ON DELETE CASCADE
 );
 CREATE TABLE ravdic_evoai_sync_v1.consent(
- subject_id uuid NOT NULL,device_id text NOT NULL,category text NOT NULL CHECK(category='emotion'),epoch uuid NOT NULL DEFAULT gen_random_uuid(),
+ subject_id uuid NOT NULL,device_id text NOT NULL,category text NOT NULL CHECK(category IN('emotion','profile','settings')),epoch uuid NOT NULL DEFAULT gen_random_uuid(),
  PRIMARY KEY(subject_id,device_id,category),FOREIGN KEY(subject_id,device_id) REFERENCES ravdic_evoai_sync_v1.consent_config(subject_id,device_id) ON DELETE CASCADE
 );
 CREATE TABLE ravdic_evoai_sync_v1.counter(subject_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,revision bigint NOT NULL CHECK(revision BETWEEN 0 AND 9007199254740991));
 CREATE TABLE ravdic_evoai_sync_v1.records(
- subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,category text NOT NULL CHECK(category='emotion'),owner text NOT NULL CHECK(owner IN('robot','waifu')),record_id text NOT NULL CHECK(record_id='main'),
+ subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,category text NOT NULL CHECK(category IN('emotion','profile','settings')),owner text NOT NULL CHECK(owner IN('robot','waifu','shared')),record_id text NOT NULL CHECK(record_id='main'),
  event_id text NOT NULL,device_id text NOT NULL,digest text NOT NULL CHECK(digest~'^[a-f0-9]{64}$'),deleted boolean NOT NULL,wire text NOT NULL,
  base_revision bigint NOT NULL,revision bigint NOT NULL,PRIMARY KEY(subject_id,category,owner,record_id),UNIQUE(subject_id,revision),
+ CHECK((category='emotion' AND owner IN('robot','waifu')) OR(category IN('profile','settings') AND owner='shared')),
  CHECK(octet_length(wire)<=12582912),CHECK(encode(sha256(convert_to(wire,'UTF8')),'hex')=digest)
 );
 CREATE TABLE ravdic_evoai_sync_v1.receipts(
@@ -33,7 +34,7 @@ CREATE FUNCTION ravdic_evoai_sync_v1.config_json(p_subject uuid,p_device text) R
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  SELECT jsonb_build_object('revision',(SELECT revision FROM ravdic_evoai_sync_v1.consent_config c WHERE c.subject_id=p_subject AND c.device_id=p_device),
  'epochs',coalesce((SELECT jsonb_object_agg(category,epoch) FROM ravdic_evoai_sync_v1.consent c WHERE c.subject_id=p_subject AND c.device_id=p_device),'{}'::jsonb),
- 'availableCategories',jsonb_build_array('emotion'));
+ 'availableCategories',jsonb_build_array('emotion','profile','settings'));
 $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.identity(p_access text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
@@ -48,7 +49,7 @@ END $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.set_consent(p_access text,p_expected uuid,p_categories text[],p_key text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE x record;cfg ravdic_evoai_sync_v1.consent_config%ROWTYPE;fp bytea;
 BEGIN
- IF p_categories IS NULL OR cardinality(p_categories)>1 OR EXISTS(SELECT 1 FROM unnest(p_categories) z WHERE z IS DISTINCT FROM 'emotion') OR coalesce(p_key,'')!~'^[A-Za-z0-9_-]{16,128}$' THEN RETURN jsonb_build_object('status',400);END IF;
+ IF p_categories IS NULL OR cardinality(p_categories)>3 OR EXISTS(SELECT 1 FROM unnest(p_categories) z WHERE z IS NULL OR z NOT IN('emotion','profile','settings')) OR cardinality(p_categories)<>(SELECT count(DISTINCT z) FROM unnest(p_categories) z) OR coalesce(p_key,'')!~'^[A-Za-z0-9_-]{16,128}$' THEN RETURN jsonb_build_object('status',400);END IF;
  IF NOT ravdic_evoai_sync_v1.enabled() THEN RETURN jsonb_build_object('status',503);END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
@@ -67,6 +68,34 @@ BEGIN
  INSERT INTO ravdic_evoai_sync_v1.consent(subject_id,device_id,category) SELECT x.subject_id,x.device_id,z FROM unnest(p_categories) z ON CONFLICT DO NOTHING;
  RETURN jsonb_build_object('status',200,'data',ravdic_evoai_sync_v1.config_json(x.subject_id,x.device_id));
 END $f$;
+CREATE FUNCTION ravdic_evoai_sync_v1.valid_projection(p_category text,v jsonb) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $f$
+BEGIN
+ IF jsonb_typeof(v) IS DISTINCT FROM 'object' THEN RETURN false;END IF;
+ IF p_category='emotion' THEN
+  RETURN (v?&ARRAY['name','level','at'] AND (SELECT count(*) FROM jsonb_object_keys(v))=3
+   AND jsonb_typeof(v->'name')='string' AND char_length(v->>'name') BETWEEN 1 AND 64 AND btrim(v->>'name')<>'' AND v->>'name'!~'[[:cntrl:]]'
+   AND v->>'name'!~*'(-----BEGIN .*PRIVATE KEY|Bearer[[:space:]]+[^[:space:]]+|(api[_ -]?key|password|пароль|secret|токен)[[:space:]]*[:=][[:space:]]*[^[:space:]]+|data:[^,[:space:]]+;base64,)'
+   AND jsonb_typeof(v->'level')='number' AND jsonb_typeof(v->'at')='number' AND CASE WHEN v->>'at'~'^[0-9]{1,16}$' THEN (v->>'at')::bigint<=9007199254740991 ELSE false END) IS TRUE;
+ ELSIF p_category='profile' THEN
+  IF NOT(v?&ARRAY['version','revision','values']) OR (SELECT count(*) FROM jsonb_object_keys(v))<>3 OR v->'version' IS DISTINCT FROM '1'::jsonb OR jsonb_typeof(v->'revision') IS DISTINCT FROM 'number' OR jsonb_typeof(v->'values') IS DISTINCT FROM 'object' THEN RETURN false;END IF;
+  RETURN (CASE WHEN v->>'revision'~'^[0-9]{1,16}$' THEN (v->>'revision')::bigint BETWEEN 1 AND 9007199254740991 ELSE false END
+   AND (v->'values')?&ARRAY['displayName','currency'] AND (SELECT count(*) FROM jsonb_object_keys(v->'values'))=2
+   AND jsonb_typeof(v->'values'->'displayName')='string' AND char_length(v->'values'->>'displayName')<=80 AND v->'values'->>'displayName'!~'[[:cntrl:]]'
+   AND v->'values'->>'displayName'!~*'(-----BEGIN .*PRIVATE KEY|Bearer[[:space:]]+[^[:space:]]+|(api[_ -]?key|password|пароль|secret|токен)[[:space:]]*[:=][[:space:]]*[^[:space:]]+|data:[^,[:space:]]+;base64,)'
+   AND jsonb_typeof(v->'values'->'currency')='string' AND v->'values'->>'currency' IN('','UAH','USD','EUR')) IS TRUE;
+ ELSIF p_category='settings' THEN
+  RETURN (v?&ARRAY['uiTheme','uiLanguage','uiAccent','uiScale','reduceMotion','showInterfacePortraits','responseLength','allowQuestions','allowTopics','autoScroll','ttsPlaybackRate']
+   AND (SELECT count(*) FROM jsonb_object_keys(v))=11
+   AND v->'uiTheme' IN('"dark"'::jsonb,'"light"'::jsonb)
+   AND v->'uiLanguage' IN('"ru"'::jsonb,'"en"'::jsonb)
+   AND v->'uiAccent' IN('"purple"'::jsonb,'"blue"'::jsonb,'"teal"'::jsonb)
+   AND v->'uiScale' IN('90'::jsonb,'100'::jsonb,'110'::jsonb,'125'::jsonb)
+   AND v->'responseLength' IN('"short"'::jsonb,'"normal"'::jsonb,'"detailed"'::jsonb,'"adaptive"'::jsonb)
+   AND v->'ttsPlaybackRate' IN('0.75'::jsonb,'1'::jsonb,'1.25'::jsonb,'1.5'::jsonb)
+   AND NOT EXISTS(SELECT 1 FROM jsonb_each(v) e WHERE e.key IN('reduceMotion','showInterfacePortraits','allowQuestions','allowTopics','autoScroll') AND jsonb_typeof(e.value)<>'boolean')) IS TRUE;
+ END IF;RETURN false;
+END $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.push(p_access text,p_items jsonb,p_key text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE x record;i jsonb;w jsonb;v jsonb;r ravdic_evoai_sync_v1.receipts%ROWTYPE;old ravdic_evoai_sync_v1.records%ROWTYPE;fp bytea;new_rev bigint;out_items jsonb:='[]';expected_key text;
 BEGIN
@@ -82,7 +111,7 @@ BEGIN
  FOR i IN SELECT value FROM jsonb_array_elements(p_items) LOOP
   IF jsonb_typeof(i) IS DISTINCT FROM 'object' OR NOT(i?&ARRAY['eventId','owner','category','recordId','digest','deleted','deviceId','baseRevision','consentEpoch','wire']) OR (SELECT count(*) FROM jsonb_object_keys(i))<>10
   OR EXISTS(SELECT 1 FROM jsonb_each(i) e WHERE e.key NOT IN('deleted','baseRevision') AND jsonb_typeof(e.value)<>'string')
-  OR i->>'eventId'!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR i->>'owner' NOT IN('robot','waifu') OR i->>'category'<>'emotion' OR i->>'recordId'<>'main' OR i->>'deviceId'<>x.device_id
+  OR i->>'eventId'!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR NOT ((i->>'category'='emotion' AND i->>'owner' IN('robot','waifu')) OR (i->>'category' IN('profile','settings') AND i->>'owner'='shared')) OR i->>'recordId'<>'main' OR i->>'deviceId'<>x.device_id
   OR jsonb_typeof(i->'deleted')<>'boolean' OR jsonb_typeof(i->'baseRevision')<>'number' OR i->>'baseRevision'!~'^[0-9]{1,16}$' OR (i->>'baseRevision')::bigint>9007199254740991
   OR i->>'digest'!~'^[a-f0-9]{64}$' OR i->>'consentEpoch'!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR octet_length(i->>'wire')>12582912
   OR encode(sha256(convert_to(i->>'wire','UTF8')),'hex')<>i->>'digest' THEN RAISE EXCEPTION 'wire' USING ERRCODE='22023';END IF;
@@ -90,7 +119,7 @@ BEGIN
   IF w IS DISTINCT FROM jsonb_build_array('evoai',x.subject_id::text,i->>'category',i->>'owner',i->>'recordId',(i->>'deleted')::boolean,v) THEN RAISE EXCEPTION 'wire identity' USING ERRCODE='22023';END IF;
   IF (i->>'deleted')::boolean THEN IF v IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'tombstone' USING ERRCODE='22023';END IF;
   ELSE
-   IF jsonb_typeof(v) IS DISTINCT FROM 'object' OR NOT(v?&ARRAY['name','level','at']) OR (SELECT count(*) FROM jsonb_object_keys(v))<>3 OR jsonb_typeof(v->'name')<>'string' OR char_length(v->>'name') NOT BETWEEN 1 AND 64 OR v->>'name'~'[[:cntrl:]]' OR jsonb_typeof(v->'level')<>'number' OR jsonb_typeof(v->'at')<>'number' OR v->>'at'!~'^[0-9]{1,16}$' OR (v->>'at')::bigint>9007199254740991 THEN RAISE EXCEPTION 'projection' USING ERRCODE='22023';END IF;
+   IF NOT ravdic_evoai_sync_v1.valid_projection(i->>'category',v) THEN RAISE EXCEPTION 'projection' USING ERRCODE='22023';END IF;
   END IF;
   IF NOT EXISTS(SELECT 1 FROM ravdic_evoai_sync_v1.consent c WHERE c.subject_id=x.subject_id AND c.device_id=x.device_id AND c.category=i->>'category' AND c.epoch=(i->>'consentEpoch')::uuid) THEN RAISE EXCEPTION 'consent epoch' USING ERRCODE='42501';END IF;
   fp:=sha256(convert_to(i::text,'UTF8'));
@@ -114,7 +143,7 @@ END $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.pull(p_access text,p_categories text[],p_scope text,p_position bigint,p_limit integer) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE x record;epochs uuid[];scope text;total bigint;newpos bigint;items jsonb;more boolean;
 BEGIN
- IF p_categories IS NULL OR cardinality(p_categories) NOT BETWEEN 1 AND 1 OR EXISTS(SELECT 1 FROM unnest(p_categories) z WHERE z IS DISTINCT FROM 'emotion') OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50 OR p_position IS NULL OR p_position NOT BETWEEN 0 AND 9007199254740991 OR (p_scope IS NULL AND p_position<>0) THEN RETURN jsonb_build_object('status',400);END IF;
+ IF p_categories IS NULL OR cardinality(p_categories) NOT BETWEEN 1 AND 3 OR EXISTS(SELECT 1 FROM unnest(p_categories) z WHERE z IS NULL OR z NOT IN('emotion','profile','settings')) OR cardinality(p_categories)<>(SELECT count(DISTINCT z) FROM unnest(p_categories) z) OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50 OR p_position IS NULL OR p_position NOT BETWEEN 0 AND 9007199254740991 OR (p_scope IS NULL AND p_position<>0) THEN RETURN jsonb_build_object('status',400);END IF;
  IF NOT ravdic_evoai_sync_v1.enabled() THEN RETURN jsonb_build_object('status',503);END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
