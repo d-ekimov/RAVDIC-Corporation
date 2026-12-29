@@ -169,15 +169,17 @@
           52622162510,
           52622161527,
           52622161685,
-          52622161620
+          52622161620,
+          52622161616
         ]
       },
       "full": {
         "repo": "d-ekimov/AI_Studio3.0",
         "branch": "work/221-sync-full-review-package-20261230",
         "commit": "e5efca4b679e86cd70192dc64646a3f6e0d0957b",
-        "status": "pending_ci",
-        "run": 52622371442
+        "status": "verified_disposable",
+        "run": 52622371442,
+        "reviewSha256": "cc6297b9475b0a8ee43a057faa6e202013240855aeb91898390286dd33d27f69"
       }
     },
     "nativeActualMetadata": {
