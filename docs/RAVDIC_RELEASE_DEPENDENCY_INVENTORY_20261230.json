@@ -1,0 +1,1542 @@
+{
+  "warning": "Disposable test import graph only. Not a migration plan; never run against production.",
+  "groups": {
+    "ordinaryBranch": {
+      "entry": "chat-branch-pending-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/shared-route-fence-candidate.sql",
+          "blob": "a48bbde14816f8c670f70d7926650e7771d128f2",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-route-fence-test.sql",
+          "blob": "6847291eafca9e5831afcd6f38de1ef33ed39281",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-legacy-dispatch-candidate.sql",
+          "blob": "0c782c1c160750a78669712adbfce5ee586bdb67",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-legacy-dispatch-test.sql",
+          "blob": "701d0e31c08fe59c1163a498fd8cff17a978165c",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-metadata-candidate.sql",
+          "blob": "5a9ec94b3d91ba596023aa664c83be243c4e5cc3",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-metadata-test.sql",
+          "blob": "2793c2823d7c5d7a0639463603e0c883c37465f1",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-read-candidate.sql",
+          "blob": "56ef7f17f1bb792d99ec35f39e930c2a37606675",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-read-test.sql",
+          "blob": "bb167687983405453e4b3384eee6aa90fbe0b200",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-text-turn-candidate.sql",
+          "blob": "9992290964a002a67164c6ca4e6127b911038ec4",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-text-turn-test.sql",
+          "blob": "17a555f607e0af04dd964c5a0e57fa83d46a06af",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-gateway-test.sql",
+          "blob": "e4a3fde97d831f8f68022f6e2be0b81a79eaa3b4",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-storage-delete-candidate.sql",
+          "blob": "a7c03dedea11f6f2b94fbe139223d28882ea8b1d",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-storage-delete-test.sql",
+          "blob": "af63cd60b1b9693f196963bb91c363201d24f93f",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-rich-context-candidate.sql",
+          "blob": "4000c32999ffbbd8cceb3779a68cbbf8da6a9c57",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-rich-context-test.sql",
+          "blob": "67ce596a1dc88ebb21b9a37b37fc3302b981da27",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-memory-linear-draft.sql",
+          "blob": "5d628988f83abce68cc9018d48a74f33187ca44b",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-memory-linear-test.sql",
+          "blob": "2e03045f9d76d57ee3acad2273846c4f271a5c2b",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-profile-sync-draft.sql",
+          "blob": "f9cceca36e9481705db8b271a1c7bcd330331e5b",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-profile-sync-test.sql",
+          "blob": "6e56a3c8c235e106956aaed8f6c9e16f133614b9",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-lineage-draft.sql",
+          "blob": "f7d5e33b92c42555fecf68bbd6a1971f8eac05b4",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-lineage-test.sql",
+          "blob": "09b73587ea5fea6b29305458f3f26be38a7c49c5",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-turn-draft.sql",
+          "blob": "7ba91fc6e2d64add6c16d2d82e44c9b7fdcd40b6",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-turn-test.sql",
+          "blob": "9812090dc9f16be4746baf73b86dc366d5222a7c",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-read-fence-draft.sql",
+          "blob": "f290becb2230044886367567f695d861f04417a1",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-read-fence-test.sql",
+          "blob": "52b20365c413551d6d23b3f3bbe30e96b3c1130e",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-memory-draft.sql",
+          "blob": "133fe7d5c04f999327600a508f926e52c4a39ac8",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-memory-test.sql",
+          "blob": "a52faf5a9d9b6e6166b161f2ab2e4701930a6b54",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-linear-system-draft.sql",
+          "blob": "37f61a1adc6c23b626a0f01ad08167e3d544f460",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-linear-system-test.sql",
+          "blob": "a9bf064afc76ade3cecec1d7b2be2c3552fb5c60",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-gateway-draft.sql",
+          "blob": "13dd61e70f0cff8d4c4b8ce0a681f10dda398017",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-gateway-test.sql",
+          "blob": "28cd8d2ca80ea169d9591624841ee21bef1c6e52",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-variant-draft.sql",
+          "blob": "414dd1655fcf33a37e0924d170d9ce4a12554d3f",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-variant-test.sql",
+          "blob": "fae4fe5f538f5bdf322484d5ee08fcf3b8c50f92",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-pending-draft.sql",
+          "blob": "b64fb9ef79c9a1ef3528e201848375b02008976b",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-pending-test.sql",
+          "blob": "e5a709faebe47fe3886c8b5b6422793f63908f5b",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/chat-memory-linear-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-memory-linear-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-profile-sync-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-profile-sync-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-lineage-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-branch-lineage-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-turn-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-branch-turn-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-read-fence-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-branch-read-fence-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-memory-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-branch-memory-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-linear-system-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-linear-system-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-gateway-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-branch-gateway-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-variant-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-branch-variant-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/chat-branch-pending-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/chat-branch-pending-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": []
+    },
+    "ordinaryProjectCopy": {
+      "entry": "project-file-copy-intent-ordinary-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/shared-route-fence-candidate.sql",
+          "blob": "a48bbde14816f8c670f70d7926650e7771d128f2",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-route-fence-test.sql",
+          "blob": "6847291eafca9e5831afcd6f38de1ef33ed39281",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-legacy-dispatch-candidate.sql",
+          "blob": "0c782c1c160750a78669712adbfce5ee586bdb67",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-legacy-dispatch-test.sql",
+          "blob": "701d0e31c08fe59c1163a498fd8cff17a978165c",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-metadata-candidate.sql",
+          "blob": "5a9ec94b3d91ba596023aa664c83be243c4e5cc3",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-metadata-test.sql",
+          "blob": "2793c2823d7c5d7a0639463603e0c883c37465f1",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-read-candidate.sql",
+          "blob": "56ef7f17f1bb792d99ec35f39e930c2a37606675",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-read-test.sql",
+          "blob": "bb167687983405453e4b3384eee6aa90fbe0b200",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-text-turn-candidate.sql",
+          "blob": "9992290964a002a67164c6ca4e6127b911038ec4",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-text-turn-test.sql",
+          "blob": "17a555f607e0af04dd964c5a0e57fa83d46a06af",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-gateway-test.sql",
+          "blob": "e4a3fde97d831f8f68022f6e2be0b81a79eaa3b4",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-storage-delete-candidate.sql",
+          "blob": "a7c03dedea11f6f2b94fbe139223d28882ea8b1d",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-storage-delete-test.sql",
+          "blob": "af63cd60b1b9693f196963bb91c363201d24f93f",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-rich-context-candidate.sql",
+          "blob": "4000c32999ffbbd8cceb3779a68cbbf8da6a9c57",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-rich-context-test.sql",
+          "blob": "67ce596a1dc88ebb21b9a37b37fc3302b981da27",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-upload-ticket-candidate.sql",
+          "blob": "9bdc5ada1e7628fa0ca2c63c888be6d04fc37834",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-upload-ticket-test.sql",
+          "blob": "b0b47caa23fa21f5555af6c1061b0c7c995e90e3",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-research-binding-candidate.sql",
+          "blob": "0fa095c10ef10e31d675f0ea1fdcbaa26b381d2c",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-research-binding-test.sql",
+          "blob": "48bd81b9056850664125b0edc49666bffe6a340b",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-grounded-answer-candidate.sql",
+          "blob": "d02adcf77378665d826729be5f10b5e04296b8c8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-grounded-answer-test.sql",
+          "blob": "948c7504e110add99531dce39e393aa85169eaa0",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-combined-research-candidate.sql",
+          "blob": "bc741638a5755cda9d9ddb7145d562abab0efdf6",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-combined-research-test.sql",
+          "blob": "512c17f97a55b082dccb31d892e0070bb37f0d66",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-project-research-candidate.sql",
+          "blob": "25507d421eab42601b17afa7d4c44d8ef034117c",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-project-research-test.sql",
+          "blob": "6e93677ade261612720ff94d81e8808352fdd357",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-v2-candidate.sql",
+          "blob": "4c69c89e90acaeb6b808f9190ba972409bbeb52a",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-project-context-v3-candidate.sql",
+          "blob": "b14eab54a8f5f92216efa19b6629955583c788e0",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-project-context-v3-test.sql",
+          "blob": "40a03341724e26094ba40c6e7d8682e5fd98409a",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-registry-draft.sql",
+          "blob": "704a01e6e3fba79120ad34047be16d57b63cec98",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-draft.sql",
+          "blob": "260181744fd6c6daf152e62a5aa4fb6e1082b210",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-draft.sql",
+          "blob": "64bcd503847f9e9c2271fa5143b3b47a0ab6a5ea",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-setup.sql",
+          "blob": "a76a3150d42f61bfd71060855aee2ff12b025df3",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-common-test.sql",
+          "blob": "2bfd117e1eea2d6dae4763d62218d4bd6034ee53",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-ordinary-test.sql",
+          "blob": "28d9b53fa41aa3b71209f9c0d15659c867f8b88c",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/project-file-registry-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-registry-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-copy-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-copy-intent-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": []
+    },
+    "nativeProjectCopy": {
+      "entry": "project-file-copy-intent-native-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-candidate.sql",
+          "blob": "071967edae582ec4fc0f17e0986547e04a456118",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-read-candidate.sql",
+          "blob": "3c6c0801d52fd6e46367485aad026ffddd668656",
+          "transactionEnd": "none",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-test.sql",
+          "blob": "24830b0853a762cac7d24a1ef8e8d645c42fbfed",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-proof-candidate.sql",
+          "blob": "f0c9b90ae296c1052e0bb12cdd627ca9a2a55984",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-proof-test.sql",
+          "blob": "93e1b44c0c5acbd9b27660d02cdd3764614508c9",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-upload-ticket-candidate.sql",
+          "blob": "750b50fedacaf93c7504f3a544dc00e2c96a11f8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-upload-ticket-test.sql",
+          "blob": "191bf1f4ceff22e07bbaa1af0b9523a4a22227a9",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-bind-candidate.sql",
+          "blob": "ff3f41c5a9d255c698b081dfe2f80a7926f3b01e",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-bind-test.sql",
+          "blob": "12203df992d198e54205cad6c3003ced498e2059",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-cleanup-candidate.sql",
+          "blob": "d6430ae0e9404b1e951a19474e13fcad47565338",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-rich-history-candidate.sql",
+          "blob": "814f71448a3f8d593300f0173fd8caf4dcee5e5b",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-rich-history-test.sql",
+          "blob": "0cdbc697dbfaa7301c5b3334335f42a0d48141b4",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-schema-candidate.sql",
+          "blob": "5b0ccc01e6ba60e4edf771b2be2f3f279cb172e8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-binding-candidate.sql",
+          "blob": "70951e2f8cea85a2b524562c8848a763bee36b85",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-binding-test.sql",
+          "blob": "3eb869a55aa162b74b380a0be8f9ed9f35d7a06f",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-grounded-receipts-candidate.sql",
+          "blob": "40f97f11c0653846d35cc0f29c493ef1748917fb",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-grounded-receipts-test.sql",
+          "blob": "d9ebddd48579fd12c802e5a8968f190142d1a6b0",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-history-candidate.sql",
+          "blob": "740ab740c2a5739ff8b3a34623ce2f23bc315057",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-history-test.sql",
+          "blob": "c13fd6b6a38fd684105242a0fab9944b7ef04d13",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-v2-candidate.sql",
+          "blob": "4c69c89e90acaeb6b808f9190ba972409bbeb52a",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/native-canonical-project-v4-candidate.sql",
+          "blob": "0c7182717d2dfbb05ccd17f5f97fa1869697395b",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/native-canonical-project-v4-test.sql",
+          "blob": "8e2cf05890780859cbcb37e112b24e88ed303027",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-registry-draft.sql",
+          "blob": "704a01e6e3fba79120ad34047be16d57b63cec98",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-draft.sql",
+          "blob": "260181744fd6c6daf152e62a5aa4fb6e1082b210",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-draft.sql",
+          "blob": "64bcd503847f9e9c2271fa5143b3b47a0ab6a5ea",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-setup.sql",
+          "blob": "a76a3150d42f61bfd71060855aee2ff12b025df3",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-common-test.sql",
+          "blob": "2bfd117e1eea2d6dae4763d62218d4bd6034ee53",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-native-test.sql",
+          "blob": "ef1e945d8b82f28e3dac3e0d623f7cf18b3123c5",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/project-file-registry-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-registry-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-copy-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-copy-intent-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": [
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-attachment-bind-test.sql",
+          "include": "/tmp/ravdic-native-create-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-rich-history-test.sql",
+          "include": "/tmp/ravdic-native-delete-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-rich-history-test.sql",
+          "include": "/tmp/ravdic-native-rich-create-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-research-binding-test.sql",
+          "include": "/tmp/ravdic-native-research-rpcs.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-grounded-receipts-test.sql",
+          "include": "/tmp/ravdic-native-grounded-claim.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-grounded-receipts-test.sql",
+          "include": "/tmp/ravdic-native-grounded-step.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-research-history-test.sql",
+          "include": "/tmp/ravdic-native-research-snapshot-create.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/native-canonical-project-v4-test.sql",
+          "include": "/tmp/ravdic-canonical-project-helper.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/native-canonical-project-v4-test.sql",
+          "include": "/tmp/ravdic-native-project-snapshot-create.sql"
+        }
+      ]
+    },
+    "nativeParticipantMemory": {
+      "entry": "multi-participant-memory-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-candidate.sql",
+          "blob": "071967edae582ec4fc0f17e0986547e04a456118",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-read-candidate.sql",
+          "blob": "3c6c0801d52fd6e46367485aad026ffddd668656",
+          "transactionEnd": "none",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-test.sql",
+          "blob": "24830b0853a762cac7d24a1ef8e8d645c42fbfed",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-proof-candidate.sql",
+          "blob": "f0c9b90ae296c1052e0bb12cdd627ca9a2a55984",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-proof-test.sql",
+          "blob": "93e1b44c0c5acbd9b27660d02cdd3764614508c9",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-upload-ticket-candidate.sql",
+          "blob": "750b50fedacaf93c7504f3a544dc00e2c96a11f8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-upload-ticket-test.sql",
+          "blob": "191bf1f4ceff22e07bbaa1af0b9523a4a22227a9",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-bind-candidate.sql",
+          "blob": "ff3f41c5a9d255c698b081dfe2f80a7926f3b01e",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-bind-test.sql",
+          "blob": "12203df992d198e54205cad6c3003ced498e2059",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-cleanup-candidate.sql",
+          "blob": "d6430ae0e9404b1e951a19474e13fcad47565338",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-rich-history-candidate.sql",
+          "blob": "814f71448a3f8d593300f0173fd8caf4dcee5e5b",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-rich-history-test.sql",
+          "blob": "0cdbc697dbfaa7301c5b3334335f42a0d48141b4",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-schema-candidate.sql",
+          "blob": "5b0ccc01e6ba60e4edf771b2be2f3f279cb172e8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-binding-candidate.sql",
+          "blob": "70951e2f8cea85a2b524562c8848a763bee36b85",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-binding-test.sql",
+          "blob": "3eb869a55aa162b74b380a0be8f9ed9f35d7a06f",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-grounded-receipts-candidate.sql",
+          "blob": "40f97f11c0653846d35cc0f29c493ef1748917fb",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-grounded-receipts-test.sql",
+          "blob": "d9ebddd48579fd12c802e5a8968f190142d1a6b0",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-history-candidate.sql",
+          "blob": "740ab740c2a5739ff8b3a34623ce2f23bc315057",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-research-history-test.sql",
+          "blob": "c13fd6b6a38fd684105242a0fab9944b7ef04d13",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-v2-candidate.sql",
+          "blob": "4c69c89e90acaeb6b808f9190ba972409bbeb52a",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/native-canonical-project-v4-candidate.sql",
+          "blob": "0c7182717d2dfbb05ccd17f5f97fa1869697395b",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/native-canonical-project-v4-test.sql",
+          "blob": "8e2cf05890780859cbcb37e112b24e88ed303027",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/native-project-file-research-v4-test.sql",
+          "blob": "c5117412e214e7372513172390f0c12702c572e8",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/multi-participant-memory-draft.sql",
+          "blob": "e3dc4ed9e8786391fec5a5b28870e292c554e811",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/multi-participant-memory-test.sql",
+          "blob": "7fa95f404623189211e541f8738662feca3e8be6",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/multi-participant-memory-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/multi-participant-memory-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": [
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-attachment-bind-test.sql",
+          "include": "/tmp/ravdic-native-create-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-rich-history-test.sql",
+          "include": "/tmp/ravdic-native-delete-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-rich-history-test.sql",
+          "include": "/tmp/ravdic-native-rich-create-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-research-binding-test.sql",
+          "include": "/tmp/ravdic-native-research-rpcs.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-grounded-receipts-test.sql",
+          "include": "/tmp/ravdic-native-grounded-claim.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-grounded-receipts-test.sql",
+          "include": "/tmp/ravdic-native-grounded-step.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/shared-native-multi-research-history-test.sql",
+          "include": "/tmp/ravdic-native-research-snapshot-create.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/native-canonical-project-v4-test.sql",
+          "include": "/tmp/ravdic-canonical-project-helper.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/native-canonical-project-v4-test.sql",
+          "include": "/tmp/ravdic-native-project-snapshot-create.sql"
+        }
+      ]
+    },
+    "pairedActualAuthFile": {
+      "entry": "real-project-file-paired-bootstrap.sql",
+      "order": [
+        {
+          "path": "supabase/drafts/ai-mobile-workspace-primary-v1.sql",
+          "blob": "d2adde4b8891a966fbb7a4987489142162253a13",
+          "transactionEnd": "none",
+          "category": "draft"
+        },
+        {
+          "path": "supabase/drafts/ai-mobile-workspace-templates-v1.sql",
+          "blob": "bb94258d479fc35f9408f2e51d3423bf7a66a5af",
+          "transactionEnd": "none",
+          "category": "draft"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-route-fence-candidate.sql",
+          "blob": "a48bbde14816f8c670f70d7926650e7771d128f2",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-metadata-candidate.sql",
+          "blob": "5a9ec94b3d91ba596023aa664c83be243c4e5cc3",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-v2-candidate.sql",
+          "blob": "4c69c89e90acaeb6b808f9190ba972409bbeb52a",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-import-v2-candidate.sql",
+          "blob": "6ac516e0efd0fcd669cee8d387e40897a016ef54",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-receipt-v2-candidate.sql",
+          "blob": "149955c5dad5005445a6e53280bbfc2708dfaeaa",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-rich-context-candidate.sql",
+          "blob": "4000c32999ffbbd8cceb3779a68cbbf8da6a9c57",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-upload-ticket-candidate.sql",
+          "blob": "9bdc5ada1e7628fa0ca2c63c888be6d04fc37834",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-registry-draft.sql",
+          "blob": "704a01e6e3fba79120ad34047be16d57b63cec98",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-draft.sql",
+          "blob": "260181744fd6c6daf152e62a5aa4fb6e1082b210",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-candidate.sql",
+          "blob": "071967edae582ec4fc0f17e0986547e04a456118",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-multi-bridge-read-candidate.sql",
+          "blob": "3c6c0801d52fd6e46367485aad026ffddd668656",
+          "transactionEnd": "none",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-proof-candidate.sql",
+          "blob": "f0c9b90ae296c1052e0bb12cdd627ca9a2a55984",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-upload-ticket-candidate.sql",
+          "blob": "750b50fedacaf93c7504f3a544dc00e2c96a11f8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-bind-candidate.sql",
+          "blob": "ff3f41c5a9d255c698b081dfe2f80a7926f3b01e",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-attachment-cleanup-candidate.sql",
+          "blob": "d6430ae0e9404b1e951a19474e13fcad47565338",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-native-multi-rich-history-candidate.sql",
+          "blob": "814f71448a3f8d593300f0173fd8caf4dcee5e5b",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-draft.sql",
+          "blob": "64bcd503847f9e9c2271fa5143b3b47a0ab6a5ea",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "blob": "d3a0a920fad66ade6c2ab1f8500b5b3772cf5c6b",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/project-file-registry-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-registry-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-copy-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/project-file-copy-intent-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/project-file-copy-intent-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": [
+        {
+          "from": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "include": "/tmp/ravdic-local-real-text-turn.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "include": "/tmp/ravdic-workspace-read-write-v2-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "include": "/tmp/ravdic-project-copy-real-delete.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "include": "/tmp/ravdic-project-paired-native-init-step.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "include": "/tmp/ravdic-native-create-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "include": "/tmp/ravdic-native-delete-fixture.sql"
+        },
+        {
+          "from": "docs/web-interop-preview/real-project-file-paired-bootstrap.sql",
+          "include": "/tmp/ravdic-native-rich-create-fixture.sql"
+        }
+      ]
+    },
+    "gallerySync": {
+      "entry": "gallery-sync-v2-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/gallery-sync-v2-draft.sql",
+          "blob": "7b75034ebcdf707cc7fd13e326711e0032f86345",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/gallery-sync-v2-test.sql",
+          "blob": "f4585a7b4fa96f3354d6c0ef8891c2a91e3cdd4a",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/gallery-sync-v2-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/gallery-sync-v2-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": []
+    },
+    "galleryProof": {
+      "entry": "gallery-storage-proof-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/gallery-storage-proof-draft.sql",
+          "blob": "f1afa02d025b40dfbba5348fa9abb0a3734baddc",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/gallery-storage-proof-test.sql",
+          "blob": "6072b86f41b156eda8844b437efa6051d258fc98",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/gallery-storage-proof-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/gallery-storage-proof-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": []
+    },
+    "galleryActualAuth": {
+      "entry": "real-gallery-sync-bootstrap.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/gallery-sync-v2-draft.sql",
+          "blob": "7b75034ebcdf707cc7fd13e326711e0032f86345",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/gallery-storage-proof-draft.sql",
+          "blob": "f1afa02d025b40dfbba5348fa9abb0a3734baddc",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/gallery-worker-v2-draft.sql",
+          "blob": "1c439f51a96e8de997d1a7e3439693fd2599b188",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/real-gallery-sync-bootstrap.sql",
+          "blob": "260a6c404d921167de54a02d4a259a73e3313eda",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/gallery-sync-v2-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/gallery-sync-v2-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/gallery-storage-proof-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/gallery-storage-proof-draft.sql"
+          ],
+          "automaticResolution": false
+        },
+        {
+          "path": "docs/web-interop-preview/gallery-worker-v2-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/gallery-worker-v2-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": []
+    },
+    "workspaceReceipt": {
+      "entry": "canonical-workspace-receipt-v2-test.sql",
+      "order": [
+        {
+          "path": "supabase/drafts/ai-mobile-workspace-primary-v1.sql",
+          "blob": "d2adde4b8891a966fbb7a4987489142162253a13",
+          "transactionEnd": "none",
+          "category": "draft"
+        },
+        {
+          "path": "supabase/drafts/ai-mobile-workspace-templates-v1.sql",
+          "blob": "bb94258d479fc35f9408f2e51d3423bf7a66a5af",
+          "transactionEnd": "none",
+          "category": "draft"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-v2-candidate.sql",
+          "blob": "4c69c89e90acaeb6b808f9190ba972409bbeb52a",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-v2-test.sql",
+          "blob": "1ef6755b6f451a8f69ae2e6b88aeb79731c0cddc",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-import-v2-candidate.sql",
+          "blob": "6ac516e0efd0fcd669cee8d387e40897a016ef54",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-import-v2-test.sql",
+          "blob": "9f0b7e65f7e0540262982887fc580e572999f76e",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-receipt-v2-candidate.sql",
+          "blob": "149955c5dad5005445a6e53280bbfc2708dfaeaa",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/canonical-workspace-receipt-v2-test.sql",
+          "blob": "817f5883911e492c9e52fee4ba773be2456020b8",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [],
+      "external": [
+        {
+          "from": "docs/web-interop-preview/canonical-workspace-v2-test.sql",
+          "include": "/tmp/ravdic-workspace-read-write-v2-fixture.sql"
+        }
+      ]
+    },
+    "temporaryChat": {
+      "entry": "shared-temporary-chat-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/shared-route-fence-candidate.sql",
+          "blob": "a48bbde14816f8c670f70d7926650e7771d128f2",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-route-fence-test.sql",
+          "blob": "6847291eafca9e5831afcd6f38de1ef33ed39281",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-legacy-dispatch-candidate.sql",
+          "blob": "0c782c1c160750a78669712adbfce5ee586bdb67",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-legacy-dispatch-test.sql",
+          "blob": "701d0e31c08fe59c1163a498fd8cff17a978165c",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-metadata-candidate.sql",
+          "blob": "5a9ec94b3d91ba596023aa664c83be243c4e5cc3",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-metadata-test.sql",
+          "blob": "2793c2823d7c5d7a0639463603e0c883c37465f1",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-read-candidate.sql",
+          "blob": "56ef7f17f1bb792d99ec35f39e930c2a37606675",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-read-test.sql",
+          "blob": "bb167687983405453e4b3384eee6aa90fbe0b200",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-text-turn-candidate.sql",
+          "blob": "9992290964a002a67164c6ca4e6127b911038ec4",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-text-turn-test.sql",
+          "blob": "17a555f607e0af04dd964c5a0e57fa83d46a06af",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-canonical-gateway-test.sql",
+          "blob": "e4a3fde97d831f8f68022f6e2be0b81a79eaa3b4",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-storage-delete-candidate.sql",
+          "blob": "a7c03dedea11f6f2b94fbe139223d28882ea8b1d",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-real-storage-delete-test.sql",
+          "blob": "af63cd60b1b9693f196963bb91c363201d24f93f",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-rich-context-candidate.sql",
+          "blob": "4000c32999ffbbd8cceb3779a68cbbf8da6a9c57",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-rich-context-test.sql",
+          "blob": "67ce596a1dc88ebb21b9a37b37fc3302b981da27",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-upload-ticket-candidate.sql",
+          "blob": "9bdc5ada1e7628fa0ca2c63c888be6d04fc37834",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-upload-ticket-test.sql",
+          "blob": "b0b47caa23fa21f5555af6c1061b0c7c995e90e3",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-research-binding-candidate.sql",
+          "blob": "0fa095c10ef10e31d675f0ea1fdcbaa26b381d2c",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-research-binding-test.sql",
+          "blob": "48bd81b9056850664125b0edc49666bffe6a340b",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-grounded-answer-candidate.sql",
+          "blob": "d02adcf77378665d826729be5f10b5e04296b8c8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-grounded-answer-test.sql",
+          "blob": "948c7504e110add99531dce39e393aa85169eaa0",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-grounded-reconcile-candidate.sql",
+          "blob": "236e05ca7055432a3075c365653cc7069030b2d8",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-grounded-reconcile-test.sql",
+          "blob": "e5fda25d2a722e027b0fc1673511befb6503d562",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-cleanup-cancellation-candidate.sql",
+          "blob": "9d2e04511731736e5cc31eca82ffae1b93f36b77",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-cleanup-cancellation-test.sql",
+          "blob": "f537f97713481e78857a90ddc3b1a04bf2e74eec",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-turn-for-chat-candidate.sql",
+          "blob": "16036fc60d610badc267505ecdbc0ac6b03d7d71",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-turn-for-chat-test.sql",
+          "blob": "43ba3d8cc26dffef994e648059e5653830fb6707",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-temporary-chat-candidate.sql",
+          "blob": "cccf7d1388e498909918d4ed125aa7779950eba0",
+          "transactionEnd": "COMMIT",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/shared-temporary-chat-test.sql",
+          "blob": "86b3ac5ac4745a54534a8c8d4d57988fe1926ee9",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [],
+      "external": []
+    },
+    "quickWallet": {
+      "entry": "quick-chat-wallet-bridge-fixture.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/quick-chat-wallet-bridge-draft.sql",
+          "blob": "dca233ec822e5b02b21f788518a38ee6fe535c03",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/quick-chat-wallet-bridge-fixture.sql",
+          "blob": "69c33a9431f7a977fd80a4dbca7920aaf5ea7daa",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/quick-chat-wallet-bridge-install-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/quick-chat-wallet-bridge-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": []
+    },
+    "tavily": {
+      "entry": "tavily-usage-evidence-test.sql",
+      "order": [
+        {
+          "path": "docs/web-interop-preview/tavily-usage-evidence-draft.sql",
+          "blob": "2c11c5ad5577f7f18ae3b794845ef6b16bcc13fa",
+          "transactionEnd": "ROLLBACK",
+          "category": "candidate"
+        },
+        {
+          "path": "docs/web-interop-preview/tavily-usage-evidence-test.sql",
+          "blob": "1324cba5b4cbde9b7fee8f1295de6ab935a45f92",
+          "transactionEnd": "none",
+          "category": "fixture_or_review"
+        }
+      ],
+      "missing": [
+        {
+          "path": "docs/web-interop-preview/tavily-usage-evidence-fixture.sql",
+          "possibleSources": [
+            "docs/web-interop-preview/tavily-usage-evidence-draft.sql"
+          ],
+          "automaticResolution": false
+        }
+      ],
+      "external": []
+    }
+  }
+}

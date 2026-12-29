@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedAt": "2026-12-29T21:38:00Z",
+  "observedAt": "2026-12-29T21:55:00Z",
   "status": "candidate_only_not_deployed",
   "web": {
     "repository": "d-ekimov/AI_Studio3.0",
@@ -79,7 +79,16 @@
       "base_relation_count": 5
     },
     "commercialEnabled": false,
-    "migrationApplied": false
+    "migrationApplied": false,
+    "financialFlags": {
+      "rub_enabled": false,
+      "rub_deposits": false,
+      "rub_spending": false,
+      "enabled_payment_providers": 0,
+      "enabled_billing_services": 0,
+      "registered_prices": 0,
+      "usage_requests": 0
+    }
   },
   "releaseGates": {
     "freshProtectedBackup": "required",
@@ -91,5 +100,91 @@
     "physicalAndroid": "required",
     "smtp": "deferred",
     "finalSignoff": "required"
+  },
+  "syncReview": {
+    "warning": "ROLLBACK-only source review, never production install",
+    "slices": {
+      "A": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/210-sync-phase-a-rollback-review-20261230",
+        "commit": "f69b672533902f7eaae7336567ab54c7a28ebc9a",
+        "status": "verified_disposable"
+      },
+      "B": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/212-sync-phase-b-rollback-review-20261230",
+        "commit": "6e21101780224b7e683aa27d40713c0016dff123",
+        "status": "verified_disposable"
+      },
+      "C": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/213-sync-phase-c-workspace-review-20261230",
+        "commit": "6467757ea0c10fcd052c82d3f250a4239faefafd",
+        "status": "verified_disposable"
+      },
+      "D": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/214-sync-phase-d-research-project-review-20261230",
+        "commit": "eeecb3700eb715c0c5352ac6c8c89641c16912d0",
+        "status": "verified_disposable"
+      },
+      "E": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/215-sync-phase-e-chat-memory-branch-review-20261230",
+        "commit": "740ecd7ed490902f473b05840e22f06c20f05944",
+        "status": "verified_disposable"
+      },
+      "F": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/216-sync-phase-f-project-files-review-20261230",
+        "commit": "b3c9dae2b1c40e14c53c23a113f412365c52861c",
+        "status": "verified_disposable"
+      },
+      "G": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/218-sync-phase-g-native-multi-review-20261230",
+        "commit": "bf83a019f7faec2409d2664f953a1bbcede50e99",
+        "status": "pending_ci"
+      },
+      "H": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/219-sync-phase-h-native-research-project-memory-review-20261230",
+        "commit": "16b1b0a0ed87f4bfed3d80ac7c6cc80d1b1cb493",
+        "status": "pending_ci"
+      },
+      "gallery": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/217-gallery-rollback-real-auth-review-20261230",
+        "commit": "83685168fd7f26f3056ac76fe302156bcd343af8",
+        "status": "verified_disposable"
+      },
+      "activated": {
+        "repo": "d-ekimov/AI_Studio3.0",
+        "branch": "work/220-sync-integrated-activated-regression-20261230",
+        "commit": "9ae99475865ce3cf769fa7176463b17e146b0718",
+        "status": "pending_ci"
+      }
+    },
+    "nativeActualMetadata": {
+      "research_scope_constraint": "CHECK ((num_nonnulls(chat_id, multi_chat_id) = 1))",
+      "native_research_column_count": 0,
+      "native_rich_column_count": 0,
+      "new_native_rpc_count": 0
+    },
+    "galleryActualMetadata": {
+      "asset_count": 0,
+      "registered_objects": 0,
+      "stored_objects": 0,
+      "current_mode": "pilot",
+      "new_control_columns": 0,
+      "new_asset_columns": 0
+    },
+    "projectStorageActualMetadata": {
+      "existing_project_namespace_objects": 0,
+      "bucket_public": false,
+      "file_size_limit": 10485760,
+      "versioning_status": "DISABLED",
+      "version_table_exists": false
+    }
   }
 }
