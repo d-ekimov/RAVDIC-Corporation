@@ -75,7 +75,8 @@ const srv=createServer(async(req,res)=>{try{
  const response=await route(new Request(u,init));const bytes=Buffer.from(await response.arrayBuffer());return send(res,response.status,Object.fromEntries(response.headers),bytes);
 }catch{return send(res,503);}});
 await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});base='http://127.0.0.1:'+srv.address().port;
-const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{'x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':gen()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
+const requestKey=()=> 'k'+gen();
+const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{'x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':requestKey()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
 const uri='http://127.0.0.1:49157/callback';
 async function start(v,s,redirect=uri){return local('GET','/authorize?'+new URLSearchParams({client_id:'evoai-desktop',response_type:'code',redirect_uri:redirect,state:s,method:'site',code_challenge_method:'S256',code_challenge:challenge(v)}));}
 function browserCookies(r){const arr=r.headers.getSetCookie();assert.equal(arr.length,2);for(const h of arr){assert.match(h,/Secure; HttpOnly; SameSite=Lax/);}const cookie=arr.map(h=>h.split(';')[0]).join('; ');const csrf=arr.find(x=>x.startsWith(names[1]+'=')).split(';')[0].split('=')[1];return{cookie,csrf};}
@@ -87,7 +88,7 @@ try{
  let v=gen(),state=gen(),startR=await start(v,state);assert.equal(startR.status,302);assert.equal(startR.location,'/consent');let flow=browserCookies(startR);
  assert.equal((await consent(flow,upgraded,'https://not-approved.invalid')).status,403);assert.equal((await consent(flow,upgraded,base,gen())).status,403);
  let accepted=await consent(flow,upgraded);assert.equal(accepted.status,302);let cb=new URL(accepted.location);assert.equal(cb.origin+cb.pathname,uri);assert.equal(cb.searchParams.get('state'),state);assert.deepEqual([...cb.searchParams.keys()],['code','state']);assert.ok(!accepted.location.includes(upgraded));assert.equal((await consent(flow,upgraded)).status,403);
- const code=cb.searchParams.get('code'),ik=gen(),exchangeBody={clientId:'evoai-desktop',code,verifier:v,redirectUri:uri};
+ const code=cb.searchParams.get('code'),ik=requestKey(),exchangeBody={clientId:'evoai-desktop',code,verifier:v,redirectUri:uri};
  assert.equal((await local('POST','/v1/auth/exchange',{...exchangeBody,verifier:gen()})).status,401);
  let result=await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik});assert.equal(result.status,200);assert.equal(result.data.version,1);const creds=result.data.data;assert.equal(creds.userId,A.id);assert.ok(creds.refreshExpires<=claims(upgraded).exp*1000,'desktop session must not outlive verified authority');
  assert.deepEqual((await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik})).data,result.data);
@@ -95,17 +96,17 @@ try{
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,503,'profile before device registration fails closed');
  const reg=await local('POST','/v1/devices',{deviceId:'http-fixture',name:'Fixture',platform:'windows',version:'1.2.0'},authHeader(creds.access));assert.equal(reg.status,200);assert.equal(reg.data.data.deviceId,'http-fixture');
  const profile=await local('GET','/v1/profile',undefined,authHeader(creds.access));assert.equal(profile.status,200);assert.equal(profile.data.data.userId,A.id);
- const editBody={displayName:'Fixture HTTP',revision:profile.data.data.revision},editKey=gen();const edit=await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey});assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey})).data,edit.data);assert.equal((await local('PATCH','/v1/profile',{...editBody,displayName:'changed proof'},{...authHeader(creds.access),'idempotency-key':editKey})).status,409);
+ const editBody={displayName:'Fixture HTTP',revision:profile.data.data.revision},editKey=requestKey();const edit=await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey});assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey})).data,edit.data);assert.equal((await local('PATCH','/v1/profile',{...editBody,displayName:'changed proof'},{...authHeader(creds.access),'idempotency-key':editKey})).status,409);
  assert.equal((await local('PATCH','/v1/profile',{displayName:'Stale',revision:profile.data.data.revision},authHeader(creds.access))).status,409);
  const list=await local('GET','/v1/devices',undefined,authHeader(creds.access));assert.equal(list.status,200);assert.equal(list.data.data.items.length,1);
  const name=await local('PATCH','/v1/devices',{deviceId:'http-fixture',name:'New name'},authHeader(creds.access));assert.equal(name.status,200);assert.equal(name.data.data.name,'New name');
- const rk=gen(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.equal(next.refreshExpires,creds.refreshExpires);assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
+ const rk=requestKey(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.equal(next.refreshExpires,creds.refreshExpires);assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,401);assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,200);
  assert.equal((await local('POST','/v1/devices/revoke',{deviceId:'foreign'},authHeader(next.access))).status,403);
  // Product denied user cannot reach desktop grant; upstream private account remains untouched.
  const bflow=browserCookies(await start(gen(),gen()));assert.equal((await consent(bflow,B.browser)).status,403);
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
- const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
+ const revKey=requestKey(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
  // Local-only repeated lifecycle test. Real Auth logins with fixture users, no external provider.
  const C=await account('cycle-c',true),D=await account('cycle-d',true);
@@ -113,13 +114,13 @@ try{
  sql("INSERT INTO "+ns+".profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES("+quote(C.id)+",'free',true,statement_timestamp()-interval '1 second'),("+quote(D.id)+",'free',true,statement_timestamp()-interval '1 second')");
  async function desktopLogin(account,browser,deviceId){
   const v=gen(),st=gen(),f=browserCookies(await start(v,st));const c=await consent(f,browser);assert.equal(c.status,302);const cb=new URL(c.location);assert.equal(cb.searchParams.get('state'),st);assert.equal(cb.origin+cb.pathname,uri);
-  const body={clientId:'evoai-desktop',code:cb.searchParams.get('code'),verifier:v,redirectUri:uri},ik=gen(),res=await local('POST','/v1/auth/exchange',body,{'idempotency-key':ik});assert.equal(res.status,200);const credentials=res.data.data;assert.equal(credentials.userId,account.id);
+  const body={clientId:'evoai-desktop',code:cb.searchParams.get('code'),verifier:v,redirectUri:uri},ik=requestKey(),res=await local('POST','/v1/auth/exchange',body,{'idempotency-key':ik});assert.equal(res.status,200);const credentials=res.data.data;assert.equal(credentials.userId,account.id);
   const reg=await local('POST','/v1/devices',{deviceId,name:'Cycle Device',platform:'windows',version:'1.2.0'},authHeader(credentials.access));assert.equal(reg.status,200);assert.equal(reg.data.data.deviceId,deviceId);
   return{body,ik,credentials};
  }
  const firstC=await desktopLogin(C,C.browser,'cycle-c-owned'),firstD=await desktopLogin(D,D.browser,'cycle-d-owned');
  // Both owner device rows now exist. Logout leaves each registered device active.
- for(const x of [firstC,firstD]){const k=gen(),b={sessionId:x.credentials.sessionId};const r=await local('POST','/v1/auth/logout',b,{...authHeader(x.credentials.access),'idempotency-key':k});assert.equal(r.status,200);assert.deepEqual((await local('POST','/v1/auth/logout',b,{...authHeader(x.credentials.access),'idempotency-key':k})).data,r.data);}
+ for(const x of [firstC,firstD]){const k=requestKey(),b={sessionId:x.credentials.sessionId};const r=await local('POST','/v1/auth/logout',b,{...authHeader(x.credentials.access),'idempotency-key':k});assert.equal(r.status,200);assert.deepEqual((await local('POST','/v1/auth/logout',b,{...authHeader(x.credentials.access),'idempotency-key':k})).data,r.data);}
  let cycles=0,reuseChecks=0,isolationChecks=0,switchChecks=0;
  for(let i=0;i<100;i++){
   const acct=i%2===0?C:D,other=i%2===0?D:C,own=i%2===0?'cycle-c-owned':'cycle-d-owned',foreign=i%2===0?'cycle-d-owned':'cycle-c-owned';
@@ -128,10 +129,10 @@ try{
   const p=await local('GET','/v1/profile',undefined,authHeader(cr.access));assert.equal(p.status,200);assert.equal(p.data.data.userId,acct.id);assert.notEqual(p.data.data.userId,other.id);
   const list=await local('GET','/v1/devices',undefined,authHeader(cr.access));assert.equal(list.status,200);assert.ok(list.data.data.items.some(d=>d.deviceId===own));assert.ok(!list.data.data.items.some(d=>d.deviceId===foreign));
   assert.equal((await local('PATCH','/v1/devices',{deviceId:foreign,name:'foreign' },authHeader(cr.access))).status,403);isolationChecks++;
-  if(i%2===0){assert.equal((await local('POST','/v1/auth/exchange',x.body,{'idempotency-key':gen()})).status,401);reuseChecks++;}
-  const rk=gen(),rb={sessionId:cr.sessionId,refresh:cr.refresh},re=await local('POST','/v1/auth/refresh',rb,{'idempotency-key':rk});assert.equal(re.status,200);const next=re.data.data;assert.equal(next.userId,acct.id);assert.equal(next.refreshExpires,cr.refreshExpires);
+  if(i%2===0){assert.equal((await local('POST','/v1/auth/exchange',x.body,{'idempotency-key':requestKey()})).status,401);reuseChecks++;}
+  const rk=requestKey(),rb={sessionId:cr.sessionId,refresh:cr.refresh},re=await local('POST','/v1/auth/refresh',rb,{'idempotency-key':rk});assert.equal(re.status,200);const next=re.data.data;assert.equal(next.userId,acct.id);assert.equal(next.refreshExpires,cr.refreshExpires);
   assert.equal((await local('GET','/v1/profile',undefined,authHeader(cr.access))).status,401);assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,200);
-  const lk=gen(),lb={sessionId:next.sessionId},rev=await local('POST','/v1/auth/logout',lb,{...authHeader(next.access),'idempotency-key':lk});assert.equal(rev.status,200);
+  const lk=requestKey(),lb={sessionId:next.sessionId},rev=await local('POST','/v1/auth/logout',lb,{...authHeader(next.access),'idempotency-key':lk});assert.equal(rev.status,200);
   assert.deepEqual((await local('POST','/v1/auth/logout',lb,{...authHeader(next.access),'idempotency-key':lk})).data,rev.data);
   assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
   // Revoke the dedicated test browser session after the app session has closed.
@@ -141,7 +142,7 @@ try{
  assert.equal(cycles,100);assert.equal(reuseChecks,50);assert.equal(isolationChecks,100);assert.equal(switchChecks,50);
  // Actual success path for permanent device revocation, with idempotent replay.
  const csign=await request('/token?grant_type=password',{method:'POST',body:{email:C.email,password:C.password}});status(csign,[200],'permanent revoke fixture');
- const cd=await desktopLogin(C,csign.body.access_token,'cycle-c-owned'),dk=gen(),dbody={deviceId:'cycle-c-owned'};
+ const cd=await desktopLogin(C,csign.body.access_token,'cycle-c-owned'),dk=requestKey(),dbody={deviceId:'cycle-c-owned'};
  const dr=await local('POST','/v1/devices/revoke',dbody,{...authHeader(cd.credentials.access),'idempotency-key':dk});assert.equal(dr.status,200);
  assert.deepEqual((await local('POST','/v1/devices/revoke',dbody,{...authHeader(cd.credentials.access),'idempotency-key':dk})).data,dr.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(cd.credentials.access))).status,401);
