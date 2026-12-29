@@ -1,0 +1,42 @@
+name: Legacy administration active session fence (disposable)
+on:
+  push:
+    branches: ['work/207-legacy-admin-active-session-20261230']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: legacy_admin_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d legacy_admin_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U postgres -d legacy_admin_fixture -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/legacy-admin-session-synthetic-fixture.sql
+          psql -h 127.0.0.1 -U postgres -d legacy_admin_fixture -At -F '|' -c "SELECT expected_md5,md5(pg_get_functiondef(to_regprocedure(qualified_name))) FROM public.legacy_fixture_manifest ORDER BY expected_md5" > /tmp/legacy-admin-hashes.tsv
+          node - <<'JS'
+          const fs=require('node:fs');const dir='docs/ai-catalog-preview/';let sql=fs.readFileSync(dir+'legacy-admin-session-draft.sql','utf8');
+          const rows=fs.readFileSync('/tmp/legacy-admin-hashes.tsv','utf8').trim().split('\n').map(l=>l.split('|'));if(rows.length!==20)throw Error('fixture count');
+          for(const [oldHash,newHash] of rows){if(!/^[a-f0-9]{32}$/.test(oldHash)||! /^[a-f0-9]{32}$/.test(newHash)||sql.split(oldHash).length!==2)throw Error('hash substitution guard');sql=sql.replace(oldHash,newHash);}
+          if(!sql.endsWith('ROLLBACK;\n')||sql.match(/ROLLBACK;/g).length!==1)throw Error('rollback guard');
+          fs.writeFileSync(dir+'legacy-admin-session-rollback-fixture.sql',sql);
+          fs.writeFileSync(dir+'legacy-admin-session-install-fixture.sql',sql.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          const mismatch=sql.replace(rows[0][1],'00000000000000000000000000000000');
+          fs.writeFileSync(dir+'legacy-admin-session-drift-fixture.sql',mismatch);
+          JS
+          if psql -h 127.0.0.1 -U postgres -d legacy_admin_fixture -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/legacy-admin-session-drift-fixture.sql > /tmp/drift.log 2>&1; then echo 'Metadata drift accepted'; exit 1; fi
+          grep -F 'Reviewed definition drift' /tmp/drift.log
+          psql -h 127.0.0.1 -U postgres -d legacy_admin_fixture -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/legacy-admin-session-rollback-fixture.sql
+          psql -h 127.0.0.1 -U postgres -d legacy_admin_fixture -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/legacy-admin-session-test.sql
