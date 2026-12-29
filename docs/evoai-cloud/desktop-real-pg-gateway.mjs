@@ -75,7 +75,8 @@ const srv=createServer(async(req,res)=>{try{
  const response=await route(new Request(u,init));const bytes=Buffer.from(await response.arrayBuffer());return send(res,response.status,Object.fromEntries(response.headers),bytes);
 }catch{return send(res,503);}});
 await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});base='http://127.0.0.1:'+srv.address().port;
-const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{'x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':gen()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
+const requestKey=()=> 'k'+gen();
+const local=async(method,path,body,headers={})=>{const r=await fetch(base+path,{method,headers:{'x-ravdic-version':'1',...(body===undefined?{}:{'content-type':'application/json','idempotency-key':requestKey()}),...headers},redirect:'manual',...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,location:r.headers.get('location'),headers:r.headers,data:await r.json().catch(()=>({}))};};
 const uri='http://127.0.0.1:49157/callback';
 async function start(v,s,redirect=uri){return local('GET','/authorize?'+new URLSearchParams({client_id:'evoai-desktop',response_type:'code',redirect_uri:redirect,state:s,method:'site',code_challenge_method:'S256',code_challenge:challenge(v)}));}
 function browserCookies(r){const arr=r.headers.getSetCookie();assert.equal(arr.length,2);for(const h of arr){assert.match(h,/Secure; HttpOnly; SameSite=Lax/);}const cookie=arr.map(h=>h.split(';')[0]).join('; ');const csrf=arr.find(x=>x.startsWith(names[1]+'=')).split(';')[0].split('=')[1];return{cookie,csrf};}
@@ -87,7 +88,7 @@ try{
  let v=gen(),state=gen(),startR=await start(v,state);assert.equal(startR.status,302);assert.equal(startR.location,'/consent');let flow=browserCookies(startR);
  assert.equal((await consent(flow,upgraded,'https://not-approved.invalid')).status,403);assert.equal((await consent(flow,upgraded,base,gen())).status,403);
  let accepted=await consent(flow,upgraded);assert.equal(accepted.status,302);let cb=new URL(accepted.location);assert.equal(cb.origin+cb.pathname,uri);assert.equal(cb.searchParams.get('state'),state);assert.deepEqual([...cb.searchParams.keys()],['code','state']);assert.ok(!accepted.location.includes(upgraded));assert.equal((await consent(flow,upgraded)).status,403);
- const code=cb.searchParams.get('code'),ik=gen(),exchangeBody={clientId:'evoai-desktop',code,verifier:v,redirectUri:uri};
+ const code=cb.searchParams.get('code'),ik=requestKey(),exchangeBody={clientId:'evoai-desktop',code,verifier:v,redirectUri:uri};
  assert.equal((await local('POST','/v1/auth/exchange',{...exchangeBody,verifier:gen()})).status,401);
  let result=await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik});assert.equal(result.status,200);assert.equal(result.data.version,1);const creds=result.data.data;assert.equal(creds.userId,A.id);assert.ok(creds.refreshExpires<=claims(upgraded).exp*1000,'desktop session must not outlive verified authority');
  assert.deepEqual((await local('POST','/v1/auth/exchange',exchangeBody,{'idempotency-key':ik})).data,result.data);
@@ -95,17 +96,39 @@ try{
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,503,'profile before device registration fails closed');
  const reg=await local('POST','/v1/devices',{deviceId:'http-fixture',name:'Fixture',platform:'windows',version:'1.2.0'},authHeader(creds.access));assert.equal(reg.status,200);assert.equal(reg.data.data.deviceId,'http-fixture');
  const profile=await local('GET','/v1/profile',undefined,authHeader(creds.access));assert.equal(profile.status,200);assert.equal(profile.data.data.userId,A.id);
- const editBody={displayName:'Fixture HTTP',revision:profile.data.data.revision},editKey=gen();const edit=await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey});assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey})).data,edit.data);assert.equal((await local('PATCH','/v1/profile',{...editBody,displayName:'changed proof'},{...authHeader(creds.access),'idempotency-key':editKey})).status,409);
+ const editBody={displayName:'Fixture HTTP',revision:profile.data.data.revision},editKey=requestKey();const edit=await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey});assert.equal(edit.status,200);assert.equal(edit.data.data.displayName,'Fixture HTTP');assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(creds.access),'idempotency-key':editKey})).data,edit.data);assert.equal((await local('PATCH','/v1/profile',{...editBody,displayName:'changed proof'},{...authHeader(creds.access),'idempotency-key':editKey})).status,409);
  assert.equal((await local('PATCH','/v1/profile',{displayName:'Stale',revision:profile.data.data.revision},authHeader(creds.access))).status,409);
  const list=await local('GET','/v1/devices',undefined,authHeader(creds.access));assert.equal(list.status,200);assert.equal(list.data.data.items.length,1);
  const name=await local('PATCH','/v1/devices',{deviceId:'http-fixture',name:'New name'},authHeader(creds.access));assert.equal(name.status,200);assert.equal(name.data.data.name,'New name');
- const rk=gen(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.equal(next.refreshExpires,creds.refreshExpires);assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
+ const rk=requestKey(),refreshBody={sessionId:creds.sessionId,refresh:creds.refresh};const rotated=await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk});assert.equal(rotated.status,200);const next=rotated.data.data;assert.equal(next.refreshExpires,creds.refreshExpires);assert.deepEqual((await local('POST','/v1/auth/refresh',refreshBody,{'idempotency-key':rk})).data,rotated.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(creds.access))).status,401);assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,200);
  assert.equal((await local('POST','/v1/devices/revoke',{deviceId:'foreign'},authHeader(next.access))).status,403);
  // Product denied user cannot reach desktop grant; upstream private account remains untouched.
  const bflow=browserCookies(await start(gen(),gen()));assert.equal((await consent(bflow,B.browser)).status,403);
  assert.deepEqual((await local('PATCH','/v1/profile',editBody,{...authHeader(next.access),'idempotency-key':editKey})).data,edit.data,'receipt survives rotation on same active session');
- const revKey=gen(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
+ const wp='ravdic_evoai_wallet_private',rd=fn=>JSON.parse(sql("SELECT "+wp+"."+fn+"("+quote(next.access)+")"));
+ assert.equal(rd('read_balance').status,503);
+ sql("UPDATE "+wp+".control SET mode='fixture'");
+ assert.equal(rd('read_balance').status,503);
+ sql("UPDATE public.ravdic_currencies SET is_enabled=true,spending_enabled=true WHERE currency_code='RUB'");
+ assert.equal(rd('read_balance').status,503,'absent wallet must not be zero');
+ const aQ=quote(A.id),bQ=quote(B.id);
+ sql("INSERT INTO public.ravdic_wallets(user_id,currency_code,balance_minor,reserved_minor) VALUES("+aQ+",'RUB',9007199254740993,123),("+bQ+",'RUB',777,0)");
+ assert.equal(rd('read_balance').status,503,'inconsistent sums fail closed');
+ sql("INSERT INTO public.ravdic_wallet_fund_balances VALUES("+aQ+",'RUB','synthetic',9007199254740993,123),("+bQ+",'RUB','synthetic',777,0)");
+ const bal=rd('read_balance');assert.equal(bal.status,200);assert.equal(bal.data.available,'9007199254740870');assert.equal(bal.data.reserved,'123');assert.equal(bal.data.scale,2);
+ const entry=randomUUID(),other=randomUUID(),foreign=randomUUID(),svc=randomUUID(),svcOther=randomUUID(),req=randomUUID(),reqOther=randomUUID();
+ sql("INSERT INTO public.ravdic_wallet_ledger(entry_id,user_id,currency_code,operation_type,amount_minor,product_key) VALUES("+[entry,A.id,'RUB','usage'].map(quote).join(',')+",-99,'evoai'),("+[other,A.id,'RUB','usage'].map(quote).join(',')+",-88,'ai-studio'),("+[foreign,B.id,'RUB','usage'].map(quote).join(',')+",-777,'evoai')");
+ sql("INSERT INTO public.ravdic_billing_services(service_id,product_key,service_key) VALUES("+quote(svc)+",'evoai','fixture-model'),("+quote(svcOther)+",'ai-studio','other-model')");
+ sql("INSERT INTO public.ravdic_usage_requests VALUES("+[req,A.id,svc,'RUB'].map(quote).join(',')+"),("+[reqOther,A.id,svcOther,'RUB'].map(quote).join(',')+")");
+ sql("INSERT INTO public.ravdic_usage_settlements(request_id,user_id,currency_code,ledger_entry_id,amount_minor) VALUES("+[req,A.id,'RUB',entry].map(quote).join(',')+",99),("+[reqOther,A.id,'RUB',other].map(quote).join(',')+",88)");
+ const tx=rd('read_transactions');assert.equal(tx.status,200);assert.deepEqual(tx.data.items.map(x=>x.amount).sort(),['-88','-99']);assert.ok(tx.data.items.every(x=>!Object.hasOwn(x,'description')));
+ const usage=rd('read_usage');assert.equal(usage.status,200);assert.equal(usage.data.items.length,1);assert.equal(usage.data.items[0].amount,'-99');assert.equal(usage.data.items[0].category,'fixture-model');assert.equal('owner' in usage.data.items[0],false);
+ sql("INSERT INTO public.fixture_wallet_restrictions VALUES("+aQ+",'RUB',true)");assert.equal(rd('read_balance').status,503);assert.equal(rd('read_transactions').status,200);
+ assert.equal(sql("SELECT balance_minor||':'||reserved_minor FROM public.ravdic_wallets WHERE user_id="+aQ),'9007199254740993:123');
+ assert.equal(sql("SELECT has_function_privilege('ravdic_evoai_gateway','"+wp+".read_balance(text)','EXECUTE')"),'f');
+ console.log('SHARED_WALLET_READONLY_EXACT_MINOR_UNITS_NO_FAKE_ZERO_PASS');
+ const revKey=requestKey(),revBody={deviceId:'http-fixture'},rev=await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey});assert.equal(rev.status,200);assert.deepEqual((await local('POST','/v1/sessions/revoke',revBody,{...authHeader(next.access),'idempotency-key':revKey})).data,rev.data);
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(next.access))).status,401);
  console.log('REAL_HTTP_PARAMETERIZED_PRIVATE_GATEWAY_ROLE_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));await pool.end();}
