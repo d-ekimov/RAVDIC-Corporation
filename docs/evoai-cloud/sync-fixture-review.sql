@@ -9,7 +9,7 @@ CREATE TABLE ravdic_evoai_sync_private.consent(
  subject_id uuid NOT NULL,device_id text NOT NULL,category text NOT NULL,
  allowed boolean NOT NULL,revision uuid NOT NULL DEFAULT gen_random_uuid(),
  PRIMARY KEY(subject_id,device_id,category),
- FOREIGN KEY(subject_id,device_id) REFERENCES ravdic_desktop_grant_private.devices(subject_id,device_id),
+ FOREIGN KEY(subject_id,device_id) REFERENCES ravdic_desktop_grant_private.devices(subject_id,device_id) ON DELETE CASCADE,
  CHECK(category IN('profile','settings','conversations','history','memory','knowledge','emotion','goals','reminders','experience','room','personality'))
 );
 CREATE FUNCTION ravdic_evoai_sync_private.bump_consent() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $f$ BEGIN NEW.revision:=gen_random_uuid(); RETURN NEW; END $f$;
@@ -45,31 +45,33 @@ ALTER TABLE ravdic_evoai_sync_private.cursors ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA ravdic_evoai_sync_private FROM PUBLIC,anon,authenticated,service_role;
 CREATE FUNCTION ravdic_evoai_sync_private.fixture_projection(p_category text,p_deleted boolean,p_value jsonb,p_digest text) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path='' AS $f$
- SELECT (p_category='memory' AND p_digest~'^[a-f0-9]{64}$' AND (
- (p_deleted AND p_value='null'::jsonb AND p_digest=encode(sha256(convert_to('null','UTF8')),'hex'))
- OR (NOT p_deleted AND jsonb_typeof(p_value)='object' AND p_value? 'fixture' AND (SELECT count(*) FROM jsonb_object_keys(p_value))=1
- AND jsonb_typeof(p_value->'fixture')='string' AND p_value->>'fixture'~'^synthetic-[A-Za-z0-9_-]{1,64}$'
- AND p_digest=encode(sha256(convert_to(p_value::text,'UTF8')),'hex')))) IS TRUE;
+  SELECT CASE WHEN p_category IS DISTINCT FROM 'memory' OR coalesce(p_digest,'')!~'^[a-f0-9]{64}$' OR p_deleted IS NULL THEN false
+ WHEN p_deleted THEN (p_value='null'::jsonb AND p_digest=encode(sha256(convert_to('null','UTF8')),'hex')) IS TRUE
+ WHEN jsonb_typeof(p_value) IS DISTINCT FROM 'object' THEN false
+ ELSE (p_value?'fixture' AND (SELECT count(*) FROM jsonb_object_keys(p_value))=1 AND jsonb_typeof(p_value->'fixture')='string'
+ AND p_value->>'fixture'~'^synthetic-[A-Za-z0-9_-]{1,64}$' AND p_digest=encode(sha256(convert_to(p_value::text,'UTF8')),'hex')) IS TRUE END;
 $f$;
 CREATE FUNCTION ravdic_evoai_sync_private.push_fixture(p_access text,p_items jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE x record;i jsonb;c record;r ravdic_evoai_sync_private.receipts%ROWTYPE;current_rev bigint;newrev bigint;fp bytea;out_items jsonb:='[]';BEGIN
- IF jsonb_typeof(p_items) IS DISTINCT FROM 'array' OR octet_length(p_items::text)>65536 OR jsonb_array_length(p_items)>25 THEN RETURN jsonb_build_object('status',400);END IF;
+ IF jsonb_typeof(p_items) IS DISTINCT FROM 'array' OR octet_length(p_items::text)>65536 THEN RETURN jsonb_build_object('status',400);END IF;
+ IF jsonb_array_length(p_items)>25 THEN RETURN jsonb_build_object('status',400);END IF;
  IF NOT EXISTS(SELECT 1 FROM ravdic_evoai_sync_private.control WHERE singleton AND mode='fixture') THEN RETURN jsonb_build_object('status',503);END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
  BEGIN
  FOR i IN SELECT value FROM jsonb_array_elements(p_items) LOOP
-  IF jsonb_typeof(i) IS DISTINCT FROM 'object' OR NOT(i?&ARRAY['version','product','userId','eventId','owner','category','recordId','digest','deleted','value','deviceId','baseRevision'])
+  IF jsonb_typeof(i) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'fixture request rejected' USING ERRCODE='22023';END IF;
+  IF NOT(i?&ARRAY['version','product','userId','eventId','owner','category','recordId','digest','deleted','value','deviceId','baseRevision'])
    OR (SELECT count(*) FROM jsonb_object_keys(i))<>12 OR i->'version'<>'1'::jsonb OR i->>'product'<>'evoai'
-   OR jsonb_typeof(i->'userId')<>'string' OR i->>'userId'<>x.subject_id::text OR i->>'deviceId'<>x.device_id
+   OR jsonb_typeof(i->'userId')<>'string' OR i->>'userId'<>x.subject_id::text OR jsonb_typeof(i->'deviceId') IS DISTINCT FROM 'string' OR i->>'deviceId'<>x.device_id
    OR coalesce(i->>'eventId','')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR coalesce(i->>'owner','') NOT IN('robot','waifu','shared')
    OR coalesce(char_length(i->>'recordId'),0) NOT BETWEEN 1 AND 300 OR jsonb_typeof(i->'recordId')<>'string'
    OR jsonb_typeof(i->'deleted')<>'boolean' OR jsonb_typeof(i->'baseRevision')<>'number' OR coalesce(i->>'baseRevision','')!~'^[0-9]{1,16}$'
-   OR (i->>'baseRevision')::bigint>9007199254740991
-   OR NOT ravdic_evoai_sync_private.fixture_projection(i->>'category',(i->>'deleted')::boolean,i->'value',i->>'digest')
+   
   THEN RAISE EXCEPTION 'fixture request rejected' USING ERRCODE='22023';END IF;
+  IF (i->>'baseRevision')::bigint>9007199254740991 OR NOT ravdic_evoai_sync_private.fixture_projection(i->>'category',(i->>'deleted')::boolean,i->'value',i->>'digest') THEN RAISE EXCEPTION 'fixture projection rejected' USING ERRCODE='22023';END IF;
   IF NOT EXISTS(SELECT 1 FROM ravdic_evoai_sync_private.consent a WHERE a.subject_id=x.subject_id AND a.device_id=x.device_id AND a.category=i->>'category' AND a.allowed) THEN RAISE EXCEPTION 'fixture consent denied' USING ERRCODE='42501';END IF;
   fp:=sha256(convert_to(i::text,'UTF8'));
   SELECT * INTO r FROM ravdic_evoai_sync_private.receipts a WHERE a.subject_id=x.subject_id AND a.event_id=i->>'eventId';
