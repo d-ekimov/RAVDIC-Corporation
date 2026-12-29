@@ -140,9 +140,7 @@ END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.authenticate_access(p_access text)
  RETURNS TABLE(subject_id uuid,session_id uuid) LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  SELECT a.subject_id,a.id FROM ravdic_desktop_grant_private.app_sessions a
- WHERE coalesce(p_access,'')~'^[A-Za-z0-9_-]{43} FROM PUBLIC,anon,authenticated,service_role;
-ROLLBACK;
-
+ WHERE coalesce(p_access,'')~'^[A-Za-z0-9_-]{43}$'
  AND a.access_hash=sha256(convert_to(p_access,'UTF8'))
  AND a.access_until>statement_timestamp() AND ravdic_desktop_grant_private.app_session_live(a);
 $f$;
@@ -151,9 +149,7 @@ CREATE FUNCTION ravdic_desktop_grant_private.rotate_session(
 ) RETURNS TABLE(subject_id uuid,session_id uuid,access_until timestamptz,refresh_until timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE t timestamptz:=statement_timestamp();BEGIN
- IF coalesce(p_refresh,'')!~'^[A-Za-z0-9_-]{43} FROM PUBLIC,anon,authenticated,service_role;
-ROLLBACK;
- OR p_id IS NULL OR octet_length(p_access_hash) IS DISTINCT FROM 32 OR octet_length(p_refresh_hash) IS DISTINCT FROM 32
+ IF coalesce(p_refresh,'')!~'^[A-Za-z0-9_-]{43}$' OR p_id IS NULL OR octet_length(p_access_hash) IS DISTINCT FROM 32 OR octet_length(p_refresh_hash) IS DISTINCT FROM 32
  OR p_access_hash=p_refresh_hash OR p_access_until IS NULL OR p_access_until<=t OR p_access_until>t+interval '15 minutes' THEN RETURN;END IF;
  RETURN QUERY UPDATE ravdic_desktop_grant_private.app_sessions a SET access_hash=p_access_hash,refresh_hash=p_refresh_hash,access_until=p_access_until
  WHERE a.id=p_id AND a.refresh_hash=sha256(convert_to(p_refresh,'UTF8')) AND p_access_hash NOT IN(a.access_hash,a.refresh_hash) AND p_refresh_hash NOT IN(a.access_hash,a.refresh_hash)
@@ -163,9 +159,7 @@ END $f$;
 CREATE FUNCTION ravdic_desktop_grant_private.revoke_session(p_id uuid,p_access text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 BEGIN
- IF coalesce(p_access,'')!~'^[A-Za-z0-9_-]{43} FROM PUBLIC,anon,authenticated,service_role;
-ROLLBACK;
- OR p_id IS NULL THEN RETURN false;END IF;
+ IF coalesce(p_access,'')!~'^[A-Za-z0-9_-]{43}$' OR p_id IS NULL THEN RETURN false;END IF;
  UPDATE ravdic_desktop_grant_private.app_sessions a SET revoked_at=statement_timestamp()
  WHERE a.id=p_id AND a.access_hash=sha256(convert_to(p_access,'UTF8')) AND a.access_until>statement_timestamp()
  AND ravdic_desktop_grant_private.app_session_live(a);
