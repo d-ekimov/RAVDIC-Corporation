@@ -10,6 +10,7 @@ import pg from 'pg';
 import {createAccountBoundary} from './account-http-boundary.mjs';
 import {createBrowserConsentBoundary} from './browser-consent-http.mjs';
 import {createPgGatewayRuntime,createBrowserBearerVerifier} from './gateway-pg-runtime.mjs';
+import {createLoginAssets} from '../web/login-assets.mjs';
 const roleFileName='ravdic_evoai_gateway_login';
 function readSecret(path){if(typeof path!=='string'||!path.startsWith('/')||!statSync(path).isFile())throw Error('Secret file required');const value=readFileSync(path,'utf8').trim();if(!value||value.length>65536)throw Error('Invalid secret configuration');return value;}
 const isLocal=a=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(a);
@@ -27,16 +28,18 @@ export function loadGatewayConfig(env=process.env){
  const proxyToken=readSecret(env.EVOAI_PROXY_TOKEN_FILE),rateKey=Buffer.from(readSecret(env.EVOAI_RATE_HMAC_FILE),'base64');if(proxyToken.length<32||rateKey.length!==32)throw Error('Invalid proxy/rate secret');
  const loginPath=env.EVOAI_LOGIN_PATH;if(!safePath(loginPath))throw Error('Fixed login path required');
  const methods=(env.EVOAI_LOGIN_METHODS??'').split(',').filter(Boolean);if(!methods.length||methods.some(m=>!['site','email'].includes(m)))throw Error('Unapproved login method');
+ const serveLoginAssets=env.EVOAI_SERVE_LOGIN_ASSETS==='true';if(serveLoginAssets&&(loginPath!=='/evoai/login'||methods.some(m=>m!=='site')))throw Error('Built-in login supports approved site/Google method only');
  const accessTtlMs=integer(env.EVOAI_ACCESS_TTL_MS,60000,900000),refreshTtlMs=integer(env.EVOAI_REFRESH_TTL_MS,accessTtlMs,30*86400000);
- return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey:readSecret(env.EVOAI_PUBLISHABLE_KEY_FILE),dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,accessTtlMs,refreshTtlMs};
+ return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey:readSecret(env.EVOAI_PUBLISHABLE_KEY_FILE),dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,accessTtlMs,refreshTtlMs};
 }
 const digest=v=>createHash('sha256').update(v).digest();
 export function makeService(config,{runtime,verifyBrowserBearer}={}){
- let browser,account;
+ let browser,account,assets;
  if(config.enabled){if(!runtime||typeof verifyBrowserBearer!=='function')throw Error('Gateway dependencies required');
   account=createAccountBoundary({enabled:true,backend:runtime.backend});
   // Rate checks happen at the single trusted listener before either boundary. No raw IP retained.
   browser=createBrowserConsentBoundary({enabled:true,origin:config.origin,loginPath:config.loginPath,enabledMethods:config.methods,runtime,verifyBrowserBearer,rateLimit:async()=>true});
+  if(config.serveLoginAssets)assets=createLoginAssets({enabled:true,origin:config.origin,authUrl:config.authBase,publicKey:config.publicKey});
  }
  function reply(res,status,data=null){res.writeHead(status,{'cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff',...(data===null?{}:{'content-type':'application/json'})});res.end(data===null?'':JSON.stringify(data));}
  return createServer({maxHeaderSize:16*1024,requestTimeout:10000,headersTimeout:5000,keepAliveTimeout:5000},async(req,res)=>{
@@ -50,12 +53,13 @@ export function makeService(config,{runtime,verifyBrowserBearer}={}){
    const supplied=req.headers['x-ravdic-proxy-token'],ip=req.headers['x-ravdic-client-ip'];
    if(typeof supplied!=='string'||supplied.length>1024||!timingSafeEqual(digest(supplied),digest(config.proxyToken))||typeof ip!=='string'||!isIP(ip))return reply(res,403);
    const u=new URL(req.url,config.origin);if(u.origin!==config.origin)return reply(res,400);
-   const group=(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
+   const group=(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/evoai/login')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
    const bucket=createHmac('sha256',config.rateKey).update(group+'|'+ip.toLowerCase()).digest();
    if(!await runtime.takeRate(bucket,group==='auth'?30:180,60))return reply(res,429);
    const headers=new Headers();for(const [k,v] of Object.entries(req.headers)){if(k==='x-ravdic-proxy-token'||k==='x-ravdic-client-ip'||v===undefined)continue;for(const x of Array.isArray(v)?v:[v])headers.append(k,x);}
    const init={method:req.method,headers};if(!['GET','HEAD'].includes(req.method)){init.body=Readable.toWeb(req);init.duplex='half';}
-   const response=await (u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')?browser:account)(new Request(u,init));
+   const handler=assets&&(u.pathname==='/evoai/login'||u.pathname.startsWith('/evoai/login/'))?assets:u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')?browser:account;
+   const response=await handler(new Request(u,init));
    const h=Object.fromEntries(response.headers),cs=response.headers.getSetCookie();if(cs.length)h['set-cookie']=cs;
    const body=Buffer.from(await response.arrayBuffer());res.writeHead(response.status,h);res.end(body);
   }catch{return reply(res,503);}

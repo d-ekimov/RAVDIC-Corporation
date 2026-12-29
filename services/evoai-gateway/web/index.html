@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>EvoAI — вход в RAVDIC</title><link rel="stylesheet" href="/evoai/login/style.css"></head>
+<body><main><div class="brand">RAVDIC <span>EvoAI</span></div><h1>Подключение аккаунта</h1><p id="status" role="status" aria-live="polite">Проверяем запрос приложения…</p>
+<section id="login" hidden><button id="google" type="button">Войти через Google</button><p class="quiet">Откроется официальная страница входа. Выберите нужный аккаунт.</p></section>
+<section id="mfa" hidden><label for="factor">Способ подтверждения</label><select id="factor"></select><label for="totp">Код из приложения-аутентификатора</label><input id="totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"><button id="verify" type="button">Подтвердить</button></section>
+<section id="consent" hidden><p id="account"></p><p>Разрешить установленному EvoAI доступ к вашему аккаунту RAVDIC и создать отдельный сеанс для этого устройства?</p><button id="approve" type="button">Разрешить доступ</button><button id="deny" class="secondary" type="button">Отмена</button></section>
+<p class="quiet">Пароль и токены не передаются в EvoAI. Привязка Telegram, оплата и синхронизация управляются отдельно.</p>
+</main><script type="module" src="/evoai/login/app.js"></script></body></html>

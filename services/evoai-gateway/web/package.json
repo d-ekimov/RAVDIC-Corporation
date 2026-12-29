@@ -1,0 +1,16 @@
+{
+  "name": "ravdic-evoai-browser-login",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node first-party-login-test.mjs",
+    "build": "esbuild app.mjs --bundle --platform=browser --format=esm --minify --outfile=dist/app.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

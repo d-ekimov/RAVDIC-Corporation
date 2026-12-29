@@ -46,7 +46,7 @@ const verifyBrowser=createBrowserBearerVerifier({authBase:api.origin+'/auth/v1',
 const backend=runtime.backend;
 const raceKey=randomBytes(32);const rateResults=await Promise.all(Array.from({length:20},()=>runtime.takeRate(raceKey,5,60)));assert.equal(rateResults.filter(Boolean).length,5,'database rate bucket must allow exactly configured burst across pool');
 const publicOrigin='https://gateway.fixture.invalid',host='gateway.fixture.invalid',proxyToken=gen(),rateKey=randomBytes(32);
-const srv=makeService({enabled:true,origin:publicOrigin,loginPath:'/evoai/login',methods:['site','email'],proxyToken,rateKey},{runtime,verifyBrowserBearer:verifyBrowser});
+const srv=makeService({enabled:true,origin:publicOrigin,loginPath:'/evoai/login',methods:['site','email'],proxyToken,rateKey,serveLoginAssets:true,publicKey:anon,authBase:'https://auth.fixture.invalid/auth/v1'},{runtime,verifyBrowserBearer:verifyBrowser});
 await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});const base='http://127.0.0.1:'+srv.address().port;
 const requestKey=()=> 'k'+gen();
 // Local-only network transport with explicit Host assigned by our trusted test proxy.
@@ -65,6 +65,7 @@ try{
  assert.equal((await local('GET','/v1/health',undefined,{'x-ravdic-proxy-token':'invalid'})).status,403);
  assert.equal((await local('GET','/v1/health',undefined,{'x-ravdic-client-ip':'not-an-ip'})).status,403);
  assert.equal((await local('GET','/v1/health')).status,200);
+ const publicConfig=await local('GET','/evoai/login/config');assert.equal(publicConfig.status,200);assert.equal(publicConfig.data.data.publicKey,anon);assert.equal((await local('GET','/evoai/login')).status,200);assert.equal((await local('GET','/evoai/login/app.js')).status,200);
  assert.equal((await start(gen(),gen(),'https://not-approved.invalid/callback')).status,400);
  let v=gen(),state=gen(),startR=await start(v,state);assert.equal(startR.status,302);assert.equal(startR.location,'/evoai/login');let flow=browserCookies(startR);
  assert.equal((await consent(flow,upgraded,'https://not-approved.invalid')).status,403);assert.equal((await consent(flow,upgraded,publicOrigin,gen())).status,403);
@@ -102,6 +103,6 @@ try{
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(pc.access))).status,401);
  sql("UPDATE "+ns+".pilot_subjects SET enabled=true WHERE subject_id="+quote(P.id));
  assert.equal((await local('GET','/v1/profile',undefined,authHeader(pc.access))).status,401,'regrant must not revive old session');
- console.log('CLOSED_PILOT_ALLOWLIST_REVOCATION_AND_NO_RESURRECTION_PASS');
+ console.log('PILOT_WITH_LOCAL_LOGIN_ASSETS_PASS');
  console.log('DEPLOYABLE_ACCOUNT_SERVICE_REAL_AUTH_PROXY_RATE_PASS');
 }finally{await new Promise(resolve=>srv.close(resolve));await pool.end();}
