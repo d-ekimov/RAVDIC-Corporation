@@ -333,5 +333,56 @@ DECLARE x record;cur bigint;result jsonb;BEGIN
  IF result IS NULL THEN RAISE EXCEPTION 'Profile projection not available after edit';END IF;
  RETURN jsonb_build_object('state','ok','data',result);
 END $f$;
+-- Durable browser transaction. Store only hashes of nonce and CSRF proof, never a browser bearer.
+-- HTTP gateway must separately enforce exact Origin, secure cookie flags, bounded inputs and rate limits.
+CREATE TABLE ravdic_desktop_grant_private.browser_pending(
+ nonce_hash bytea PRIMARY KEY CHECK(octet_length(nonce_hash)=32),
+ csrf_hash bytea NOT NULL CHECK(octet_length(csrf_hash)=32),
+ authority_key uuid NOT NULL,
+ control_generation uuid NOT NULL,
+ redirect_uri text NOT NULL,
+ state text NOT NULL CHECK(state ~ '^[A-Za-z0-9_-]{43}$'),
+ challenge text NOT NULL CHECK(challenge ~ '^[A-Za-z0-9_-]{43}$'),
+ method text NOT NULL CHECK(method IN('site','register','email','recover','telegram')),
+ created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+ expires_at timestamptz NOT NULL,
+ CHECK(expires_at>created_at AND expires_at<=created_at+interval '10 minutes')
+);
+ALTER TABLE ravdic_desktop_grant_private.browser_pending ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ravdic_desktop_grant_private.browser_pending FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION ravdic_desktop_grant_private.begin_browser(
+ p_nonce_hash bytea,p_csrf_hash bytea,p_authority uuid,p_redirect text,p_state text,p_challenge text,p_method text,p_expires timestamptz)
+ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+BEGIN
+ IF octet_length(p_nonce_hash) IS DISTINCT FROM 32 OR octet_length(p_csrf_hash) IS DISTINCT FROM 32 OR p_nonce_hash=p_csrf_hash
+ OR p_authority IS NULL OR NOT coalesce(ravdic_desktop_grant_private.valid_redirect(p_redirect),false)
+ OR coalesce(p_state,'')!~'^[A-Za-z0-9_-]{43}$' OR coalesce(p_challenge,'')!~'^[A-Za-z0-9_-]{43}$'
+ OR coalesce(p_method,'') NOT IN('site','register','email','recover','telegram') OR p_expires IS NULL OR p_expires<=statement_timestamp() OR p_expires>statement_timestamp()+interval '10 minutes' THEN RETURN false;END IF;
+ INSERT INTO ravdic_desktop_grant_private.browser_pending(nonce_hash,csrf_hash,authority_key,control_generation,redirect_uri,state,challenge,method,expires_at)
+ SELECT p_nonce_hash,p_csrf_hash,p_authority,cfg.generation,p_redirect,p_state,p_challenge,p_method,p_expires FROM ravdic_desktop_grant_private.control cfg
+ WHERE cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_authority ON CONFLICT DO NOTHING;
+ RETURN FOUND;
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.finish_browser(
+ p_nonce text,p_csrf text,p_authority uuid,p_subject uuid,p_session uuid,p_claim_aal text,p_code_hash bytea,p_approve boolean)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE flow ravdic_desktop_grant_private.browser_pending%ROWTYPE;BEGIN
+ IF coalesce(p_nonce,'')!~'^[A-Za-z0-9_-]{43}$' OR coalesce(p_csrf,'')!~'^[A-Za-z0-9_-]{43}$' OR p_approve IS NULL OR p_authority IS NULL THEN RETURN NULL;END IF;
+ IF p_approve AND (octet_length(p_code_hash) IS DISTINCT FROM 32 OR p_subject IS NULL OR p_session IS NULL OR coalesce(p_claim_aal,'') NOT IN('aal1','aal2')) THEN RETURN NULL;END IF;
+ DELETE FROM ravdic_desktop_grant_private.browser_pending b WHERE b.nonce_hash=sha256(convert_to(p_nonce,'UTF8'))
+ AND b.csrf_hash=sha256(convert_to(p_csrf,'UTF8')) AND b.authority_key=p_authority AND b.expires_at>statement_timestamp()
+ AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.control cfg WHERE cfg.singleton AND cfg.mode='pilot' AND cfg.generation=b.control_generation AND cfg.authority_key=p_authority)
+ RETURNING * INTO flow;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ IF NOT p_approve THEN RETURN jsonb_build_object('state','denied');END IF;
+ IF NOT ravdic_desktop_grant_private.issue_grant(p_code_hash,p_subject,p_session,p_authority,p_claim_aal,flow.redirect_uri,flow.challenge,statement_timestamp()+interval '90 seconds') THEN RETURN jsonb_build_object('state','denied');END IF;
+ RETURN jsonb_build_object('state','authorized','redirectUri',flow.redirect_uri,'callbackState',flow.state);
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.prune_pending(p_limit integer) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE n bigint;BEGIN
+ IF p_limit IS NULL OR p_limit<1 OR p_limit>1000 THEN RAISE EXCEPTION 'Invalid limit';END IF;
+ DELETE FROM ravdic_desktop_grant_private.browser_pending b WHERE b.nonce_hash IN(SELECT x.nonce_hash FROM ravdic_desktop_grant_private.browser_pending x WHERE x.expires_at<=statement_timestamp() ORDER BY x.expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
+ GET DIAGNOSTICS n=ROW_COUNT;RETURN n;
+END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
 ROLLBACK;

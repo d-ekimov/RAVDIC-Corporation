@@ -29,10 +29,14 @@ const en=await request('/factors',{method:'POST',token:A.browser,body:{factor_ty
 const ch=await request('/factors/'+fid+'/challenge',{method:'POST',token:A.browser,body:{}});status(ch,[200],'MFA challenge');
 const ve=await request('/factors/'+fid+'/verify',{method:'POST',token:A.browser,body:{challenge_id:ch.body.id,code:totp(en.body.totp.secret)}});status(ve,[200],'MFA verify');const upgraded=ve.body.access_token;assert.equal(claims(upgraded).aal,'aal2');
 const upstreamA=await authority(upgraded),upstreamB=await authority(B.browser);
-function grant(upstream,code,v,uri){return sql("SELECT "+ns+".issue_grant("+h(code)+","+[upstream.subject,upstream.session,client,upstream.aal,uri,challenge(v)].map(quote).join(',')+",statement_timestamp()+interval '60 seconds')");}
+function begin(v,uri,state){const nonce=gen(),csrf=gen();const created=sql("SELECT "+ns+".begin_browser("+h(nonce)+","+h(csrf)+","+[client,uri,state,challenge(v),'site'].map(quote).join(',')+",statement_timestamp()+interval '8 minutes')");return {nonce,csrf,created};}
+function finish(flow,upstream,code,csrf=flow.csrf){const result=sql("SELECT "+ns+".finish_browser("+[flow.nonce,csrf,client,upstream.subject,upstream.session,upstream.aal].map(quote).join(',')+","+h(code)+",true)");return result?JSON.parse(result):null;}
+function grant(upstream,code,v,uri){const f=begin(v,uri,gen());assert.equal(f.created,'t');const r=finish(f,upstream,code);assert.equal(finish(f,upstream,code),null);return r?.state==='authorized'?'t':'f';}
 const code=gen(),verifier=gen(),state=gen(),uri='http://127.0.0.1:49157/callback',appId=randomUUID(),access=gen(),refresh=gen();
-assert.equal(grant(oldA,gen(),gen(),uri),'f','AAL1 browser must be denied after verified MFA');assert.equal(grant(upstreamB,gen(),gen(),uri),'f');assert.equal(grant(upstreamA,code,verifier,uri),'t');
-const redirect=new URL(uri);redirect.searchParams.set('code',code);redirect.searchParams.set('state',state);assert.deepEqual([...redirect.searchParams.keys()],['code','state']);assert.ok(!redirect.toString().includes(upstreamA.bearer));
+assert.equal(grant(oldA,gen(),gen(),uri),'f','AAL1 browser must be denied after verified MFA');assert.equal(grant(upstreamB,gen(),gen(),uri),'f');const pending=begin(verifier,uri,state);assert.equal(pending.created,'t');assert.equal(finish(pending,upstreamA,code,gen()),null,'wrong CSRF must not authorize');
+const consentResult=finish(pending,upstreamA,code);assert.deepEqual(consentResult,{state:'authorized',redirectUri:uri,callbackState:state});assert.equal(finish(pending,upstreamA,code),null,'browser transaction replay');
+const invalid=begin(gen(),'https://not-approved.invalid/callback',gen());assert.equal(invalid.created,'f');
+const redirect=new URL(consentResult.redirectUri);redirect.searchParams.set('code',code);redirect.searchParams.set('state',consentResult.callbackState);assert.deepEqual([...redirect.searchParams.keys()],['code','state']);assert.ok(!redirect.toString().includes(upstreamA.bearer));
 function exchange(c,v,redirect,id,a,r){return sql("SELECT subject_id||':'||session_id FROM "+ns+".exchange_for_session("+[c,v,redirect,client,id].map(quote).join(',')+","+h(a)+","+h(r)+",statement_timestamp()+interval '10 minutes',statement_timestamp()+interval '1 day')");}
 function authenticate(a){return sql("SELECT subject_id||':'||session_id FROM "+ns+".authenticate_access("+quote(a)+")");}
 assert.equal(exchange(code,gen(),uri,appId,access,refresh),'');assert.equal(exchange(code,verifier,uri,appId,access,refresh),A.id+':'+appId);assert.equal(exchange(code,verifier,uri,randomUUID(),gen(),gen()),'');
@@ -45,4 +49,4 @@ assert.equal(sql("SELECT subject_id||':'||session_id FROM "+ns+".rotate_session(
 assert.equal(authenticate(access),'');assert.equal(authenticate(access2),A.id+':'+appId);
 const revoked=await request('/logout?scope=local',{token:upgraded,method:'POST'});status(revoked,[200,204],'dedicated browser authority revocation');
 assert.equal(authenticate(access2),'','upstream revocation must immediately block app session');
-console.log('FIRST_PARTY_AAL2_DESKTOP_DEVICE_PROFILE_OPAQUE_REAL_AUTH_PASS');
+console.log('FIRST_PARTY_AAL2_BROWSER_CONSENT_DESKTOP_PROFILE_REAL_AUTH_PASS');
