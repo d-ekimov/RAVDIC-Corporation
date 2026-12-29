@@ -30,7 +30,7 @@ CREATE TABLE ravdic_evoai_sync_private.records(
 );
 CREATE TABLE ravdic_evoai_sync_private.receipts(
  subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,event_id text NOT NULL,request_hash bytea NOT NULL,
- revision bigint NOT NULL,digest text NOT NULL,PRIMARY KEY(subject_id,event_id)
+ revision bigint NOT NULL,digest text NOT NULL,owner text NOT NULL,category text NOT NULL,record_id text NOT NULL,PRIMARY KEY(subject_id,event_id)
 );
 CREATE TABLE ravdic_evoai_sync_private.cursors(
  cursor_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -64,7 +64,8 @@ DECLARE x record;i jsonb;c record;r ravdic_evoai_sync_private.receipts%ROWTYPE;c
  FOR i IN SELECT value FROM jsonb_array_elements(p_items) LOOP
   IF jsonb_typeof(i) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'fixture request rejected' USING ERRCODE='22023';END IF;
   IF NOT(i?&ARRAY['version','product','userId','eventId','owner','category','recordId','digest','deleted','value','deviceId','baseRevision'])
-   OR (SELECT count(*) FROM jsonb_object_keys(i))<>12 OR i->'version'<>'1'::jsonb OR i->>'product'<>'evoai'
+   OR (SELECT count(*) FROM jsonb_object_keys(i))<>12 OR i->'version' IS DISTINCT FROM '1'::jsonb OR i->>'product' IS DISTINCT FROM 'evoai'
+   OR EXISTS(SELECT 1 FROM jsonb_each(i) e WHERE e.key IN('userId','product','eventId','owner','category','recordId','digest','deviceId') AND jsonb_typeof(e.value)<>'string')
    OR jsonb_typeof(i->'userId')<>'string' OR i->>'userId'<>x.subject_id::text OR jsonb_typeof(i->'deviceId') IS DISTINCT FROM 'string' OR i->>'deviceId'<>x.device_id
    OR coalesce(i->>'eventId','')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR coalesce(i->>'owner','') NOT IN('robot','waifu','shared')
    OR coalesce(char_length(i->>'recordId'),0) NOT BETWEEN 1 AND 300 OR jsonb_typeof(i->'recordId')<>'string'
@@ -86,7 +87,7 @@ DECLARE x record;i jsonb;c record;r ravdic_evoai_sync_private.receipts%ROWTYPE;c
   INSERT INTO ravdic_evoai_sync_private.records(subject_id,owner,category,record_id,event_id,digest,device_id,base_revision,revision,deleted,value)
   VALUES(x.subject_id,i->>'owner',i->>'category',i->>'recordId',i->>'eventId',i->>'digest',x.device_id,(i->>'baseRevision')::bigint,newrev,(i->>'deleted')::boolean,CASE WHEN(i->>'deleted')::boolean THEN NULL ELSE i->'value' END)
   ON CONFLICT(subject_id,owner,category,record_id) DO UPDATE SET event_id=excluded.event_id,digest=excluded.digest,device_id=excluded.device_id,base_revision=excluded.base_revision,revision=excluded.revision,deleted=excluded.deleted,value=excluded.value;
-  INSERT INTO ravdic_evoai_sync_private.receipts VALUES(x.subject_id,i->>'eventId',fp,newrev,i->>'digest');
+  INSERT INTO ravdic_evoai_sync_private.receipts VALUES(x.subject_id,i->>'eventId',fp,newrev,i->>'digest',i->>'owner',i->>'category',i->>'recordId');
   out_items:=out_items||jsonb_build_array(jsonb_build_object('eventId',i->>'eventId','digest',i->>'digest','revision',newrev));
  END LOOP;
  EXCEPTION WHEN invalid_parameter_value THEN RETURN jsonb_build_object('status',400);WHEN insufficient_privilege THEN RETURN jsonb_build_object('status',403);WHEN unique_violation THEN RETURN jsonb_build_object('status',409);
