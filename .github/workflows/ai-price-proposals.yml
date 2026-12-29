@@ -1,0 +1,27 @@
+name: AI exact price proposal approval candidate
+on:
+  push:
+    branches: ['work/168-ai-price-proposal-approval-20261229']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: catalog-fixture-only
+          POSTGRES_DB: catalog_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d catalog_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          node -e "const fs=require('node:fs');for(const [p,o] of [['admin-current-session-draft.sql','admin-current-session-fixture.sql'],['price-proposals-draft.sql','price-proposals-install-fixture.sql']]){const dir='docs/ai-catalog-preview/';const s=fs.readFileSync(dir+p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync(dir+o,s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'));}"
+          psql -h 127.0.0.1 -U postgres -d catalog_fixture -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/fixture.sql
+          psql -h 127.0.0.1 -U postgres -d catalog_fixture -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/price-evidence-cases.sql
+          psql -h 127.0.0.1 -U postgres -d catalog_fixture -v ON_ERROR_STOP=1 -f docs/ai-catalog-preview/price-proposals-fixture.sql
+        env:
+          PGPASSWORD: catalog-fixture-only
