@@ -126,10 +126,11 @@ CREATE TABLE ravdic_desktop_grant_private.app_sessions (
  access_until timestamptz NOT NULL,
  refresh_until timestamptz NOT NULL,
  authority_until timestamptz NOT NULL,
+ policy_until timestamptz NOT NULL,
  revoked_at timestamptz,
  CHECK(access_hash<>refresh_hash),
- CHECK(access_until<=refresh_until AND refresh_until<=authority_until),
- CHECK(refresh_until>created_at AND refresh_until<=created_at+interval '30 days')
+ CHECK(access_until<=refresh_until AND refresh_until<=authority_until AND refresh_until<=policy_until),
+ CHECK(refresh_until>created_at AND policy_until>created_at AND policy_until<=created_at+interval '30 days')
 );
 ALTER TABLE ravdic_desktop_grant_private.app_sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ravdic_desktop_grant_private.app_sessions FROM PUBLIC,anon,authenticated,service_role;
@@ -155,8 +156,8 @@ DECLARE k record;t timestamptz:=statement_timestamp();BEGIN
  SELECT * INTO k FROM ravdic_desktop_grant_private.consume_grant(p_code,p_verifier,p_redirect,p_client);
  IF NOT FOUND THEN RETURN; END IF;
  RETURN QUERY INSERT INTO ravdic_desktop_grant_private.app_sessions AS a(
- id,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,pilot_revision,control_generation,access_hash,refresh_hash,access_until,refresh_until,authority_until)
- SELECT p_id,k.subject_id,k.upstream_session_id,p_client,s.aal::text,u.updated_at,pl.revision,cfg.generation,p_access_hash,p_refresh_hash,least(p_access_until,k.authority_until),least(p_refresh_until,k.authority_until),k.authority_until
+ id,subject_id,upstream_session_id,authority_key,issued_aal,product_revision,pilot_revision,control_generation,access_hash,refresh_hash,access_until,refresh_until,authority_until,policy_until)
+ SELECT p_id,k.subject_id,k.upstream_session_id,p_client,s.aal::text,u.updated_at,pl.revision,cfg.generation,p_access_hash,p_refresh_hash,least(p_access_until,k.authority_until),least(p_refresh_until,k.authority_until),k.authority_until,p_refresh_until
  FROM auth.sessions s JOIN public.ravdic_user_products u ON u.user_id=s.user_id AND u.product_key='evoai'
  JOIN ravdic_desktop_grant_private.pilot_subjects pl ON pl.subject_id=s.user_id AND pl.enabled AND pl.allowed_until>statement_timestamp()
  JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_client
@@ -561,5 +562,133 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  WHERE coalesce(p_nonce,'')~'^[A-Za-z0-9_-]{43}$' AND coalesce(p_csrf,'')~'^[A-Za-z0-9_-]{43}$'
  AND b.nonce_hash=sha256(convert_to(p_nonce,'UTF8')) AND b.csrf_hash=sha256(convert_to(p_csrf,'UTF8')) AND b.authority_key=p_authority AND b.expires_at>statement_timestamp();
 $f$;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
+CREATE TABLE ravdic_desktop_grant_private.upstream_vault(
+ upstream_session_id uuid PRIMARY KEY REFERENCES auth.sessions(id) ON DELETE CASCADE,
+ subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,authority_key uuid NOT NULL,issued_aal text NOT NULL CHECK(issued_aal IN('aal1','aal2')),
+ control_generation uuid NOT NULL,pilot_revision uuid NOT NULL,authority_until timestamptz NOT NULL,key_version text NOT NULL CHECK(key_version~'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'),
+ ciphertext bytea,state text NOT NULL CHECK(state IN('live','refreshing','ambiguous','revoked')),
+ lease_hash bytea,lease_until timestamptz,
+ CHECK(ciphertext IS NULL OR octet_length(ciphertext) BETWEEN 32 AND 16384),
+ CHECK((state IN('live','refreshing'))=(ciphertext IS NOT NULL)),
+ CHECK((state='refreshing')=(lease_hash IS NOT NULL AND lease_until IS NOT NULL)),CHECK(lease_hash IS NULL OR octet_length(lease_hash)=32)
+);
+ALTER TABLE ravdic_desktop_grant_private.upstream_vault ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ravdic_desktop_grant_private.upstream_vault FROM PUBLIC,anon,authenticated,service_role;
+-- Only a future trusted server-side PKCE/BFF, after official Auth verification, may call this.
+CREATE FUNCTION ravdic_desktop_grant_private.store_upstream_fixture(p_subject uuid,p_session uuid,p_authority uuid,p_aal text,p_exp timestamptz,p_key text,p_cipher bytea) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+BEGIN
+ IF p_exp IS NULL OR p_exp<=statement_timestamp() OR p_exp>statement_timestamp()+interval '24 hours' OR coalesce(p_aal,'') NOT IN('aal1','aal2')
+ OR coalesce(p_key,'')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' OR coalesce(octet_length(p_cipher),0) NOT BETWEEN 32 AND 16384
+ OR NOT ravdic_desktop_grant_private.authoritative_session(p_subject,p_session,p_authority) THEN RETURN false;END IF;
+ INSERT INTO ravdic_desktop_grant_private.upstream_vault(upstream_session_id,subject_id,authority_key,issued_aal,control_generation,pilot_revision,authority_until,key_version,ciphertext,state)
+ SELECT p_session,p_subject,p_authority,p_aal,cfg.generation,pl.revision,p_exp,p_key,p_cipher,'live'
+ FROM auth.sessions s JOIN ravdic_desktop_grant_private.control cfg ON cfg.singleton AND cfg.mode='pilot' AND cfg.authority_key=p_authority
+ JOIN ravdic_desktop_grant_private.pilot_subjects pl ON pl.subject_id=p_subject AND pl.enabled AND pl.allowed_until>statement_timestamp()
+ WHERE s.id=p_session AND s.user_id=p_subject AND s.oauth_client_id IS NULL AND s.aal::text=p_aal ON CONFLICT DO NOTHING;
+ RETURN FOUND;
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.app_session_renewable(p ravdic_desktop_grant_private.app_sessions) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT (p.revoked_at IS NULL AND p.policy_until>statement_timestamp()
+ AND (p.device_id IS NULL OR EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.devices d WHERE d.subject_id=p.subject_id AND d.device_id=p.device_id AND d.revoked_at IS NULL))
+ AND ravdic_desktop_grant_private.authoritative_session(p.subject_id,p.upstream_session_id,p.authority_key)
+ AND EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p.upstream_session_id AND s.aal::text=p.issued_aal)
+ AND EXISTS(SELECT 1 FROM public.ravdic_user_products u WHERE u.user_id=p.subject_id AND u.product_key='evoai' AND u.updated_at=p.product_revision)
+ AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.control cfg WHERE cfg.singleton AND cfg.generation=p.control_generation)
+ AND EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.pilot_subjects pl WHERE pl.subject_id=p.subject_id AND pl.enabled AND pl.allowed_until>statement_timestamp() AND pl.revision=p.pilot_revision)) IS TRUE;
+$f$;
+CREATE FUNCTION ravdic_desktop_grant_private.claim_upstream_renewal(p_id uuid,p_refresh text,p_lease_hash bytea) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE a ravdic_desktop_grant_private.app_sessions%ROWTYPE;v ravdic_desktop_grant_private.upstream_vault%ROWTYPE;BEGIN
+ IF p_id IS NULL OR coalesce(p_refresh,'')!~'^[A-Za-z0-9_-]{43}$' OR octet_length(p_lease_hash) IS DISTINCT FROM 32 THEN RETURN jsonb_build_object('state','denied');END IF;
+ SELECT * INTO a FROM ravdic_desktop_grant_private.app_sessions z WHERE z.id=p_id AND z.refresh_hash=sha256(convert_to(p_refresh,'UTF8')) FOR UPDATE;
+ IF NOT FOUND OR NOT ravdic_desktop_grant_private.app_session_renewable(a) THEN RETURN jsonb_build_object('state','denied');END IF;
+ IF a.authority_until>statement_timestamp()+interval '5 minutes' THEN RETURN jsonb_build_object('state','not_needed');END IF;
+ SELECT * INTO v FROM ravdic_desktop_grant_private.upstream_vault z WHERE z.upstream_session_id=a.upstream_session_id AND z.subject_id=a.subject_id AND z.authority_key=a.authority_key AND z.issued_aal=a.issued_aal AND z.control_generation=a.control_generation AND z.pilot_revision=a.pilot_revision FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_configured');END IF;
+ IF v.state IN('ambiguous','revoked') THEN RETURN jsonb_build_object('state','reauth_required');END IF;
+ IF v.state='refreshing' THEN
+  IF v.lease_until<=statement_timestamp() THEN
+   UPDATE ravdic_desktop_grant_private.upstream_vault z SET state='ambiguous',ciphertext=NULL,lease_hash=NULL,lease_until=NULL WHERE z.upstream_session_id=v.upstream_session_id;
+   UPDATE ravdic_desktop_grant_private.app_sessions z SET revoked_at=coalesce(z.revoked_at,statement_timestamp()) WHERE z.id=a.id;
+   RETURN jsonb_build_object('state','reauth_required');
+  END IF;
+  RETURN jsonb_build_object('state','busy');END IF;
+ UPDATE ravdic_desktop_grant_private.upstream_vault z SET state='refreshing',lease_hash=p_lease_hash,lease_until=statement_timestamp()+interval '30 seconds' WHERE z.upstream_session_id=v.upstream_session_id;
+ RETURN jsonb_build_object('state','claimed','userId',v.subject_id,'upstreamSessionId',v.upstream_session_id,'issuedAal',v.issued_aal,'keyVersion',v.key_version,'ciphertext',encode(v.ciphertext,'hex'));
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.commit_upstream_renewal(p_id uuid,p_lease_hash bytea,p_subject uuid,p_session uuid,p_aal text,p_exp timestamptz,p_key text,p_cipher bytea) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE a ravdic_desktop_grant_private.app_sessions%ROWTYPE;v ravdic_desktop_grant_private.upstream_vault%ROWTYPE;BEGIN
+ IF octet_length(p_lease_hash) IS DISTINCT FROM 32 OR p_exp IS NULL OR p_exp<=statement_timestamp() OR p_exp>statement_timestamp()+interval '24 hours'
+ OR coalesce(p_key,'')!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' OR coalesce(octet_length(p_cipher),0) NOT BETWEEN 32 AND 16384 THEN RETURN false;END IF;
+ SELECT * INTO a FROM ravdic_desktop_grant_private.app_sessions z WHERE z.id=p_id FOR UPDATE;
+ IF NOT FOUND OR a.subject_id IS DISTINCT FROM p_subject OR a.upstream_session_id IS DISTINCT FROM p_session OR a.issued_aal IS DISTINCT FROM p_aal OR NOT ravdic_desktop_grant_private.app_session_renewable(a) THEN RETURN false;END IF;
+ SELECT * INTO v FROM ravdic_desktop_grant_private.upstream_vault z WHERE z.upstream_session_id=a.upstream_session_id AND z.subject_id=a.subject_id AND z.authority_key=a.authority_key AND z.issued_aal=a.issued_aal AND z.control_generation=a.control_generation AND z.pilot_revision=a.pilot_revision FOR UPDATE;
+ IF NOT FOUND OR v.state<>'refreshing' OR v.lease_hash IS DISTINCT FROM p_lease_hash OR v.lease_until<=statement_timestamp() OR p_exp<=v.authority_until OR p_exp<=a.authority_until THEN RETURN false;END IF;
+ UPDATE ravdic_desktop_grant_private.upstream_vault z SET state='live',authority_until=p_exp,key_version=p_key,ciphertext=p_cipher,lease_hash=NULL,lease_until=NULL WHERE z.upstream_session_id=v.upstream_session_id;
+ UPDATE ravdic_desktop_grant_private.app_sessions z SET authority_until=p_exp,refresh_until=least(z.policy_until,p_exp) WHERE z.id=a.id;
+ RETURN true;
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.fail_upstream_renewal(p_id uuid,p_lease_hash bytea) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE a ravdic_desktop_grant_private.app_sessions%ROWTYPE;BEGIN
+ SELECT * INTO a FROM ravdic_desktop_grant_private.app_sessions z WHERE z.id=p_id FOR UPDATE;IF NOT FOUND THEN RETURN false;END IF;
+ UPDATE ravdic_desktop_grant_private.upstream_vault z SET state='ambiguous',ciphertext=NULL,lease_hash=NULL,lease_until=NULL WHERE z.upstream_session_id=a.upstream_session_id AND z.state='refreshing' AND z.lease_hash=p_lease_hash;
+ IF NOT FOUND THEN RETURN false;END IF;
+ UPDATE ravdic_desktop_grant_private.app_sessions z SET revoked_at=coalesce(z.revoked_at,statement_timestamp()) WHERE z.id=a.id;RETURN true;
+END $f$;
+CREATE FUNCTION ravdic_desktop_grant_private.wipe_upstream_on_revoke() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+BEGIN
+ IF OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL THEN
+ UPDATE ravdic_desktop_grant_private.upstream_vault z SET ciphertext=NULL,state=CASE WHEN z.state='ambiguous' THEN 'ambiguous' ELSE 'revoked' END,lease_hash=NULL,lease_until=NULL WHERE z.upstream_session_id=NEW.upstream_session_id;
+ END IF;RETURN NEW;
+END $f$;
+CREATE TRIGGER wipe_upstream_on_revoke AFTER UPDATE OF revoked_at ON ravdic_desktop_grant_private.app_sessions FOR EACH ROW EXECUTE FUNCTION ravdic_desktop_grant_private.wipe_upstream_on_revoke();
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
+-- Atomic server-only consent + encrypted refresh retention. Existing short-lived browser flow remains unchanged.
+CREATE FUNCTION ravdic_desktop_grant_private.finish_browser_upstream_review(
+ p_nonce text,p_csrf text,p_authority uuid,p_subject uuid,p_session uuid,p_aal text,p_exp timestamptz,p_code_hash bytea,p_key text,p_cipher bytea) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE result jsonb;
+BEGIN
+ result:=ravdic_desktop_grant_private.finish_browser(p_nonce,p_csrf,p_authority,p_subject,p_session,p_aal,p_exp,p_code_hash,true);
+ IF result IS NULL OR result->>'state'<>'authorized' THEN RETURN result;END IF;
+ IF NOT ravdic_desktop_grant_private.store_upstream_fixture(p_subject,p_session,p_authority,p_aal,p_exp,p_key,p_cipher)
+ THEN RAISE EXCEPTION 'Encrypted upstream retention unavailable';END IF;
+ RETURN result;
+END $f$;
+-- Reaps abandoned/expired leases or invalidated pilot/device/product/policy sessions.
+-- Lock order app then vault matches claim/commit/revoke. No refresh attempt by reaper.
+CREATE FUNCTION ravdic_desktop_grant_private.reap_upstream_review(p_limit integer) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE a ravdic_desktop_grant_private.app_sessions%ROWTYPE;v ravdic_desktop_grant_private.upstream_vault%ROWTYPE;n integer:=0;
+BEGIN
+ IF p_limit IS NULL OR p_limit<1 OR p_limit>100 THEN RETURN 0;END IF;
+ FOR a IN SELECT z.* FROM ravdic_desktop_grant_private.app_sessions z JOIN ravdic_desktop_grant_private.upstream_vault x ON x.upstream_session_id=z.upstream_session_id
+  WHERE x.state IN('live','refreshing') AND (NOT ravdic_desktop_grant_private.app_session_renewable(z) OR x.state='refreshing' AND x.lease_until<=statement_timestamp())
+  ORDER BY z.id LIMIT p_limit FOR UPDATE OF z SKIP LOCKED
+ LOOP
+  SELECT * INTO v FROM ravdic_desktop_grant_private.upstream_vault x WHERE x.upstream_session_id=a.upstream_session_id FOR UPDATE;
+  IF FOUND AND v.state IN('live','refreshing') AND (NOT ravdic_desktop_grant_private.app_session_renewable(a) OR v.state='refreshing' AND v.lease_until<=statement_timestamp()) THEN
+   UPDATE ravdic_desktop_grant_private.upstream_vault x SET state=CASE WHEN v.state='refreshing' THEN 'ambiguous' ELSE 'revoked' END,ciphertext=NULL,lease_hash=NULL,lease_until=NULL WHERE x.upstream_session_id=v.upstream_session_id;
+   UPDATE ravdic_desktop_grant_private.app_sessions z SET revoked_at=coalesce(z.revoked_at,statement_timestamp()) WHERE z.id=a.id;
+   n:=n+1;
+  END IF;
+ END LOOP;
+ -- Unexchanged expired authorization grants must not retain credentials.
+ IF n<p_limit THEN
+  WITH stale AS (
+   SELECT x.upstream_session_id FROM ravdic_desktop_grant_private.upstream_vault x
+   WHERE x.state IN('live','refreshing') AND NOT EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.app_sessions z WHERE z.upstream_session_id=x.upstream_session_id)
+   AND NOT EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.grants g WHERE g.upstream_session_id=x.upstream_session_id AND g.expires_at>statement_timestamp())
+   ORDER BY x.upstream_session_id LIMIT (p_limit-n) FOR UPDATE OF x SKIP LOCKED
+  ),purged AS (UPDATE ravdic_desktop_grant_private.upstream_vault x SET state='revoked',ciphertext=NULL,lease_hash=NULL,lease_until=NULL FROM stale WHERE x.upstream_session_id=stale.upstream_session_id RETURNING 1)
+  SELECT n+count(*)::integer INTO n FROM purged;
+ END IF;
+ RETURN n;
+END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_desktop_grant_private FROM PUBLIC,anon,authenticated,service_role;
 ROLLBACK;
