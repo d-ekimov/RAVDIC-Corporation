@@ -20,6 +20,7 @@ const AI_PRICING_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPricingEvidenceE
 const AI_PROPOSAL_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiPriceProposalEnabled===true;
 const AI_MEDIA_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiMediaCatalogEnabled===true;
 const AI_ANALYTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiAnalyticsEnabled===true;
+const AI_LEDGER_ANALYTICS_BACKEND_VERIFIED=window.RAVDICCloud?.config?.aiLedgerAnalyticsEnabled===true;
 const DIALOGUES_BACKEND_VERIFIED=window.RAVDICCloud?.config?.dialoguesEnabled===true;
 let dialogueTarget=null;
 const dialogueCanUse=()=>DIALOGUES_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('users.read');
@@ -730,6 +731,47 @@ async function mediaModeSubmit(){
  await mediaModeLoad(t('Кандидат режима обновлён; запуск отключён.','Mode candidate updated; dispatch disabled.'));
 }
 
+
+const ledgerAnalyticsInitial=()=>({filters:{from:new Date(Date.now()-7*86400000).toISOString().slice(0,10),until:new Date(Date.now()+86400000).toISOString().slice(0,10),product:'ai_studio',provider:'',model:'',family:'',category:''},data:null,busy:false,message:''});
+let ledgerAnalytics=ledgerAnalyticsInitial(),ledgerAnalyticsGeneration=0;
+function ledgerAnalyticsReset(){ledgerAnalyticsGeneration++;ledgerAnalytics=ledgerAnalyticsInitial();}
+function aiLedgerAnalyticsCanUse(){return AI_LEDGER_ANALYTICS_BACKEND_VERIFIED&&AI_CATALOG_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('finance.reports_read')&&access.keys.has('ai_catalog.read')&&Boolean(authController);}
+function ledgerRub(value,decimals){if(value===null)return '—';const v=BigInt(value),base=10n**BigInt(decimals),s=(v%base).toString().padStart(decimals,'0');return (v/base).toString()+'.'+s;}
+function ledgerMetricLines(m){
+ return [
+  t('Запросы / разные пользователи / начатые','Requests / distinct users / started')+': '+[m.requests,m.uniqueUsers,m.startedRequests].join(' / '),
+  t('Согласовано с учётом / на проверке','Ledger reconciled / review required')+': '+m.ledgerSettled+' / '+m.reviewRequired,
+  t('Отменено / выполняется / резерв без запуска / не начато','Cancelled / pending / reserved not started / not started')+': '+[m.cancelled,m.pending,m.reservedNotStarted,m.notStarted].join(' / '),
+  t('Расхождения кошелька / внутреннего расчёта','Wallet / internal discrepancies')+': '+m.ledgerDiscrepancies+' / '+m.internalDiscrepancies,
+  t('Списания кошелька (не выручка)','Wallet debits (not revenue)')+': '+ledgerRub(m.recordedWalletChargeMinor,2)+' ₽',
+  t('Расчётная себестоимость / наценка по учёту (не подтверждение провайдера)','Calculated ledger cost / markup (not provider verification)')+': '+ledgerRub(m.recordedCalculatedCostAtoms,15)+' / '+ledgerRub(m.recordedCalculatedMarkupAtoms,15)+' ₽',
+  t('Записано: вход / выход / кэш токенов','Recorded: input / output / cached tokens')+': '+[m.recordedInputTokens,m.recordedOutputTokens,m.recordedCachedTokens].map(v=>v??'—').join(' / '),
+  t('Записано: изображения / секунды видео / символы / секунды аудио / запросы','Recorded: images / video seconds / characters / audio seconds / request units')+': '+[m.recordedImages,m.recordedVideoSeconds,m.recordedCharacters,m.recordedAudioSeconds,m.recordedRequestUnits].map(v=>v??'—').join(' / '),
+  t('Среднее время завершения расчёта (не ответ модели)','Average settlement latency (not provider response)')+': '+(m.averageSettlementMillis??'—')+' ms',
+  t('Фактическая себестоимость провайдера, его время ответа, выручка и чистая прибыль: не подтверждены.','Actual provider cost, provider response time, cash revenue and net profit: unverified.')
+ ].join('\n');
+}
+function aiLedgerAnalyticsBind(){
+ const status=$('ai-ledger-status');if(!status)return;const available=aiLedgerAnalyticsCanUse()&&!ledgerAnalytics.busy;
+ status.textContent=ledgerAnalytics.busy?t('Загрузка…','Loading…'):ledgerAnalytics.message||t('Показатели провайдера могут быть неизвестны.','Provider metrics may be unknown.');
+ for(const k of Object.keys(ledgerAnalytics.filters)){const el=$('ai-ledger-'+k);el.value=ledgerAnalytics.filters[k];el.disabled=!available;el.oninput=()=>{ledgerAnalytics.filters[k]=el.value;ledgerAnalytics.data=null;};}
+ $('ai-ledger-load').disabled=!available;$('ai-ledger-load').onclick=()=>ledgerAnalyticsLoad();
+ const x=ledgerAnalytics.data,body=$('ai-ledger-groups');body.replaceChildren();$('ai-ledger-total').textContent=x?.reviewEnabled?t('Подтверждённые зарегистрированные аккаунты (всё время)','Confirmed registered accounts (all time)')+': '+(x.registeredAccounts??'—')+'\n'+ledgerMetricLines(x.total):x?t('Просмотр отключён.','Review disabled.'):'';
+ if(x?.reviewEnabled)for(const g of x.groups){const tr=document.createElement('tr');for(const v of [g.product+' / '+g.provider+' / '+g.model+' · '+g.identityStatus,g.metrics.requests,ledgerRub(g.metrics.recordedWalletChargeMinor,2),ledgerRub(g.metrics.recordedCalculatedCostAtoms,15)+' / '+ledgerRub(g.metrics.recordedCalculatedMarkupAtoms,15),g.metrics.reviewRequired,g.metrics.providerCostUnknownRequests]){const td=document.createElement('td');td.textContent=v;tr.append(td);}body.append(tr);}
+ $('ai-ledger-legacy').textContent=x?.legacyJobs?[t('Отдельно: старые записи задач (не складываются с кошельком; это задачи, не количество файлов)','Separate: legacy job records (not additive to wallet requests; jobs, not file count)'),...x.legacyJobs.media.map(m=>m.kind+': '+t('задачи / успех / ошибка / неизвестно / активные / результат недоступен','jobs / success / failed / unknown / active / result unavailable')+' = '+[m.jobs,m.successful,m.failed,m.unknown,m.active,m.resultUnavailable].join(' / ')),...x.legacyJobs.research.map(j=>j.mode+': '+t('исследования / готовы / ошибки / отмены / неизвестно / активные / записи вызовов','jobs / ready / failed / cancelled / unknown / active / recorded calls')+' = '+[j.jobs,j.ready,j.failed,j.cancelled,j.unknown,j.active,j.recordedCalls].join(' / ')),t('Точное количество поисковых операций и фактическая стоимость провайдера неизвестны.','Exact search operations and provider cost are unknown.')].join('\n'):'';
+}
+async function ledgerAnalyticsLoad(){
+ if(!aiLedgerAnalyticsCanUse()||ledgerAnalytics.busy||route()!=='analytics')return;
+ const mark=++ledgerAnalyticsGeneration,actor=access.user.id,filter={...ledgerAnalytics.filters};
+ const from=new Date(filter.from+'T00:00:00Z'),until=new Date(filter.until+'T00:00:00Z');
+ if(!Number.isFinite(from.getTime())||!Number.isFinite(until.getTime())||from.toISOString().slice(0,10)!==filter.from||until.toISOString().slice(0,10)!==filter.until){ledgerAnalytics.message=t('Проверьте даты.','Check dates.');render();return;}
+ ledgerAnalytics.busy=true;ledgerAnalytics.data=null;render();
+ const r=await authController.aiLedgerAnalyticsRead({from:from.toISOString(),until:until.toISOString(),product:filter.product.trim()||null,provider:filter.provider.trim()||null,model:filter.model.trim()||null,family:filter.family||null,category:filter.category||null},actor);
+ if(suspended||mark!==ledgerAnalyticsGeneration||route()!=='analytics'||access.user?.id!==actor)return;
+ ledgerAnalytics.busy=false;if(['forbidden','stale'].includes(r.state)){await refresh(false);return;}
+ ledgerAnalytics.data=r.state==='ok'?r.data:null;ledgerAnalytics.message=r.state==='ok'?'':t('Не удалось подтвердить отчёт. Уточните период и фильтры.','Report not confirmed. Narrow period and filters.');render();
+}
+
 const aiAnalyticsInitial=()=>({filters:{from:new Date(Date.now()-7*86400000).toISOString().slice(0,10),until:new Date(Date.now()+86400000).toISOString().slice(0,10),product:'ai_studio',provider:'',model:'',family:'',category:''},selection:'',data:null,busy:false,message:''});
 let aiAnalytics=aiAnalyticsInitial(),aiAnalyticsGeneration=0;
 function aiAnalyticsCanUse(){return AI_ANALYTICS_BACKEND_VERIFIED&&!STAFF_CONSOLE&&!suspended&&access.state==='authorized'&&access.keys.has('finance.reports_read')&&access.keys.has('ai_catalog.read')&&Boolean(authController);}
@@ -879,7 +921,7 @@ function render(){
  if(access.state==='authorized'&&id==='notifications'&&NOTIFICATIONS_BACKEND_VERIFIED)bindNotificationAdmin();
  if(access.state==='authorized'&&id==='roles')bindRoles();
  if(access.state==='authorized'&&id==='products'){bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();if(AI_CATALOG_BACKEND_VERIFIED)aiBind();if(AI_PRICING_BACKEND_VERIFIED)aiPricingBind();if(AI_PROPOSAL_BACKEND_VERIFIED)aiProposalBind();if(AI_MEDIA_BACKEND_VERIFIED)aiMediaBind();}
- if(access.state==='authorized'&&overviewRoute(id))bindOverview();if(access.state==='authorized'&&id==='analytics'&&AI_ANALYTICS_BACKEND_VERIFIED)aiAnalyticsBind();
+ if(access.state==='authorized'&&overviewRoute(id))bindOverview();if(access.state==='authorized'&&id==='analytics'&&AI_ANALYTICS_BACKEND_VERIFIED)aiAnalyticsBind();if(access.state==='authorized'&&id==='analytics'&&AI_LEDGER_ANALYTICS_BACKEND_VERIFIED)aiLedgerAnalyticsBind();
 }
 function renderRows(kind,result){
  const body=$('view').querySelector('tbody');
@@ -899,7 +941,7 @@ function renderRows(kind,result){
 }
 function clearGate(){
  generation++;authController?.invalidate();
- access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();ledgerAnalyticsReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
 }
 async function loadRows(){
  const kind=route(), who=access.user?.id;
@@ -927,12 +969,12 @@ async function refresh(reloadRows=true){
  const run=++generation;
  authController?.invalidate();
  access={state:'checking',user:null,keys:new Set()};dialogueTarget=null;
- currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
+ currentRows=null;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();ledgerAnalyticsReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();render();
  try{
    if(!window.RAVDICCloud || !window.RAVDICAdmin)throw new Error('SDK unavailable');
    await window.RAVDICCloud.init();
    if(suspended||run!==generation)return;
-   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedAiPriceProposalBackend:AI_PROPOSAL_BACKEND_VERIFIED,verifiedAiMediaCatalogBackend:AI_MEDIA_BACKEND_VERIFIED,verifiedAiAnalyticsBackend:AI_ANALYTICS_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
+   if(!authController)authController=window.RAVDICAdmin.controller(window.RAVDICCloud,{verifiedBackend:VERIFIED_BACKEND,verifiedCmsBackend:CMS_BACKEND_VERIFIED,verifiedCmsMediaBackend:CMS_MEDIA_BACKEND_VERIFIED,verifiedSupportBackend:SUPPORT_BACKEND_VERIFIED,verifiedSupportQualityBackend:QUALITY_BACKEND_VERIFIED,verifiedSupportMessagesBackend:MESSAGES_BACKEND_VERIFIED,verifiedBonusBackend:BONUS_BACKEND_VERIFIED,verifiedNotificationsBackend:NOTIFICATIONS_BACKEND_VERIFIED,verifiedFinanceReadBackend:FINANCE_READ_BACKEND_VERIFIED,verifiedCatalogBackend:CATALOG_BACKEND_VERIFIED,verifiedAiCatalogBackend:AI_CATALOG_BACKEND_VERIFIED,verifiedAiPricingEvidenceBackend:AI_PRICING_BACKEND_VERIFIED,verifiedAiPriceProposalBackend:AI_PROPOSAL_BACKEND_VERIFIED,verifiedAiMediaCatalogBackend:AI_MEDIA_BACKEND_VERIFIED,verifiedAiAnalyticsBackend:AI_ANALYTICS_BACKEND_VERIFIED,verifiedAiLedgerAnalyticsBackend:AI_LEDGER_ANALYTICS_BACKEND_VERIFIED,verifiedUserSearchBackend:USER_SEARCH_BACKEND_VERIFIED,verifiedDialoguesBackend:DIALOGUES_BACKEND_VERIFIED,verifiedDiagnosticsBackend:DIAGNOSTICS_BACKEND_VERIFIED,verifiedRoleBackend:ROLE_BACKEND_VERIFIED,verifiedProductBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedProductAccessBackend:PRODUCT_MANAGEMENT_VERIFIED,verifiedOverviewBackend:OVERVIEW_BACKEND_VERIFIED,verifiedGrantTermSafety:false,roleKeys:verifiedRoleKeys,productKeys:verifiedProductKeys});
    const next=await authController.check();
    if(suspended||run!==generation)return;
    if(next.state==='authorized'&&STAFF_CONSOLE&&(!STAFF_CONSOLE_VERIFIED||!next.keys.has('support.manage'))){access={state:'forbidden',user:null,keys:new Set()};render();return;}
@@ -942,7 +984,7 @@ async function refresh(reloadRows=true){
 }
 function closeMenu(){document.body.classList.remove('menu-open');$('menu').setAttribute('aria-expanded','false')}
 $('menu').onclick=()=>{if(access.state!=='authorized'){closeMenu();return;}$('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')))};
-window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{if(location.hash!=='#dialogues')dialogueTarget=null;closeMenu();pageIndex=0;cms=cmsInitial();support=supportInitial();roles=roleInitial();overview=overviewInitial();bonus=bonusInitial();notificationAdmin={rows:[],busy:false,message:''};financeGeneration++;financeReadState=financeReadInitial();catalogGeneration++;catalog=catalogInitial();aiGeneration++;aiCatalog=aiInitial();priceReset();aiAnalyticsGeneration++;aiAnalytics=aiAnalyticsInitial();ledgerAnalyticsReset();userSearchGeneration++;userSearch=userSearchInitial();diagGeneration++;diag=diagInitial();authController?.invalidate();loadRows();window.scrollTo(0,0)});
 window.addEventListener('pagehide',()=>{suspended=true;clearGate()});
 window.addEventListener('pageshow',e=>{if(e.persisted||suspended){suspended=false;clearGate();void refresh()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});

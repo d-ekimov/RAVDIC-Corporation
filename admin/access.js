@@ -672,6 +672,42 @@
       if(r.state!=='ok')return r;
       return checkAnalytics(r.data,filter)?{state:'ok',data:r.data}:{state:'unavailable'};
     }
+    const ledgerAllowed=()=>options.verifiedAiLedgerAnalyticsBackend===true&&options.verifiedAiCatalogBackend===true;
+    const ledgerCounts=['requests','uniqueUsers','startedRequests','ledgerSettled','reviewRequired','cancelled','pending','reservedNotStarted','notStarted','settledRequests','ledgerDiscrepancies','internalDiscrepancies','providerCostUnknownRequests'];
+    const ledgerSums=['recordedWalletChargeMinor','recordedCalculatedCostAtoms','recordedCalculatedMarkupAtoms','recordedCompensationAtoms','recordedInputTokens','recordedOutputTokens','recordedCachedTokens','recordedImages','recordedVideoSeconds','recordedCharacters','recordedAudioSeconds','recordedRequestUnits'];
+    const ledgerUnknown=['verifiedProviderCostAtoms','verifiedProviderUsage','verifiedSearchOperations','providerErrorCount','averageProviderResponseMillis','cashRevenueMinor','netProfitMinor'];
+    const ledgerMetrics=x=>exactFields(x,[...ledgerCounts,...ledgerSums,'averageSettlementMillis',...ledgerUnknown])&&ledgerCounts.every(k=>aggNumber(x[k]))&&ledgerSums.every(k=>x[k]===null||aggNumber(x[k]))&&ledgerUnknown.every(k=>x[k]===null)&&(x.averageSettlementMillis===null||typeof x.averageSettlementMillis==='string'&&/^(0|[1-9][0-9]{0,18})(\.[0-9]{1,3})?$/.test(x.averageSettlementMillis))&&BigInt(x.requests)===['ledgerSettled','reviewRequired','cancelled','pending','reservedNotStarted','notStarted'].reduce((n,k)=>n+BigInt(x[k]),0n)&&['uniqueUsers','startedRequests','settledRequests','providerCostUnknownRequests'].every(k=>BigInt(x[k])<=BigInt(x.requests))&&['ledgerSettled','ledgerDiscrepancies','internalDiscrepancies'].every(k=>BigInt(x[k])<=BigInt(x.settledRequests))&&(x.ledgerSettled!=='0'||['recordedCalculatedCostAtoms','recordedCalculatedMarkupAtoms','recordedInputTokens','recordedOutputTokens','recordedCachedTokens','recordedImages','recordedVideoSeconds','recordedCharacters','recordedAudioSeconds','recordedRequestUnits','averageSettlementMillis'].every(k=>x[k]===null));
+    const legacyMediaFields=['kind','jobs','successful','failed','unknown','active','resultUnavailable','archived'];
+    const legacyResearchFields=['mode','jobs','ready','failed','cancelled','unknown','active','recordedCalls','successfulCalls','failedCalls','unknownCalls','pendingCalls'];
+    const legacyMediaRow=x=>exactFields(x,legacyMediaFields)&&['image','video','audio'].includes(x.kind)&&legacyMediaFields.slice(1).every(k=>aggNumber(x[k]))&&BigInt(x.jobs)===['successful','failed','unknown','active','resultUnavailable'].reduce((n,k)=>n+BigInt(x[k]),0n)&&BigInt(x.archived)<=BigInt(x.jobs);
+    const legacyResearchRow=x=>exactFields(x,legacyResearchFields)&&['web','deep'].includes(x.mode)&&legacyResearchFields.slice(1).every(k=>aggNumber(x[k]))&&BigInt(x.jobs)===['ready','failed','cancelled','unknown','active'].reduce((n,k)=>n+BigInt(x[k]),0n)&&BigInt(x.recordedCalls)===['successfulCalls','failedCalls','unknownCalls','pendingCalls'].reduce((n,k)=>n+BigInt(x[k]),0n);
+    function validLegacyJobs(x,filter){
+      const eligible=(filter.product===null||filter.product==='ai_studio')&&['provider','model','family','category'].every(k=>filter[k]===null);
+      if(!eligible)return x===null;
+      return exactFields(x,['cohort','notAdditiveToWallet','verifiedProviderCostAtoms','verifiedSearchOperations','media','research'])&&x.cohort==='job_created_at_half_open'&&x.notAdditiveToWallet===true&&x.verifiedProviderCostAtoms===null&&x.verifiedSearchOperations===null&&Array.isArray(x.media)&&x.media.length===3&&x.media.every(legacyMediaRow)&&new Set(x.media.map(y=>y.kind)).size===3&&Array.isArray(x.research)&&x.research.length===2&&x.research.every(legacyResearchRow)&&new Set(x.research.map(y=>y.mode)).size===2;
+    }
+    function checkLedgerAnalytics(x,filter){
+      if(!exactFields(x,['version','reviewEnabled','runtimeEnabled','verification','currency','cohort','registeredAccounts','total','groups','legacyJobs'])||x.version!==2||typeof x.reviewEnabled!=='boolean'||x.runtimeEnabled!==false||x.verification!=='ledger_only_provider_unverified'||x.currency!=='RUB'||x.cohort!=='request_created_at_half_open'||!Array.isArray(x.groups)||x.groups.length>500)return false;
+      if(!x.reviewEnabled)return x.total===null&&x.registeredAccounts===null&&x.groups.length===0&&x.legacyJobs===null;
+      if(!(x.registeredAccounts===null||aggNumber(x.registeredAccounts))||!ledgerMetrics(x.total)||!validLegacyJobs(x.legacyJobs,filter))return false;
+      const seen=new Set(),fields=['product','provider','model','family','category','serviceId','service','identityStatus','metrics'];
+      for(const g of x.groups){if(!exactFields(g,fields)||!['product','provider','model','family','service'].every(k=>g[k]!==null&&aggFilter(g[k]))||!aggCategory(g.category)||!uuid(g.serviceId)||!['exact_registry','ambiguous','unmapped'].includes(g.identityStatus)||g.identityStatus!=='exact_registry'&&(g.family!=='unknown'||g.category!=='unknown')||!ledgerMetrics(g.metrics)||g.metrics.requests==='0'||['product','provider','model','family','category'].some(k=>filter[k]!==null&&g[k]!==filter[k])||seen.has(g.serviceId))return false;seen.add(g.serviceId);}
+      const sum=k=>x.groups.reduce((n,g)=>n+BigInt(g.metrics[k]??'0'),0n);
+      if(ledgerCounts.filter(k=>k!=='uniqueUsers').some(k=>BigInt(x.total[k])!==sum(k))||BigInt(x.total.uniqueUsers)>sum('uniqueUsers'))return false;
+      for(const k of ledgerSums){const known=x.groups.some(g=>g.metrics[k]!==null);if(known?(x.total[k]===null||BigInt(x.total[k])!==sum(k)):x.total[k]!==null)return false;}
+      return true;
+    }
+    async function aiLedgerAnalyticsRead(input,actor){
+      if(!ledgerAllowed())return {state:'unavailable'};
+      if(!input||!supportTimestamp(input.from)||!supportTimestamp(input.until))return {state:'invalid'};
+      const from=Date.parse(input.from),until=Date.parse(input.until);
+      if(until<=from||until-from>93*86400000)return {state:'invalid'};
+      const f={};for(const k of ['product','provider','model','family','category']){const v=input[k]??null;if(!aggFilter(v)||k==='category'&&v!==null&&!aggCategory(v)||k==='family'&&v!==null&&!['openai','deepseek','gemini','grok','other','unknown'].includes(v))return {state:'invalid'};f[k]=v;}
+      const r=await scopedCall(true,['finance.reports_read','ai_catalog.read'],'ravdic_ai_admin_ledger_summary_v2',{p_from:input.from,p_until:input.until,p_product:f.product,p_provider:f.provider,p_model:f.model,p_family:f.family,p_category:f.category},actor,false);
+      if(r.state!=='ok')return r;return checkLedgerAnalytics(r.data,f)?{state:'ok',data:r.data}:{state:'unavailable'};
+    }
+
+
 
     let searchedUsers=new Map(),searchedActor=null,searchedMarker=-1;
     async function searchUsers(term,page,actor){
@@ -721,7 +757,7 @@
       if(!x||!fields.every(k=>typeof x[k]==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(x[k]))||!supportTimestamp(x.checked_at)||!supportTimestamp(x.db_started_at)||Date.parse(x.db_started_at)>Date.parse(x.checked_at)||BigInt(x.active_connections)>BigInt(x.client_connections)||BigInt(x.rls_tables)>BigInt(x.public_tables)||BigInt(x.db_bytes)<=0n)return {state:'unavailable'};
       return {state:'ok',data:Object.fromEntries([...fields,'checked_at','db_started_at'].map(k=>[k,x[k]]))};
     }
-    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,aiPriceEvidenceRead,prepareAiPriceEvidence,confirmAiPriceEvidence,aiPriceProofsRead,aiPriceProposalsRead,prepareAiPriceProposal,prepareAiPriceDecision,confirmAiPriceProposal,aiMediaModesRead,aiMediaServicesRead,prepareAiMediaMode,confirmAiMediaMode,aiAnalyticsRead,searchUsers,userDetail,overviewRead};
+    return {check:()=>check(cloud),invalidate,read,dialogueCall,diagnosticsRead,cmsRead,cmsChange,cmsMediaUpload,cmsMediaDownload,supportRead,supportUpdate,supportMessages,supportQualityRead,supportQualityRate,roleRead,prepareRoleAction,confirmRoleAction,productDetails,prepareProductAction,confirmProductAction,bonusTargets,bonusDetails,prepareBonus,confirmBonus,notificationOverview,financeSnapshot,financeRows,catalogRead,prepareCatalog,confirmCatalog,aiCatalogRead,prepareAiCatalog,confirmAiCatalog,aiPriceEvidenceRead,prepareAiPriceEvidence,confirmAiPriceEvidence,aiPriceProofsRead,aiPriceProposalsRead,prepareAiPriceProposal,prepareAiPriceDecision,confirmAiPriceProposal,aiMediaModesRead,aiMediaServicesRead,prepareAiMediaMode,confirmAiMediaMode,aiAnalyticsRead,aiLedgerAnalyticsRead,searchUsers,userDetail,overviewRead};
   }
   return Object.freeze({controller,check,cmsSites,cmsParams,cmsImage,mediaKey,supportOnly});
 });
