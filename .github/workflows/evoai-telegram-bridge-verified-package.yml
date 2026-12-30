@@ -1,0 +1,89 @@
+name: EvoAI Telegram bridge exact 070 verified package
+on:
+  push:
+    branches: ['work/evoai-cloud-071-telegram-bridge-verified-package-20261230']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '4d5a559ba1e2bf7f94d0de24396c6fb7f5807c04'
+          persist-credentials: false
+      - name: Build exact reviewed archive and verify only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '4d5a559ba1e2bf7f94d0de24396c6fb7f5807c04'
+          umask 022
+          stage="$RUNNER_TEMP/telegram-bridge-package-stage"
+          out="$RUNNER_TEMP/telegram-bridge-package-out"
+          mkdir -p "$stage/src" "$stage/deploy" "$out"
+          : > "$out/SOURCE_GIT_BLOBS.txt"
+          : > "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/package.json')" = 'b72909a3d41d03f59874eabced8d3964792c38c6'
+          printf '%s  %s\n' 'b72909a3d41d03f59874eabced8d3964792c38c6' 'services/evoai-gateway/package.json' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/package.json' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/package-lock.json')" = 'e17178795aae2bce55fa5e9437c256b5d4b54ff5'
+          printf '%s  %s\n' 'e17178795aae2bce55fa5e9437c256b5d4b54ff5' 'services/evoai-gateway/package-lock.json' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/package-lock.json' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/src/telegram-bot-service.mjs')" = '6bc3e6ff4163ebb2482c11aed7b7fd0eb5931b6e'
+          printf '%s  %s\n' '6bc3e6ff4163ebb2482c11aed7b7fd0eb5931b6e' 'services/evoai-gateway/src/telegram-bot-service.mjs' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/src/telegram-bot-service.mjs' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/src/telegram-bot-service-config.mjs')" = 'e745cb61f934f474aef6d911bee0586314b04f34'
+          printf '%s  %s\n' 'e745cb61f934f474aef6d911bee0586314b04f34' 'services/evoai-gateway/src/telegram-bot-service-config.mjs' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/src/telegram-bot-service-config.mjs' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/src/telegram_bot_ingress_runtime_candidate.mjs')" = 'a6491e4d07b411dc510c88ce7a1636d43f2010e2'
+          printf '%s  %s\n' 'a6491e4d07b411dc510c88ce7a1636d43f2010e2' 'services/evoai-gateway/src/telegram_bot_ingress_runtime_candidate.mjs' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/src/telegram_bot_ingress_runtime_candidate.mjs' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/src/telegram_bot_ingress_socket_candidate.mjs')" = '0cc7447840cb366a5b7958fa1d3b22c118216274'
+          printf '%s  %s\n' '0cc7447840cb366a5b7958fa1d3b22c118216274' 'services/evoai-gateway/src/telegram_bot_ingress_socket_candidate.mjs' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/src/telegram_bot_ingress_socket_candidate.mjs' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/src/telegram-bot-bootstrap-candidate.mjs')" = 'ce17af39139306e55d26c397d4dceecca0371ca4'
+          printf '%s  %s\n' 'ce17af39139306e55d26c397d4dceecca0371ca4' 'services/evoai-gateway/src/telegram-bot-bootstrap-candidate.mjs' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/src/telegram-bot-bootstrap-candidate.mjs' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/deploy/evoai-telegram-bridge@.service.review')" = 'e37cceab85d4bd8141feca3abe7cac6c8ce7bfbe'
+          printf '%s  %s\n' 'e37cceab85d4bd8141feca3abe7cac6c8ce7bfbe' 'services/evoai-gateway/deploy/evoai-telegram-bridge@.service.review' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/deploy/evoai-telegram-bridge@.service.review' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/deploy/install-telegram-bridge-disabled-review.py')" = 'aef846cf6b87c197490aae4097a1f00ec6ac71e6'
+          printf '%s  %s\n' 'aef846cf6b87c197490aae4097a1f00ec6ac71e6' 'services/evoai-gateway/deploy/install-telegram-bridge-disabled-review.py' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/deploy/install-telegram-bridge-disabled-review.py' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'services/evoai-gateway/deploy/bootstrap-telegram-bridge-credentials-review.sh')" = 'b8eba6c4824624e52f4fa2e264888167b9e88bd5'
+          printf '%s  %s\n' 'b8eba6c4824624e52f4fa2e264888167b9e88bd5' 'services/evoai-gateway/deploy/bootstrap-telegram-bridge-credentials-review.sh' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'services/evoai-gateway/deploy/bootstrap-telegram-bridge-credentials-review.sh' >> "$out/SOURCE_SHA256SUMS.txt"
+          test "$(git hash-object 'docs/evoai-cloud/telegram-bot-bootstrap-install-review.md')" = '5329ec6be93b7bb4c2fd2a940feede21da3c5ff6'
+          printf '%s  %s\n' '5329ec6be93b7bb4c2fd2a940feede21da3c5ff6' 'docs/evoai-cloud/telegram-bot-bootstrap-install-review.md' >> "$out/SOURCE_GIT_BLOBS.txt"
+          sha256sum 'docs/evoai-cloud/telegram-bot-bootstrap-install-review.md' >> "$out/SOURCE_SHA256SUMS.txt"
+          cp "services/evoai-gateway/package.json" "$stage/package.json"
+          cp "services/evoai-gateway/package-lock.json" "$stage/package-lock.json"
+          cp "services/evoai-gateway/src/telegram-bot-service.mjs" "$stage/src/telegram-bot-service.mjs"
+          cp "services/evoai-gateway/src/telegram-bot-service-config.mjs" "$stage/src/telegram-bot-service-config.mjs"
+          cp "services/evoai-gateway/src/telegram_bot_ingress_runtime_candidate.mjs" "$stage/src/telegram_bot_ingress_runtime_candidate.mjs"
+          cp "services/evoai-gateway/src/telegram_bot_ingress_socket_candidate.mjs" "$stage/src/telegram_bot_ingress_socket_candidate.mjs"
+          cp "services/evoai-gateway/src/telegram-bot-bootstrap-candidate.mjs" "$stage/src/telegram-bot-bootstrap-candidate.mjs"
+          cp "services/evoai-gateway/deploy/evoai-telegram-bridge@.service.review" "$stage/deploy/evoai-telegram-bridge@.service.review"
+          cp services/evoai-gateway/deploy/install-telegram-bridge-disabled-review.py "$out/"
+          cp services/evoai-gateway/deploy/bootstrap-telegram-bridge-credentials-review.sh "$out/"
+          cp docs/evoai-cloud/telegram-bot-bootstrap-install-review.md "$out/"
+          printf 'source_commit=%s\nsource_ci_run=%s\npackage_scope=%s\n' '4d5a559ba1e2bf7f94d0de24396c6fb7f5807c04' '52686438722' 'disabled-install-and-bootstrap-review-no-live' > "$out/SOURCE_INFO.txt"
+          npm ci --prefix "$stage" --ignore-scripts --no-audit --no-fund
+          if [ -d "$stage/node_modules/.bin" ]; then rm -rf "$stage/node_modules/.bin"; fi
+          cmp "$stage/package-lock.json" services/evoai-gateway/package-lock.json
+          test -z "$(find "$stage" -type l -print -quit)"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner --format=gnu -C "$stage" -cf - package.json package-lock.json src deploy node_modules | gzip -n > "$out/telegram-bridge-070-release.tar.gz"
+          sha="$(sha256sum "$out/telegram-bridge-070-release.tar.gz" | cut -d' ' -f1)"
+          python3 "$out/install-telegram-bridge-disabled-review.py" --verify-only "$out/telegram-bridge-070-release.tar.gz" "$sha"
+          (cd "$out"; sha256sum telegram-bridge-070-release.tar.gz install-telegram-bridge-disabled-review.py bootstrap-telegram-bridge-credentials-review.sh telegram-bot-bootstrap-install-review.md SOURCE_GIT_BLOBS.txt SOURCE_SHA256SUMS.txt SOURCE_INFO.txt > SHA256SUMS.txt; sha256sum -c SHA256SUMS.txt)
+          cat "$out/SOURCE_SHA256SUMS.txt"
+          cat "$out/SHA256SUMS.txt"
+          echo "VERIFIED_RELEASE_ARCHIVE_SHA256=$sha"
+          echo TELEGRAM_BRIDGE_EXACT_070_ARTIFACT=PASS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: evoai-telegram-bridge-070-review
+          path: ${{ runner.temp }}/telegram-bridge-package-out/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
