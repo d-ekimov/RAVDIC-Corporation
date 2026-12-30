@@ -214,6 +214,10 @@ try{
  const expiredUpdate=id();assert.deepEqual(await correct(evoSock,senderC,expiredUpdate,a4),no);assert.deepEqual(await pend(evoSock,senderC),empty);assert.deepEqual(await context(evoSock,senderC),empty);assert.equal((await confirm(ab,a4,senderC)).status,403);
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.bot_receipts WHERE bot_key=$1 AND update_id=$2',['evo',expiredUpdate]),0);
  await allow(a.id);await cancel(ab,a4);
+ // Actual attempt expiry (not just subject expiry) loses proof context.
+ const expiredAttempt=await issue(ab);assert.deepEqual(await start(evoSock,senderC,id(),expiredAttempt),ok);assert.deepEqual(await context(evoSock,senderC),has);
+ await admin.query("UPDATE "+ns+".attempts SET created_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE attempt=$1",[expiredAttempt.attempt]);
+ assert.deepEqual(await context(evoSock,senderC),empty);assert.deepEqual(await pend(evoSock,senderC),empty);assert.deepEqual(await correct(evoSock,senderC,id(),expiredAttempt),no);
  // The global gate remains independent and cannot leak a pending code through bridge response.
  const a5=await issue(ab);assert.deepEqual(await start(vexaSock,senderC,id(),a5),ok);
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");
