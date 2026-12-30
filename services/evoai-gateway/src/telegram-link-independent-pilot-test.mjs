@@ -86,15 +86,25 @@ try{
  assert.equal((await confirm(ab,o1,'111')).status,200);
  const o2=newAttempt();assert.equal((await offer(bb,o2)).status,200);assert.equal(await start(vexa,'vexa','111',32,o2),false);
  assert.equal(await direct('unlink',[ab],['text']),true);
+ // Old bot update IDs remain claimed even when a new attempt is issued.
+ const replay=newAttempt();assert.equal((await offer(ab,replay)).status,200);
+ assert.equal(await start(evo,'evo','111',30,replay),false);assert.equal(await start(evo,'evo','111',35,replay),true);
+ assert.equal(await code(evo,'evo','111',31,replay),false);assert.equal(await code(evo,'evo','111',36,replay),true);
+ assert.equal(await direct('cancel_link',[ab,replay.id],['text','uuid']),true);
  assert.equal(await start(vexa,'vexa','111',33,o2),true);
  await admin.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id=$1",[b.id]);
  assert.equal(await code(vexa,'vexa','111',34,o2),false);
  assert.equal(await pending(vexa,'vexa','111'),null);
  // Revocation and expiry of the independent Telegram gate do not change account login.
  const o3=newAttempt();assert.equal((await offer(ab,o3)).status,200);assert.equal(await start(evo,'evo','777',50,o3),true);assert.equal(await code(evo,'evo','777',51,o3),true);
- await allow(a.id,true,-1);assert.equal((await confirm(ab,o3,'777')).status,403);assert.equal((await direct('link_status',[ab,o3.id],['text','uuid'])).status,403);assert.equal(await pending(evo,'evo','777'),null);
+ const holder3=await admin.connect();try{
+  await holder3.query('BEGIN');await holder3.query('SELECT attempt FROM '+ns+'.attempts WHERE attempt=$1 FOR UPDATE',[o3.id]);
+  const pendingConfirm=confirm(ab,o3,'777');await waitLock(ns+'.confirm_link(');
+  await allow(a.id,true,-1);await holder3.query('COMMIT');assert.equal((await pendingConfirm).status,403);
+ }finally{await holder3.query('ROLLBACK');holder3.release();}
+ assert.equal((await direct('link_status',[ab,o3.id],['text','uuid'])).status,403);assert.equal(await pending(evo,'evo','777'),null);
  await allow(a.id);assert.equal((await confirm(ab,o3,'777')).status,200);
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");assert.equal((await offer(ab,newAttempt())).status,503);assert.equal(await pending(evo,'evo','777'),null);
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM "+ns+".links")).rows[0].n,1);
- console.log('ACTUAL_LOCAL_TELEGRAM_INDEPENDENT_PILOT=PASS;DEFAULT_OFF;SUBJECT_EXPIRY;POST_LOCK_DESKTOP;POST_LOCK_START;POST_LOCK_CODE;CROSS_BOT_DENIED;DURABLE_REPLAY;SAME_SESSION;UNIQUE_ID;REVOKED_DENIED');
+ console.log('ACTUAL_LOCAL_TELEGRAM_INDEPENDENT_PILOT=PASS;DEFAULT_OFF;SUBJECT_EXPIRY;POST_LOCK_DESKTOP;POST_LOCK_START;POST_LOCK_CODE;POST_LOCK_CONFIRM;CROSS_BOT_DENIED;DURABLE_REPLAY;SAME_SESSION;UNIQUE_ID;REVOKED_DENIED');
 }finally{for(const p of pools)await p.end();await admin.end();}

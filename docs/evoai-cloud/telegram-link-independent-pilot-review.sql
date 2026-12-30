@@ -102,7 +102,8 @@ DECLARE x record; a ravdic_evoai_telegram_private.attempts%ROWTYPE;BEGIN
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND OR NOT ravdic_evoai_telegram_private.subject_enabled(x.subject_id) THEN RETURN false;END IF;
  SELECT * INTO a FROM ravdic_evoai_telegram_private.attempts z WHERE z.attempt=p_attempt AND z.subject_id=x.subject_id AND z.app_session_id=x.session_id FOR UPDATE;
  IF NOT FOUND OR NOT ravdic_evoai_telegram_private.subject_enabled(x.subject_id) THEN RETURN false;END IF;
- UPDATE ravdic_evoai_telegram_private.attempts a SET state='cancelled',telegram_id=NULL WHERE a.attempt=p_attempt AND a.subject_id=x.subject_id AND a.app_session_id=x.session_id AND a.state IN('pending','ready','cancelled');
+ SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND OR x.session_id<>a.app_session_id OR NOT ravdic_evoai_telegram_private.subject_enabled(x.subject_id) THEN RETURN false;END IF;
+ UPDATE ravdic_evoai_telegram_private.attempts z SET state='cancelled',telegram_id=NULL WHERE z.attempt=p_attempt AND z.subject_id=x.subject_id AND z.app_session_id=x.session_id AND z.state IN('pending','ready','cancelled');
  RETURN FOUND;
 END $f$;
 CREATE FUNCTION ravdic_evoai_telegram_private.unlink(p_access text) RETURNS boolean
@@ -192,6 +193,23 @@ GRANT EXECUTE ON FUNCTION ravdic_evoai_telegram_private.evo_start(text,bigint,by
 GRANT EXECUTE ON FUNCTION ravdic_evoai_telegram_private.vexa_start(text,bigint,bytea),ravdic_evoai_telegram_private.vexa_pending(text),ravdic_evoai_telegram_private.vexa_code(text,bigint,uuid,bytea) TO ravdic_evoai_telegram_vexa;
 GRANT USAGE ON SCHEMA ravdic_evoai_telegram_private TO ravdic_evoai_gateway;
 GRANT EXECUTE ON FUNCTION ravdic_evoai_telegram_private.start_link(text,uuid,bytea,bytea,timestamptz),ravdic_evoai_telegram_private.link_status(text,uuid),ravdic_evoai_telegram_private.confirm_link(text,uuid,text),ravdic_evoai_telegram_private.cancel_link(text,uuid),ravdic_evoai_telegram_private.unlink(text) TO ravdic_evoai_gateway;
+DO $f$ DECLARE r text; t text; f record; BEGIN
+ IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ravdic_evoai_telegram_private' AND c.relkind='r')<>5
+ OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ravdic_evoai_telegram_private' AND c.relkind='r' AND NOT c.relrowsecurity)
+ OR (SELECT count(*) FROM ravdic_evoai_telegram_private.control WHERE singleton AND mode='disabled')<>1
+ OR EXISTS(SELECT 1 FROM ravdic_evoai_telegram_private.pilot_subjects UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.attempts UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.links UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.bot_receipts)
+ OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))
+ THEN RAISE EXCEPTION 'Telegram disabled-schema postcondition';END IF;
+ FOR r IN SELECT unnest(ARRAY['anon','authenticated','service_role','ravdic_evoai_gateway','ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa']) LOOP
+  IF has_schema_privilege(r,'ravdic_evoai_telegram_private','USAGE') IS DISTINCT FROM (r IN('ravdic_evoai_gateway','ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa')) THEN RAISE EXCEPTION 'Telegram schema privilege drift';END IF;
+  FOR t IN SELECT unnest(ARRAY['control','pilot_subjects','attempts','links','bot_receipts']) LOOP
+   IF has_table_privilege(r,'ravdic_evoai_telegram_private.'||t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN RAISE EXCEPTION 'Telegram direct table privilege drift'; END IF;
+  END LOOP;
+  FOR f IN SELECT p.oid,p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='ravdic_evoai_telegram_private' LOOP
+   IF has_function_privilege(r,f.oid,'EXECUTE') IS DISTINCT FROM ((r='ravdic_evoai_gateway' AND f.proname IN('start_link','link_status','confirm_link','cancel_link','unlink')) OR (r='ravdic_evoai_telegram_evo' AND f.proname IN('evo_start','evo_pending','evo_code')) OR (r='ravdic_evoai_telegram_vexa' AND f.proname IN('vexa_start','vexa_pending','vexa_code'))) THEN RAISE EXCEPTION 'Telegram function privilege drift'; END IF;
+  END LOOP;
+ END LOOP;
+END $f$;
 DO $f$ BEGIN
  IF ravdic_evoai_telegram_private.pilot_enabled() OR
  to_regprocedure('ravdic_evoai_telegram_private.bot_verified_fixture(bytea,bytea,text)') IS NOT NULL OR
