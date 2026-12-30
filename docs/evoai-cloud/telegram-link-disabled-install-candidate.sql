@@ -1,6 +1,6 @@
 -- Exact combined default-disabled installer candidate, NO deployment authority.
 -- Source: verified rollback-default 063 independent pilot + 064 begin mapping; one transaction.
--- No credentials, LOGIN membership, user records, live bot traffic, or production activation.
+-- No credentials, usable LOGIN membership, user records, live bot traffic, or production activation.
 -- Independent disabled Telegram link pilot; candidate only, rollback by default.
 -- No fixture proof functions, login credentials, or external traffic.
 BEGIN;
@@ -369,16 +369,29 @@ DO $f$ DECLARE r text; f record; BEGIN
   END LOOP;
  END LOOP;
 END $f$;
-DO $post$ DECLARE r text;t text;f record;BEGIN
- IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ravdic_evoai_telegram_private' AND c.relkind='r')<>6
- OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ravdic_evoai_telegram_private' AND c.relkind='r' AND NOT c.relrowsecurity)
- OR (SELECT count(*) FROM ravdic_evoai_telegram_private.control WHERE singleton AND mode='disabled')<>1
+DO $post$ DECLARE r text;t text;f record;members integer;creator_admin integer;unsafe integer;BEGIN
+ IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ravdic_evoai_telegram_private' AND c.relkind='r')<>6 OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ravdic_evoai_telegram_private' AND c.relkind='r' AND NOT c.relrowsecurity) THEN RAISE EXCEPTION 'Telegram disabled-install table or RLS drift';END IF;
+ IF (SELECT count(*) FROM ravdic_evoai_telegram_private.control WHERE singleton AND mode='disabled')<>1
  OR EXISTS(SELECT 1 FROM ravdic_evoai_telegram_private.pilot_subjects UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.attempts UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.links UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.bot_receipts UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.begin_requests)
  OR ravdic_evoai_telegram_private.pilot_enabled()
  OR to_regprocedure('ravdic_evoai_telegram_private.bot_verified_fixture(bytea,bytea,text)') IS NOT NULL OR to_regprocedure('ravdic_evoai_telegram_private.bot_attempt_fixture(bytea)') IS NOT NULL
- OR (SELECT count(*) FROM pg_roles WHERE rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)<>2
- OR EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid JOIN pg_roles g ON g.oid=m.member WHERE p.rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') OR g.rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa'))
- THEN RAISE EXCEPTION 'Telegram disabled-install state or role drift';END IF;
+ THEN RAISE EXCEPTION 'Telegram disabled-install data state or fixture drift';END IF;
+ IF (SELECT count(*) FROM pg_roles WHERE rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)<>2 THEN RAISE EXCEPTION 'Telegram disabled-install role attribute drift';END IF;
+ -- PostgreSQL 16+ grants a newly created role to a non-superuser CREATEROLE creator
+ -- with ADMIN only (SET and INHERIT false). This is administration bookkeeping, not a
+ -- usable bot role grant. No actual login member is created by this candidate.
+ SELECT count(*)::int,count(*) FILTER(WHERE p.rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') AND g.rolname=current_user AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option AND (gr.rolsuper OR gr.rolname=current_user))::int
+ INTO members,creator_admin
+ FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid JOIN pg_roles g ON g.oid=m.member JOIN pg_roles gr ON gr.oid=m.grantor
+ WHERE p.rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') OR g.rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa');
+ unsafe:=members-creator_admin;
+ RAISE NOTICE 'Telegram role membership metadata: total %, creator-admin-only %, unsafe %',members,creator_admin,unsafe;
+ FOR f IN SELECT p.rolname AS bot_role,g.rolname AS member_role,gr.rolname AS grantor_role,m.admin_option,m.inherit_option,m.set_option
+ FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid JOIN pg_roles g ON g.oid=m.member JOIN pg_roles gr ON gr.oid=m.grantor
+ WHERE p.rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') OR g.rolname IN('ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa') LOOP
+  RAISE NOTICE 'Telegram role membership % -> % by %, ADMIN %, INHERIT %, SET %',f.bot_role,f.member_role,f.grantor_role,f.admin_option,f.inherit_option,f.set_option;
+ END LOOP;
+ IF unsafe<>0 OR creator_admin>2 THEN RAISE EXCEPTION 'Telegram disabled-install unexpected role membership';END IF;
  FOR r IN SELECT unnest(ARRAY['anon','authenticated','service_role','ravdic_evoai_gateway','ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa']) LOOP
   IF has_schema_privilege(r,'ravdic_evoai_telegram_private','USAGE') IS DISTINCT FROM (r IN('ravdic_evoai_gateway','ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa')) THEN RAISE EXCEPTION 'Telegram schema privilege drift';END IF;
   FOR t IN SELECT unnest(ARRAY['control','pilot_subjects','attempts','links','bot_receipts','begin_requests']) LOOP
