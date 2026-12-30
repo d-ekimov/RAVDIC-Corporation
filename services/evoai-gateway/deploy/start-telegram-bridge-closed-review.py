@@ -250,7 +250,13 @@ def stop_meta(p):
     try:
         p.stdin.close();p.wait(timeout=5)
     except Exception:
-        p.kill();p.wait(timeout=5)
+        try:p.kill();p.wait(timeout=5)
+        except Exception:pass
+def prompt_password():
+    fd=os.open('/dev/tty',os.O_RDWR|os.O_NOCTTY);os.close(fd)
+    return getpass.getpass('Enter RAVDIC Cloud DATABASE administrator password (hidden): ')
+def launch_meta():
+    return subprocess.Popen(['/usr/bin/node',str(helper()),'--verify-main-closed-metadata'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin'},close_fds=True)
 def start_closed(src,digest):
     installed();source_credentials();ids=service_identities();poller_before=poller_groups(ids)
     rootpath(SYSTEMD_RUNTIME,'dir');rootpath(APPROVAL.parent,'dir')
@@ -264,10 +270,9 @@ def start_closed(src,digest):
     try:
         mkdir_new(APPROVAL,0o700);record(state,APPROVAL,'dir',0o700)
         data=copy_helper(src,digest);record(state,helper(),'file',0o400,data);persist(state)
-        fd=os.open('/dev/tty',os.O_RDWR|os.O_NOCTTY);os.close(fd)
-        password=getpass.getpass('Enter RAVDIC Cloud DATABASE administrator password (hidden): ')
+        password=prompt_password()
         if not password or len(password.encode())>4096 or any(x in password for x in ('\n','\r','\0')):stop()
-        p=subprocess.Popen(['/usr/bin/node',str(helper()),'--verify-main-closed-metadata'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin'},close_fds=True)
+        p=launch_meta()
         p.stdin.write(password.encode()+b'\n');p.stdin.flush();password=''
         await_line(p,b'BRIDGE_CLOSED_METADATA_LOCK_READY',15)
         for b in BOTS:
