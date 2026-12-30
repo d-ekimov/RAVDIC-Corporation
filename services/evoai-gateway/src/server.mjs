@@ -44,11 +44,13 @@ export function loadGatewayConfig(env=process.env){
  return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey,dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,bffEnabled,syncEnabled,syncKey,accessTtlMs,refreshTtlMs};
 }
 const digest=v=>createHash('sha256').update(v).digest();
-export function makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime}={}){
+export function makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime,eventFixtureRuntime}={}){
  let browser,account,assets,bffBoundary,syncInFlight=0;
  if(config.enabled){if(!runtime||typeof verifyBrowserBearer!=='function')throw Error('Gateway dependencies required');
   if(config.syncEnabled&&!syncRuntime)throw Error('Sync pilot dependencies required');
-  const backend=config.syncEnabled?{...runtime.backend,syncGetConsent:syncRuntime.getConsent,syncSetConsent:syncRuntime.setConsent,syncPush:syncRuntime.push,syncPull:syncRuntime.pull}:runtime.backend;
+  // Fixture-only event injection is intentionally unavailable through production environment configuration.
+  if(config.eventFixtureEnabled&&!eventFixtureRuntime)throw Error('Explicit event fixture dependencies required');
+  const backend={...runtime.backend,...(config.syncEnabled?{syncGetConsent:syncRuntime.getConsent,syncSetConsent:syncRuntime.setConsent,syncPush:syncRuntime.push,syncPull:syncRuntime.pull}:{}),...(config.eventFixtureEnabled?{eventsGetConsent:eventFixtureRuntime.getConsent,eventsSetConsent:eventFixtureRuntime.setConsent,eventsPull:eventFixtureRuntime.pull,eventsAck:eventFixtureRuntime.ack}:{})};
   account=createAccountBoundary({enabled:true,backend,projectionValidators:config.syncEnabled?{sync:body=>{try{const first=body.items[0];validateBatch(body.items,{userId:first.userId,deviceId:first.deviceId},batchKey(body.items));return true;}catch{return false;}}}:{}});
   // Rate checks happen at the single trusted listener before either boundary. No raw IP retained.
   browser=createBrowserConsentBoundary({enabled:true,origin:config.origin,loginPath:config.loginPath,enabledMethods:config.methods,runtime,verifyBrowserBearer,rateLimit:async()=>true});
@@ -71,9 +73,9 @@ export function makeService(config,{runtime,verifyBrowserBearer,providerBff,sync
    if(typeof supplied!=='string'||supplied.length>1024||!timingSafeEqual(digest(supplied),digest(config.proxyToken))||typeof ip!=='string'||!isIP(ip))return reply(res,403);
    const u=new URL(req.url,config.origin);if(u.origin!==config.origin)return reply(res,400);
    const syncRequest=u.pathname.startsWith('/v1/sync/');
-   const group=syncRequest?'sync':(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/evoai/login')||u.pathname.startsWith('/evoai/auth/')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
+   const group=u.pathname.startsWith('/v1/events/')?'events':syncRequest?'sync':(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/evoai/login')||u.pathname.startsWith('/evoai/auth/')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
    const bucket=createHmac('sha256',config.rateKey).update(group+'|'+ip.toLowerCase()).digest();
-   if(!await runtime.takeRate(bucket,group==='auth'?30:group==='sync'?30:180,60))return reply(res,429);
+   if(!await runtime.takeRate(bucket,group==='auth'?30:group==='sync'?30:group==='events'?12:180,60))return reply(res,429);
    const headers=new Headers();for(const [k,v] of Object.entries(req.headers)){if(k==='x-ravdic-proxy-token'||k==='x-ravdic-client-ip'||v===undefined)continue;for(const x of Array.isArray(v)?v:[v])headers.append(k,x);}
    const init={method:req.method,headers};if(!['GET','HEAD'].includes(req.method)){init.body=Readable.toWeb(req);init.duplex='half';}
    if(config.bffEnabled&&u.pathname==='/evoai/consent'&&req.method==='POST')return reply(res,503);

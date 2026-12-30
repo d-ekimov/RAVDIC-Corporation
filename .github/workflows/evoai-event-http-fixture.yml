@@ -1,0 +1,77 @@
+name: EvoAI actual HTTP event fixture delivery
+on:
+  push:
+    branches: ['work/evoai-cloud-054-event-http-fixture-20261230']
+permissions:
+  contents: read
+jobs:
+  oauth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-native"
+          cd "$RUNNER_TEMP/ravdic-local-native"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-native-init.log" 2>&1
+          if [ ! -f supabase/config.toml ]; then npx --yes supabase@3.8.0 config convert --to toml >/dev/null; fi
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path('supabase/config.toml');s=p.read_text()
+          section='[auth.oauth_server]\nenabled = true\nauthorization_url_path = "/oauth/consent"\nallow_dynamic_registration = false\n\n'
+          pattern=r'(?ms)^\[auth\.oauth_server\]\s*\n.*?(?=^\[|\Z)'
+          if re.search(pattern,s): s=re.sub(pattern,lambda _:section,s,count=1)
+          else: s+='\n'+section
+          totp='[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true\n\n'
+          pat=r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)'
+          if re.search(pat,s): s=re.sub(pat,lambda _:totp,s,count=1)
+          else: s+='\n'+totp
+          s=re.sub(r'(?m)^additional_redirect_urls\s*=.*$','additional_redirect_urls = ["http://127.0.0.1:3000/evoai/auth/callback"]',s,count=1)
+          p.write_text(s)
+          PY
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-native-start.log" 2>&1 || { tail -30 "$RUNNER_TEMP/ravdic-native-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-native.env"
+      - name: Check dedicated first-party Auth session, desktop exchange, device and MFA
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-native.env"
+          set +a
+          dir=docs/evoai-cloud
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/desktop-real-product-fixture.sql"
+          psql "$DB_URL" -At -c "SELECT md5(pg_get_functiondef('public.ravdic_user_has_product_access(uuid,text)'::regprocedure));" > /tmp/desktop-real-hash
+          psql "$DB_URL" -At -c "SELECT md5(pg_get_functiondef('public.ravdic_profile_before_update()'::regprocedure));" > /tmp/desktop-real-profile-hash
+          node - <<'JS'
+          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/desktop-first-party-review.sql','utf8'),h=fs.readFileSync('/tmp/desktop-real-hash','utf8').trim(),prod='937766a624d23d70f710ca8b7bcd9842';if(!/^[a-f0-9]{32}$/.test(h)||s.split(prod).length!==2||!s.endsWith('ROLLBACK;\n'))throw Error('fixture guard');const ph=fs.readFileSync('/tmp/desktop-real-profile-hash','utf8').trim(),pp='2960c5889e80084aff75d8b99b4a70d2';if(!/^[a-f0-9]{32}$/.test(ph)||s.split(pp).length!==2)throw Error('profile fixture guard');const d=s.replace(prod,h).replace(pp,ph);fs.writeFileSync('/tmp/desktop-real-rollback.sql',d);fs.writeFileSync('/tmp/desktop-real-install.sql',d.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/desktop-real-rollback.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/desktop-real-install.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/desktop-gateway-role-review.sql"
+          node - <<'JS'
+          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/desktop-gateway-role-review.sql','utf8');if(s.match(/^ROLLBACK;/gm).length!==1||!s.endsWith('ROLLBACK;\n'))throw Error('fixture guard');fs.writeFileSync('/tmp/desktop-gateway-role-local.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/desktop-gateway-role-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/gateway-upstream-role-review.sql"
+          node - <<'JS'
+          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/gateway-upstream-role-review.sql','utf8');if(s.match(/^ROLLBACK;/gm).length!==1||!s.endsWith('ROLLBACK;\n'))throw Error('fixture guard');fs.writeFileSync('/tmp/gateway-upstream-role-local.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/gateway-upstream-role-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/provider-bff-review.sql"
+          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/provider-bff-review.sql" > /tmp/provider-bff-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/provider-bff-local.sql
+          for f in gateway-rate-review events-http-review; do
+            psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/$f.sql"
+            awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/$f.sql" > "/tmp/$f.sql"
+            psql "$DB_URL" -v ON_ERROR_STOP=1 -f "/tmp/$f.sql"
+          done
+          npm ci --prefix services/evoai-gateway --ignore-scripts --no-audit --no-fund
+          node services/evoai-gateway/src/event-http-fixture-test.mjs
+      - if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-native" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-native.env"
