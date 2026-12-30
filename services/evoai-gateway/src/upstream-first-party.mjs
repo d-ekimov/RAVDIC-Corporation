@@ -1,6 +1,7 @@
 // Server-only first-party Auth transport. Never serialize returned credentials to a browser or desktop.
 // This module is deliberately not registered in the production listener.
 import {randomBytes,createHash} from 'node:crypto';
+import {passwordGrantBody} from './password-input.mjs';
 import {createBrowserBearerVerifier} from './gateway-pg-runtime.mjs';
 const verifierRe=/^[A-Za-z0-9_-]{43}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -35,6 +36,9 @@ export function createUpstreamFirstParty({authBase,publicKey,callbackUrl,localFi
   if(typeof code!=='string'||!uuid.test(code)||typeof verifier!=='string'||!verifierRe.test(verifier))return null;
   return verified(await call('/token?grant_type=pkce',{auth_code:code,code_verifier:verifier}));
  }
+ async function password(credentials){
+  try{return verified(await call('/token?grant_type=password',passwordGrantBody(credentials)));}catch{return null;}
+ }
  async function challengeMfa(session,factor){
   if(!session?.proof||!token(session.access)||!uuid.test(factor??'')||!same(session.proof,await verify(session.access)))return null;
   const data=await call('/factors/'+factor+'/challenge',{},session.access);return uuid.test(data?.id??'')?data.id:null;
@@ -59,5 +63,5 @@ export function createUpstreamFirstParty({authBase,publicKey,callbackUrl,localFi
    return {proof,accountHint:email,requiresMfa:proof.aal!=='aal2'&&verified.length>0,unsupportedMfa:proof.aal!=='aal2'&&verified.length>0&&factors.length===0,factors};
   }catch{return null;}
  }
- return Object.freeze({newFlow,exchange,challengeMfa,verifyMfa,refresh,verify,info});
+ return Object.freeze({newFlow,exchange,password,challengeMfa,verifyMfa,refresh,verify,info});
 }

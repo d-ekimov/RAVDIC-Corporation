@@ -72,5 +72,30 @@ try{
  // Abandoned provider exchange is removed, never re-opened.
  const d=await runtime.beginBrowser({redirectUri:uri,state:gen(),challenge:createHash('sha256').update(gen()).digest('base64url'),method:'site'});assert.ok(await bff.start(d));
  await admin.query("UPDATE "+ns+".provider_pending SET stage='exchanging',lease_hash=sha256(convert_to('fixture','UTF8')),lease_until=statement_timestamp()-interval '1 second' WHERE nonce_hash=sha256(convert_to($1,'UTF8'))",[d.nonce]);assert.equal(await bff.reap(),1);assert.ok(await bff.status(d)===null);
+
+ // Actual local Auth password path; captcha marker is deliberately fixture-only,
+ // actual production Supabase enforces Turnstile and receives the browser token.
+ const passwordHandler=createBffBrowserBoundary({enabled:true,origin,authBase:auth,bff,localFixture:true,passwordEnabled:true});
+ async function fresh(){const verifier=gen(),st=gen(),f=await runtime.beginBrowser({redirectUri:uri,state:st,challenge:createHash('sha256').update(verifier).digest('base64url'),method:'site'});assert.ok(f);return {...f,verifier,st};}
+ async function pc(f,path,method='GET',data=null,options={}){const headers={cookie:'__Host-ravdic-flow='+f.nonce+'; __Host-ravdic-csrf='+f.csrf,...(method==='POST'?{origin:options.origin??origin,'content-type':'application/json'}:{})};const response=await (options.disabled?handler:passwordHandler)(new Request(origin+path,{method,headers,...(data===null?{}:{body:JSON.stringify(data)})}));const raw=await response.text();assert.ok(!raw.includes(password));assert.ok(!raw.includes('access_token'));assert.ok(!raw.includes('refresh_token'));return {status:response.status,data:raw?JSON.parse(raw).data:null};}
+ const invalid=await fresh(),credentials=f=>({csrf:f.csrf,email,password,captchaToken:'LOCAL-FIXTURE-ONLY'});
+ assert.equal((await pc(invalid,'/evoai/auth/password','POST',credentials(invalid),{disabled:true})).status,404);
+ assert.equal((await pc(invalid,'/evoai/auth/password','POST',{...credentials(invalid),captchaToken:''})).status,400);
+ assert.equal((await pc(invalid,'/evoai/auth/password','POST',{...credentials(invalid),csrf:gen()})).status,403);
+ assert.equal((await pc(invalid,'/evoai/auth/password','POST',credentials(invalid),{origin:'https://outside.invalid'})).status,403);
+ assert.equal((await pc(invalid,'/evoai/auth/password','POST',{...credentials(invalid),password:'Wrong-'+gen()})).status,403);
+ assert.equal((await pc(invalid,'/evoai/auth/status')).status,403);
+ const pf=await fresh(),attempts=await Promise.all([pc(pf,'/evoai/auth/password','POST',credentials(pf)),pc(pf,'/evoai/auth/password','POST',credentials(pf))]);
+ assert.deepEqual(attempts.map(x=>x.status).sort(),[200,403]);
+ assert.equal((await pc(pf,'/evoai/auth/status')).data.state,'mfa');
+ assert.equal((await pc(pf,'/evoai/auth/mfa/challenge','POST',{csrf:pf.csrf,factorId:enroll.id})).status,200);
+ await sleep(31000);
+ assert.equal((await pc(pf,'/evoai/auth/mfa/verify','POST',{csrf:pf.csrf,code:totp(enroll.totp.secret)})).status,200);
+ const pa=await pc(pf,'/evoai/auth/consent','POST',{csrf:pf.csrf,decision:'approve'});assert.equal(pa.status,200);const pr=new URL(pa.data.redirectUri);assert.equal(pr.searchParams.get('state'),pf.st);
+ const px=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:pr.searchParams.get('code'),verifier:pf.verifier,redirectUri:uri},idempotencyKey:gen()});assert.equal(px.status,200);assert.equal(px.data.userId,user.id);
+ const outsiderEmail='outside-'+gen()+'@example.test',outsiderPassword='Outside-'+gen();await post('/admin/users',{email:outsiderEmail,password:outsiderPassword,email_confirm:true},service);
+ const of=await fresh();assert.equal((await pc(of,'/evoai/auth/password','POST',{csrf:of.csrf,email:outsiderEmail,password:outsiderPassword,captchaToken:'LOCAL-FIXTURE-ONLY'})).status,200);
+ assert.equal((await pc(of,'/evoai/auth/consent','POST',{csrf:of.csrf,decision:'approve'})).status,403);
+ console.log('ACTUAL_LOCAL_PASSWORD_BFF=PASS;CAPTCHA_INPUT_REQUIRED;CSRF;ONE_USE;MFA_AAL2;PKCE;OUTSIDER_DENIED');
  console.log('ACTUAL_BROWSER_BFF_HTTP_PKCE_MAILPIT=PASS;ONE_USE;MFA_AAL2;OPAQUE_CONSENT;RENEWAL;ABANDONED_FLOW_WIPED');
 }finally{if(gateway)await gateway.end();await admin.end();}

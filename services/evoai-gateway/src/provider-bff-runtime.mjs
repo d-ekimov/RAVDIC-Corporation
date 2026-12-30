@@ -27,6 +27,11 @@ export function createProviderBff({pool,authorityKey,activeKeyVersion,keyring,tr
   catch{await query('abort',[...a,lease]);return null;}
  }
  async function callback(c,code){if(typeof code!=='string'||!uuid.test(code))return null;return transition(c,'prepared','exchanging','authenticated',async x=>{const session=await transport.exchange(code,x.verifier);return session&&validProof(session.proof)?{session}:null;});}
+ async function password(c,credentials){
+  if(!enabled||typeof transport.password!=='function')return null;
+  try{const ok=await query('start',[...args(c),activeKeyVersion,seal(c,'prepared',{kind:'password'})]);if(ok!==true)return null;
+  return transition(c,'prepared','exchanging','authenticated',async x=>{if(x.kind!=='password')return null;const session=await transport.password(credentials);return session&&validProof(session.proof)?{session}:null;});}catch{return null;}
+ }
  async function status(c){if(!enabled)return null;try{const r=await query('inspect',args(c));if(!r)return null;if(!['authenticated','challenged'].includes(r.stage))return{state:r.stage==='prepared'?'waiting':'busy'};const x=open(c,r),info=await transport.info(x.session);if(!info)return null;
   // Only masked account hint and permitted factor IDs leave server; never provider tokens or proof internals.
   return {state:info.unsupportedMfa?'unsupported':r.stage==='challenged'?'challenge':info.requiresMfa?'mfa':'ready',accountHint:info.accountHint,factors:info.requiresMfa?info.factors:[]};
@@ -42,5 +47,5 @@ export function createProviderBff({pool,authorityKey,activeKeyVersion,keyring,tr
   }catch{await query('abort',[...a,lease]);return null;}
  }
  async function deny(c){try{return await query('abort',[...args(c),null])===true;}catch{return false;}}
- return Object.freeze({start,callback,status,challenge,mfa,approve,deny,reap:async(limit=100)=>query('reap',[limit])});
+ return Object.freeze({start,callback,password,status,challenge,mfa,approve,deny,reap:async(limit=100)=>query('reap',[limit])});
 }
