@@ -1,7 +1,7 @@
-name: EvoAI Telegram ingress roles isolated acceptance
+name: EvoAI independent synchronization pilot isolated acceptance
 on:
   push:
-    branches: ['work/evoai-cloud-061-telegram-ingress-roles-20261230']
+    branches: ['work/evoai-cloud-062-sync-independent-pilot-20261230']
 permissions:
   contents: read
 jobs:

@@ -4,6 +4,12 @@ CREATE SCHEMA ravdic_evoai_sync_v1;
 REVOKE ALL ON SCHEMA ravdic_evoai_sync_v1 FROM PUBLIC,anon,authenticated,service_role;
 CREATE TABLE ravdic_evoai_sync_v1.control(singleton boolean PRIMARY KEY CHECK(singleton),mode text NOT NULL CHECK(mode IN('disabled','pilot')));
 INSERT INTO ravdic_evoai_sync_v1.control VALUES(true,'disabled');
+-- Independent, expiring sync eligibility. An account pilot alone cannot grant sync.
+CREATE TABLE ravdic_evoai_sync_v1.pilot_subjects(
+ subject_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+ enabled boolean NOT NULL DEFAULT false,allowed_until timestamptz NOT NULL
+);
+
 CREATE TABLE ravdic_evoai_sync_v1.consent_config(
  subject_id uuid NOT NULL,device_id text NOT NULL,revision uuid NOT NULL DEFAULT gen_random_uuid(),
  last_idem text,last_request bytea,PRIMARY KEY(subject_id,device_id),
@@ -27,10 +33,14 @@ CREATE TABLE ravdic_evoai_sync_v1.receipts(
  subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,event_id text NOT NULL,fingerprint bytea NOT NULL,digest text NOT NULL,revision bigint NOT NULL,
  PRIMARY KEY(subject_id,event_id)
 );
-DO $f$ DECLARE n text;BEGIN FOR n IN SELECT unnest(ARRAY['control','consent_config','consent','counter','records','receipts']) LOOP EXECUTE format('ALTER TABLE ravdic_evoai_sync_v1.%I ENABLE ROW LEVEL SECURITY',n);END LOOP;END $f$;
+DO $f$ DECLARE n text;BEGIN FOR n IN SELECT unnest(ARRAY['control','pilot_subjects','consent_config','consent','counter','records','receipts']) LOOP EXECUTE format('ALTER TABLE ravdic_evoai_sync_v1.%I ENABLE ROW LEVEL SECURITY',n);END LOOP;END $f$;
 REVOKE ALL ON ALL TABLES IN SCHEMA ravdic_evoai_sync_v1 FROM PUBLIC,anon,authenticated,service_role;
 CREATE FUNCTION ravdic_evoai_sync_v1.enabled() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  SELECT EXISTS(SELECT 1 FROM ravdic_evoai_sync_v1.control WHERE singleton AND mode='pilot');
+$f$;
+CREATE FUNCTION ravdic_evoai_sync_v1.subject_enabled(p_subject uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT EXISTS(SELECT 1 FROM ravdic_evoai_sync_v1.pilot_subjects s WHERE s.subject_id=p_subject AND s.enabled AND s.allowed_until>statement_timestamp());
 $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.config_json(p_subject uuid,p_device text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
@@ -41,12 +51,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
 $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.identity(p_access text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
- SELECT jsonb_build_object('userId',x.subject_id,'deviceId',x.device_id) FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access) x WHERE ravdic_evoai_sync_v1.enabled();
+ SELECT jsonb_build_object('userId',x.subject_id,'deviceId',x.device_id) FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access) x WHERE ravdic_evoai_sync_v1.enabled() AND ravdic_evoai_sync_v1.subject_enabled(x.subject_id);
 $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.get_consent(p_access text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE x record;BEGIN
  IF NOT ravdic_evoai_sync_v1.enabled() THEN RETURN jsonb_build_object('status',503);END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
+ IF NOT ravdic_evoai_sync_v1.subject_enabled(x.subject_id) THEN RETURN jsonb_build_object('status',403);END IF;
  RETURN jsonb_build_object('status',200,'data',ravdic_evoai_sync_v1.config_json(x.subject_id,x.device_id));
 END $f$;
 CREATE FUNCTION ravdic_evoai_sync_v1.set_consent(p_access text,p_expected uuid,p_categories text[],p_shared text[],p_key text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
@@ -55,8 +66,10 @@ BEGIN
  IF p_categories IS NULL OR cardinality(p_categories)>12 OR EXISTS(SELECT 1 FROM unnest(p_categories) z WHERE z IS NULL OR z NOT IN('profile','settings','conversations','history','memory','knowledge','emotion','goals','reminders','experience','room','personality')) OR cardinality(p_categories)<>(SELECT count(DISTINCT z) FROM unnest(p_categories) z) OR p_shared IS NULL OR cardinality(p_shared)>2 OR cardinality(p_shared)<>(SELECT count(DISTINCT z) FROM unnest(p_shared) z) OR EXISTS(SELECT 1 FROM unnest(p_shared) z WHERE z IS NULL OR z NOT IN('memory','knowledge') OR NOT(z=ANY(p_categories))) OR coalesce(p_key,'')!~'^[A-Za-z0-9][A-Za-z0-9_-]{15,95}$' THEN RETURN jsonb_build_object('status',400);END IF;
  IF NOT ravdic_evoai_sync_v1.enabled() THEN RETURN jsonb_build_object('status',503);END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
+ IF NOT ravdic_evoai_sync_v1.subject_enabled(x.subject_id) THEN RETURN jsonb_build_object('status',403);END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
+ IF NOT ravdic_evoai_sync_v1.subject_enabled(x.subject_id) THEN RETURN jsonb_build_object('status',403);END IF;
  fp:=sha256(convert_to(jsonb_build_array(p_expected,p_categories,p_shared)::text,'UTF8'));
  SELECT * INTO cfg FROM ravdic_evoai_sync_v1.consent_config c WHERE c.subject_id=x.subject_id AND c.device_id=x.device_id;
  IF FOUND THEN
@@ -152,8 +165,10 @@ BEGIN
  IF jsonb_array_length(p_items) NOT BETWEEN 1 AND 25 OR coalesce(p_key,'')!~'^[a-f0-9]{64}$' THEN RETURN jsonb_build_object('status',400);END IF;
  IF NOT ravdic_evoai_sync_v1.enabled() THEN RETURN jsonb_build_object('status',503);END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
+ IF NOT ravdic_evoai_sync_v1.subject_enabled(x.subject_id) THEN RETURN jsonb_build_object('status',403);END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
+ IF NOT ravdic_evoai_sync_v1.subject_enabled(x.subject_id) THEN RETURN jsonb_build_object('status',403);END IF;
  BEGIN
  SELECT encode(sha256(convert_to('['||string_agg(to_jsonb(e.value->>'eventId')::text,',' ORDER BY e.ordinality)||']','UTF8')),'hex') INTO expected_key FROM jsonb_array_elements(p_items) WITH ORDINALITY e;
  IF expected_key IS DISTINCT FROM p_key OR (SELECT count(DISTINCT value->>'eventId') FROM jsonb_array_elements(p_items))<>jsonb_array_length(p_items) THEN RAISE EXCEPTION 'batch' USING ERRCODE='22023';END IF;
@@ -199,8 +214,10 @@ BEGIN
  IF p_categories IS NULL OR cardinality(p_categories) NOT BETWEEN 1 AND 12 OR EXISTS(SELECT 1 FROM unnest(p_categories) z WHERE z IS NULL OR z NOT IN('profile','settings','conversations','history','memory','knowledge','emotion','goals','reminders','experience','room','personality')) OR cardinality(p_categories)<>(SELECT count(DISTINCT z) FROM unnest(p_categories) z) OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50 OR p_position IS NULL OR p_position NOT BETWEEN 0 AND 9007199254740991 OR (p_scope IS NULL AND p_position<>0) THEN RETURN jsonb_build_object('status',400);END IF;
  IF NOT ravdic_evoai_sync_v1.enabled() THEN RETURN jsonb_build_object('status',503);END IF;
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
+ IF NOT ravdic_evoai_sync_v1.subject_enabled(x.subject_id) THEN RETURN jsonb_build_object('status',403);END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(x.subject_id::text,0));
  SELECT * INTO x FROM ravdic_desktop_grant_private.authenticate_registered_access(p_access);IF NOT FOUND THEN RETURN jsonb_build_object('status',401);END IF;
+ IF NOT ravdic_evoai_sync_v1.subject_enabled(x.subject_id) THEN RETURN jsonb_build_object('status',403);END IF;
  SELECT coalesce(array_agg(c.epoch ORDER BY c.category),'{}') INTO epochs FROM ravdic_evoai_sync_v1.consent c WHERE c.subject_id=x.subject_id AND c.device_id=x.device_id AND c.category=ANY(p_categories);
  IF cardinality(epochs)<>cardinality(p_categories) THEN RETURN jsonb_build_object('status',403);END IF;
  scope:=encode(sha256(convert_to(jsonb_build_array('evoai',x.subject_id,x.device_id,p_categories,epochs)::text,'UTF8')),'hex');

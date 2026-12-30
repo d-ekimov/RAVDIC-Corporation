@@ -14,7 +14,7 @@ const auth=api.origin+'/auth/v1',verify=createBrowserBearerVerifier({authBase:au
 const admin=new pg.Pool({connectionString:db.toString(),max:3});let gateway,server,disabledServer;
 const gen=()=>randomBytes(32).toString('base64url'),authorityKey=randomUUID(),ns='ravdic_evoai_sync_v1';
 async function post(path,body,key=anon){const r=await fetch(auth+path,{method:'POST',headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error'});assert.ok(r.ok,'local Auth status='+r.status);return r.json();}
-async function account(){const email='sync-'+randomUUID()+'@example.test',password='Fixture-'+gen(),u=await post('/admin/users',{email,password,email_confirm:true},service);await admin.query("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES($1,'evoai',true)",[u.id]);await admin.query("INSERT INTO ravdic_desktop_grant_private.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,true,statement_timestamp()+interval '1 day')",[u.id]);return {id:u.id,email,password};}
+async function account(){const email='sync-'+randomUUID()+'@example.test',password='Fixture-'+gen(),u=await post('/admin/users',{email,password,email_confirm:true},service);await admin.query("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES($1,'evoai',true)",[u.id]);await admin.query("INSERT INTO ravdic_desktop_grant_private.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,true,statement_timestamp()+interval '1 day')",[u.id]);await admin.query("INSERT INTO ravdic_evoai_sync_v1.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,true,statement_timestamp()+interval '1 day')",[u.id]);return {id:u.id,email,password};}
 try{
  await admin.query("UPDATE ravdic_desktop_grant_private.control SET mode='pilot',authority_key=$1",[authorityKey]);
  const pwd=gen();await admin.query("CREATE ROLE gateway_sync_login LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pwd+"'; GRANT ravdic_evoai_gateway TO gateway_sync_login");
@@ -37,6 +37,13 @@ try{
  assert.equal((await http(disabledServer,'GET','/v1/sync/consent',d1)).status,503);
  assert.equal((await http(server,'GET','/v1/sync/consent')).status,401);
  assert.equal((await http(server,'GET','/v1/sync/consent',{...d1,version:'2'})).status,400);
+ // A fully authenticated account with no independent sync grant is denied.
+ const outside=await account(),d4=await device(outside,'sync-outside');
+ await admin.query("UPDATE "+ns+".pilot_subjects SET enabled=false WHERE subject_id=$1",[outside.id]);
+ assert.equal((await http(server,'GET','/v1/sync/consent',d4)).status,403);
+ await admin.query("UPDATE "+ns+".pilot_subjects SET enabled=true,allowed_until=statement_timestamp()-interval '1 second' WHERE subject_id=$1",[outside.id]);
+ assert.equal((await http(server,'GET','/v1/sync/consent',d4)).status,403);
+ console.log('SYNC_INDEPENDENT_PILOT_SUBJECT_GATE=PASS');
  const initial=await http(server,'GET','/v1/sync/consent',d1);assert.equal(initial.status,200);assert.deepEqual(initial.data.epochs,{});assert.equal(initial.data.revision,null);
  const set=async(d,expectedRevision,categories,key=randomUUID(),sharedCategories)=>http(server,'POST','/v1/sync/consent',{...d,body:{expectedRevision,categories,...(sharedCategories===undefined?{}:{sharedCategories})},idempotencyKey:key});
  const setKey=randomUUID(),c1=await set(d1,null,['emotion'],setKey);assert.equal(c1.status,200);assert.deepEqual(await set(d1,null,['emotion'],setKey),c1);assert.equal((await set(d1,null,[])).status,409);
