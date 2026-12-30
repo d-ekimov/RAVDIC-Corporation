@@ -39,19 +39,21 @@ export function loadGatewayConfig(env=process.env){
  const syncEnabled=env.EVOAI_SYNC_ENABLED==='true';let syncKey;
  if(syncEnabled){if(env.EVOAI_SYNC_APPROVED!=='true')throw Error('Explicit sync pilot approval required');const raw=readSecret(env.EVOAI_SYNC_CURSOR_KEY_FILE);syncKey=Buffer.from(raw,'base64');if(syncKey.length!==32||syncKey.toString('base64')!==raw)throw Error('Independent sync cursor key required');}
  const privacySyncEnabled=env.EVOAI_PRIVACY_SYNC_ENABLED==='true';if(privacySyncEnabled&&env.EVOAI_PRIVACY_SYNC_APPROVED!=='true')throw Error('Explicit privacy sync pilot approval required');
+ const privacyExportEnabled=env.EVOAI_PRIVACY_EXPORT_ENABLED==='true';let privacyExportKey;
+ if(privacyExportEnabled){if(!privacySyncEnabled||env.EVOAI_PRIVACY_EXPORT_APPROVED!=='true')throw Error('Explicit export pilot approval required');const raw=readSecret(env.EVOAI_PRIVACY_EXPORT_CURSOR_KEY_FILE);privacyExportKey=Buffer.from(raw,'base64');if(privacyExportKey.length!==32||privacyExportKey.toString('base64')!==raw||syncKey&&timingSafeEqual(syncKey,privacyExportKey))throw Error('Independent export cursor key required');}
  const bffEnabled=env.EVOAI_BFF_ENABLED==='true';
  if(bffEnabled&&(env.EVOAI_BFF_APPROVED!=='true'||!serveLoginAssets||loginPath!=='/evoai/login'||methods.length!==1||methods[0]!=='site'))throw Error('Explicit BFF pilot approval and login assets required');
  const publicKey=readSecret(env.EVOAI_PUBLISHABLE_KEY_FILE);if(!publicKey.startsWith('sb_publishable_')){let claims;try{claims=JSON.parse(Buffer.from(publicKey.split('.')[1],'base64url').toString('utf8'));}catch{throw Error('Publishable key required');}if(claims.role!=='anon')throw Error('Publishable key required');}
  const accessTtlMs=integer(env.EVOAI_ACCESS_TTL_MS,60000,900000),refreshTtlMs=integer(env.EVOAI_REFRESH_TTL_MS,accessTtlMs,30*86400000);
- return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey,dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,bffEnabled,syncEnabled,syncKey,privacySyncEnabled,accessTtlMs,refreshTtlMs};
+ return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey,dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,bffEnabled,syncEnabled,syncKey,privacySyncEnabled,privacyExportEnabled,privacyExportKey,accessTtlMs,refreshTtlMs};
 }
 const digest=v=>createHash('sha256').update(v).digest();
 export function makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime}={}){
  let browser,account,assets,bffBoundary,syncInFlight=0;
  if(config.enabled){if(!runtime||typeof verifyBrowserBearer!=='function')throw Error('Gateway dependencies required');
   if(config.syncEnabled&&!syncRuntime)throw Error('Sync pilot dependencies required');
-  if(config.privacySyncEnabled&&!privacySyncRuntime)throw Error('Privacy sync dependencies required');
-  const backend={...runtime.backend,...(config.syncEnabled?{syncGetConsent:syncRuntime.getConsent,syncSetConsent:syncRuntime.setConsent,syncPush:syncRuntime.push,syncPull:syncRuntime.pull}:{}),...(config.privacySyncEnabled?{privacyErase:privacySyncRuntime.requestErase,privacyEraseStatus:privacySyncRuntime.eraseStatus,privacyEraseConfirm:privacySyncRuntime.confirmErase,privacyEraseCancel:privacySyncRuntime.cancelErase}:{})};
+  if((config.privacySyncEnabled||config.privacyExportEnabled)&&!privacySyncRuntime)throw Error('Privacy sync dependencies required');
+  const backend={...runtime.backend,...(config.syncEnabled?{syncGetConsent:syncRuntime.getConsent,syncSetConsent:syncRuntime.setConsent,syncPush:syncRuntime.push,syncPull:syncRuntime.pull}:{}),...(config.privacySyncEnabled?{privacyErase:privacySyncRuntime.requestErase,privacyEraseStatus:privacySyncRuntime.eraseStatus,privacyEraseConfirm:privacySyncRuntime.confirmErase,privacyEraseCancel:privacySyncRuntime.cancelErase}:{}),...(config.privacyExportEnabled?{privacyExport:privacySyncRuntime.requestExport,privacyExportStatus:privacySyncRuntime.exportStatus,privacyExportPage:privacySyncRuntime.exportPage,privacyExportCancel:privacySyncRuntime.cancelExport}:{})};
   account=createAccountBoundary({enabled:true,backend,projectionValidators:config.syncEnabled?{sync:body=>{try{const first=body.items[0];validateBatch(body.items,{userId:first.userId,deviceId:first.deviceId},batchKey(body.items));return true;}catch{return false;}}}:{}});
   // Rate checks happen at the single trusted listener before either boundary. No raw IP retained.
   browser=createBrowserConsentBoundary({enabled:true,origin:config.origin,loginPath:config.loginPath,enabledMethods:config.methods,runtime,verifyBrowserBearer,rateLimit:async()=>true});
@@ -99,7 +101,7 @@ export async function launch(env=process.env){
    maintenanceTimer=setInterval(async()=>{if(maintenanceActive)return;maintenanceActive=true;try{await providerBff.reap(100);await runtime.reapExpiredUpstream(100);}catch{}finally{maintenanceActive=false;}},60000);maintenanceTimer.unref();}
   verifyBrowserBearer=createBrowserBearerVerifier({authBase:config.authBase,publicKey:config.publicKey});
   if(config.syncEnabled)syncRuntime=createSyncPgRuntime({pool,cursorKey:config.syncKey,enabled:true});
-  if(config.privacySyncEnabled)privacySyncRuntime=createPrivacySyncRuntime({pool,enabled:true});}
+  if(config.privacySyncEnabled)privacySyncRuntime=createPrivacySyncRuntime({pool,enabled:true,exportEnabled:config.privacyExportEnabled,exportCursorKey:config.privacyExportKey});}
  const server=makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(config.port,'127.0.0.1',resolve);});
  return{server,async close(){if(maintenanceTimer)clearInterval(maintenanceTimer);await new Promise(resolve=>server.close(resolve));if(pool)await pool.end();}};
 }
