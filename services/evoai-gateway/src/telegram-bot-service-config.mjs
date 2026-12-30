@@ -3,6 +3,7 @@ import {constants,openSync,fstatSync,readFileSync,closeSync,lstatSync,realpathSy
 import {isAbsolute,join,normalize} from 'node:path';
 import {userInfo} from 'node:os';
 import {X509Certificate} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 const names=['telegram-db-url','telegram-db-ca.pem','telegram-proof-key'];
 const bots=Object.freeze({
  evo:Object.freeze({login:'ravdic_evoai_telegram_evo_login',role:'ravdic_evoai_telegram_evo',user:'evoai-tg-evo'}),
@@ -11,15 +12,43 @@ const bots=Object.freeze({
 const bad=()=>{throw Error('BOT_SERVICE_CONFIG_REJECTED');};
 function canonical(path){return typeof path==='string'&&isAbsolute(path)&&normalize(path)===path&&realpathSync(path)===path;}
 function owner(s,uid){return s.uid===uid||s.uid===0;}
+// systemd >=254 may expose a private root-owned ACL to the service UID. Stat group
+// bits are the ACL mask, not the owning group's effective rights. Accept ONLY that
+// exact ACL on a canonical system service read-only credential mount, never UNIX
+// group permissions. Inspect the already-open inode via child fd 3, not its contents.
+function protectedSystemdMount(dir){
+ if(!/^\/run\/credentials\/[A-Za-z0-9_.@:-]+\.service$/.test(dir))return false;
+ try{
+  const rows=readFileSync('/proc/self/mountinfo','utf8').trim().split('\n').map(l=>l.split(' ')).filter(a=>a[4]===dir);
+  if(rows.length!==1)return false;const a=rows[0],sep=a.indexOf('-'),opts=new Set(a[5].split(','));
+  return sep>=6&&['tmpfs','ramfs'].includes(a[sep+1])&&['ro','nosuid','nodev','noexec'].every(x=>opts.has(x))&&!opts.has('rw');
+ }catch{return false;}
+}
+function exactSystemdAcl(fd,stat,dir,isDir){
+ const uid=process.geteuid?.(),mode=stat.mode&0o7777,perm=isDir?'r-x':'r--';
+ if(!Number.isInteger(uid)||uid<=0||stat.uid!==0||stat.gid!==0||mode!==(isDir?0o550:0o440)||!protectedSystemdMount(dir))return false;
+ try{
+  const result=spawnSync('/usr/bin/getfacl',['-c','-n','-p','--','/proc/self/fd/3'],{
+   stdio:['ignore','pipe','ignore',fd],encoding:'utf8',timeout:2000,maxBuffer:8192,env:{LANG:'C',LC_ALL:'C'}
+  });
+  const expected=['user::'+perm,'user:'+uid+':'+perm,'group::---','mask::'+perm,'other::---'].join('\n');
+  return result.status===0&&!result.error&&typeof result.stdout==='string'&&result.stdout.trimEnd()===expected;
+ }catch{return false;}
+}
+function protectedMode(fd,stat,dir,isDir){
+ return owner(stat,process.geteuid())&&((stat.mode&0o077)===0||exactSystemdAcl(fd,stat,dir,isDir));
+}
 function credDir(dir,uid){
- if(!canonical(dir))bad();const d=lstatSync(dir);
- if(!d.isDirectory()||!owner(d,uid)||(d.mode&0o077)!==0)bad();
- if(readdirSync(dir).sort().join(',')!==names.slice().sort().join(','))bad();return dir;
+ if(!canonical(dir))bad();const d=lstatSync(dir);let fd;
+ try{if(!d.isDirectory())bad();fd=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);const s=fstatSync(fd);
+  if(!s.isDirectory()||s.dev!==d.dev||s.ino!==d.ino||!protectedMode(fd,s,dir,true))bad();
+  if(readdirSync(dir).sort().join(',')!==names.slice().sort().join(','))bad();return dir;
+ }finally{if(fd!==undefined)closeSync(fd);}
 }
 function credential(dir,name,uid,max){
  const p=join(dir,name);if(!canonical(p))bad();let fd;
  try{fd=openSync(p,constants.O_RDONLY|constants.O_NOFOLLOW);const s=fstatSync(fd);
-  if(!s.isFile()||!owner(s,uid)||(s.mode&0o077)!==0||s.size<1||s.size>max)bad();
+  if(!s.isFile()||!protectedMode(fd,s,dir,false)||s.size<1||s.size>max)bad();
   const raw=readFileSync(fd,'utf8').trim();if(!raw||Buffer.byteLength(raw)>max)bad();return raw;
  }finally{if(fd!==undefined)closeSync(fd);}
 }
