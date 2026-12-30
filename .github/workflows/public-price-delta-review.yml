@@ -1,0 +1,22 @@
+name: Offline public price delta review evidence
+on:
+  push:
+    branches: ['work/228-public-price-delta-review-20261230']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          git diff --exit-code 0928b354622c87150e2584a1ceda2b22a9f6dc5d HEAD -- admin shared supabase docs/ai-catalog-preview
+          node --check docs/billing-evidence/compare-genapi-public-catalog.cjs
+          node --test tests/public-price-observations.test.cjs tests/public-price-monitor-review.test.cjs
+          node docs/billing-evidence/compare-genapi-public-catalog.cjs docs/billing-evidence/synthetic-public-text-probe-fixture.json > /tmp/price-review-synthetic.json
+          node -e "const r=require('/tmp/price-review-synthetic.json');if(r.counts.unchanged!==14||r.counts.manual_exact_card!==1||r.publishable!==false||r.accountTariffVerified!==false||r.autoNotification!==false||r.autoPriceWrite!==false)throw Error('review scope');console.log('PUBLIC_PRICE_OFFLINE_DELTA_EXACT_VARIANTS_UNKNOWN_NO_PRICE_OR_NOTIFY_PASS',JSON.stringify(r.counts))"
