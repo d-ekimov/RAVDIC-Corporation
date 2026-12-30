@@ -3,17 +3,48 @@
 // file basenames are fixed, symlinks/non-regular/inaccessible/shared files fail closed.
 import {constants,openSync,fstatSync,readFileSync,closeSync,lstatSync,realpathSync} from 'node:fs';
 import {isAbsolute,join,normalize} from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {createTelegramLinkIssueCodec} from './telegram-link-issue-codec.mjs';
 function ownerOk(stat){const uid=typeof process.geteuid==='function'?process.geteuid():null;return uid!==null&&(stat.uid===0||stat.uid===uid);}
+// systemd >=254 may expose a private root-owned ACL to the service UID. Stat group
+// bits are the ACL mask, not the owning group's effective rights. Accept ONLY that
+// exact ACL on a canonical system service read-only credential mount, never UNIX
+// group permissions. Inspect the already-open inode via child fd 3, not its contents.
+function protectedSystemdMount(dir){
+ if(!/^\/run\/credentials\/[A-Za-z0-9_.@:-]+\.service$/.test(dir))return false;
+ try{
+  const rows=readFileSync('/proc/self/mountinfo','utf8').trim().split('\n').map(l=>l.split(' ')).filter(a=>a[4]===dir);
+  if(rows.length!==1)return false;const a=rows[0],sep=a.indexOf('-'),opts=new Set(a[5].split(','));
+  return sep>=6&&['tmpfs','ramfs'].includes(a[sep+1])&&['ro','nosuid','nodev','noexec'].every(x=>opts.has(x))&&!opts.has('rw');
+ }catch{return false;}
+}
+function exactSystemdAcl(fd,stat,dir,isDir){
+ const uid=process.geteuid?.(),mode=stat.mode&0o7777,perm=isDir?'r-x':'r--';
+ if(!Number.isInteger(uid)||uid<=0||stat.uid!==0||stat.gid!==0||mode!==(isDir?0o550:0o440)||!protectedSystemdMount(dir))return false;
+ try{
+  const result=spawnSync('/usr/bin/getfacl',['-c','-n','-p','--','/proc/self/fd/3'],{
+   stdio:['ignore','pipe','ignore',fd],encoding:'utf8',timeout:2000,maxBuffer:8192,env:{LANG:'C',LC_ALL:'C'}
+  });
+  const expected=['user::'+perm,'user:'+uid+':'+perm,'group::---','mask::'+perm,'other::---'].join('\n');
+  return result.status===0&&!result.error&&typeof result.stdout==='string'&&result.stdout.trimEnd()===expected;
+ }catch{return false;}
+}
+function protectedMode(fd,stat,dir,isDir){
+ return ownerOk(stat)&&((stat.mode&0o077)===0||exactSystemdAcl(fd,stat,dir,isDir));
+}
 function credentialDirectory(value){
  if(typeof value!=='string'||!isAbsolute(value)||normalize(value)!==value||realpathSync(value)!==value)throw Error('Protected Telegram credential directory required');
- const d=lstatSync(value);if(!d.isDirectory()||d.isSymbolicLink()||!ownerOk(d)||(d.mode&0o077)!==0)throw Error('Protected Telegram credential directory required');return value;
+ const d=lstatSync(value);let fd;try{
+  if(!d.isDirectory()||d.isSymbolicLink())throw Error('Protected Telegram credential directory required');
+  fd=openSync(value,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);const s=fstatSync(fd);
+  if(!s.isDirectory()||s.dev!==d.dev||s.ino!==d.ino||!protectedMode(fd,s,value,true))throw Error('Protected Telegram credential directory required');return value;
+ }finally{if(fd!==undefined)closeSync(fd);}
 }
 function readCredential(dir,path,name){
  if(typeof path!=='string'||path!==join(dir,name)||realpathSync(path)!==path)throw Error('Fixed Telegram credential path required');
  let fd;
  try{fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);const s=fstatSync(fd);
-  if(!s.isFile()||!ownerOk(s)||(s.mode&0o077)!==0||s.size<1||s.size>65536)throw Error('Protected Telegram credential file required');
+  if(!s.isFile()||!protectedMode(fd,s,dir,false)||s.size<1||s.size>65536)throw Error('Protected Telegram credential file required');
   const raw=readFileSync(fd,'utf8').trim();if(!raw||raw.length>65536)throw Error('Invalid Telegram credential');return raw;
  }finally{if(fd!==undefined)closeSync(fd);}
 }
