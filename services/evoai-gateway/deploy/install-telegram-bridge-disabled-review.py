@@ -65,6 +65,8 @@ def safe_unpack(archive,dest):
                 os.fchmod(out.fileno(),0o644);shutil.copyfileobj(raw,out,length=65536)
                 if out.tell()!=m.size: stop()
             files.add(name)
+    for p,dnames,_ in os.walk(dest):
+        os.chmod(p,0o755)
     if not EXACT.issubset(files): stop()
     package=json.loads((dest/'package.json').read_text())
     lock=json.loads((dest/'package-lock.json').read_text())
@@ -125,7 +127,7 @@ def install(extracted):
             checked(['/usr/sbin/useradd','--system','--gid',n,'--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin',n]);made_users.append(n)
             u=pwd.getpwnam(n);g=grp.getgrnam(n)
             if u.pw_gid!=g.gr_gid or u.pw_uid==0 or set(os.getgrouplist(n,u.pw_gid))!={u.pw_gid}: stop()
-        ROOT.mkdir(mode=0o755);root_id=identity(ROOT)
+        ROOT.mkdir(mode=0o755);os.chmod(ROOT,0o755);root_id=identity(ROOT)
         os.chmod(extracted,0o755);os.rename(extracted,ROOT/'current')
         with open(UNIT,'xb') as dst,open(ROOT/'current/deploy/evoai-telegram-bridge@.service.review','rb') as src:
             unit_id=identity(UNIT);os.fchmod(dst.fileno(),0o644);shutil.copyfileobj(src,dst);dst.flush();os.fsync(dst.fileno())
@@ -139,15 +141,24 @@ def install(extracted):
         if not absent(CREDS): stop()
     except Exception:
         # Only undo exact objects created by this invocation, never an existing unit/account.
+        failed=False
         if unit_id is not None:
-            if not ours(UNIT,unit_id): raise RuntimeError('BRIDGE_INSTALL_RECONCILIATION_REQUIRED')
-            UNIT.unlink()
-            checked(['/usr/bin/systemctl','daemon-reload'])
+            try:
+                if not ours(UNIT,unit_id): raise RuntimeError()
+                UNIT.unlink();checked(['/usr/bin/systemctl','daemon-reload'])
+            except Exception: failed=True
         if root_id is not None:
-            if not ours(ROOT,root_id): raise RuntimeError('BRIDGE_INSTALL_RECONCILIATION_REQUIRED')
-            shutil.rmtree(ROOT)
-        for n in reversed(made_users): checked(['/usr/sbin/userdel',n])
-        for n in reversed(made_groups): checked(['/usr/sbin/groupdel',n])
+            try:
+                if not ours(ROOT,root_id): raise RuntimeError()
+                shutil.rmtree(ROOT)
+            except Exception: failed=True
+        for n in reversed(made_users):
+            try: checked(['/usr/sbin/userdel',n])
+            except Exception: failed=True
+        for n in reversed(made_groups):
+            try: checked(['/usr/sbin/groupdel',n])
+            except Exception: failed=True
+        if failed: raise RuntimeError('BRIDGE_INSTALL_RECONCILIATION_REQUIRED')
         raise
     print('BRIDGE_DISABLED_INSTALL_READY_NO_LISTENERS_NO_CREDENTIALS')
 
