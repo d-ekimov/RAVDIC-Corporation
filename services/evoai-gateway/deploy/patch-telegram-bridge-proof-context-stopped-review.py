@@ -26,6 +26,7 @@ KEYS=('ActiveState','MainPID','UnitFileState','FragmentPath','DropInPaths','User
 def stop():raise RuntimeError('BRIDGE_RUNTIME_PATCH_REVIEW_STOP')
 def reconcile():raise RuntimeError('BRIDGE_RUNTIME_PATCH_RECONCILIATION_REQUIRED')
 def unit(bot):return 'evoai-telegram-bridge@'+bot+'.service'
+def runpath(bot):return pathlib.Path('/run/evoai-telegram-bridge-'+bot)
 def absent(p):return not os.path.lexists(p)
 def identity(p):
     s=os.lstat(p);return [s.st_dev,s.st_ino]
@@ -67,7 +68,7 @@ def stopped():
         u=unit(bot);q=show(u)
         expected={'ActiveState':'inactive','MainPID':'0','UnitFileState':'disabled','FragmentPath':str(UNIT),'DropInPaths':'','User':'evoai-tg-'+bot,'Group':'evoai-tg-'+bot,'SupplementaryGroups':'','RuntimeDirectory':'evoai-telegram-bridge-'+bot}
         if q!=expected:stop()
-        for p in (pathlib.Path('/run/evoai-telegram-bridge-'+bot),RUNTIME_SYSTEMD/(u+'.d'),PERSISTENT_SYSTEMD/(u+'.d'),CREDS/bot/'approved'):
+        for p in (runpath(bot),RUNTIME_SYSTEMD/(u+'.d'),PERSISTENT_SYSTEMD/(u+'.d'),CREDS/bot/'approved'):
             if not absent(p):stop()
     for p in (RUNTIME_SYSTEMD/'evoai-telegram-bridge@.service.d',PERSISTENT_SYSTEMD/'evoai-telegram-bridge@.service.d'):
         if not absent(p):stop()
@@ -109,7 +110,7 @@ def remove_temp(ii):
     if absent(p):return
     if identity(p)!=ii:reconcile()
     rootpath(p,'file',0o644);p.unlink();syncdir(p.parent)
-def install_source(data,expected_current,current_id,expected_new):
+def install_source(data,expected_current,current_id,expected_new,on_prepare=None):
     # Caller holds advisory filesystem lock. Recheck stopped state and exact current inode before replace.
     if hashbytes(data)!=expected_new or not absent(temppath()):stop()
     temp_id=None
@@ -119,6 +120,7 @@ def install_source(data,expected_current,current_id,expected_new):
         command(['/usr/bin/node','--check',str(temppath())])
         check_environment(expected_current)
         if identity(TARGET)!=current_id:reconcile()
+        if on_prepare is not None:on_prepare(temp_id)
         os.replace(temppath(),TARGET);syncdir(TARGET.parent)
         # rename preserves the temp inode on the exact same filesystem.
         if identity(TARGET)!=temp_id:reconcile()
@@ -140,24 +142,26 @@ def apply(source):
     if not absent(BACKUP) or not absent(temppath()):stop()
     new=read_regular(source)
     if not hmac.compare_digest(hashbytes(new),NEW):stop()
-    old_id=identity(TARGET);state=None;replaced=False
+    old_id=identity(TARGET);state=None
     try:
         BACKUP.mkdir(mode=0o700);os.chmod(BACKUP,0o700)
         backup_id=write_new(savedpath(),old,0o600);checked_file(savedpath(),OLD,0o600)
         state={'old':OLD,'new':NEW,'backup_dir_id':identity(BACKUP),'backup_id':backup_id,'old_target_id':old_id,'new_target_id':None,'phase':'prepared'}
         persist(state)
-        state['new_target_id']=install_source(new,OLD,old_id,NEW);replaced=True
+        def prepared(temp_id):
+            state['new_target_id']=temp_id;persist(state)
+        state['new_target_id']=install_source(new,OLD,old_id,NEW,prepared)
         check_environment(NEW)
         if identity(TARGET)!=state['new_target_id']:reconcile()
         state['phase']='applied';persist(state)
     except Exception:
         if state is None:reconcile()
         try:
-            # Even if os.replace succeeded but fsync/check failed, do not overwrite
-            # an unknown inode. Only auto-restore the exact new inode returned.
+            # Exact staged inode was durably recorded before replace. If replace
+            # succeeded but fsync/check failed, only restore that proven inode.
             actual=read_regular(TARGET)
             if hashbytes(actual)==NEW:
-                if not replaced or state['new_target_id'] is None or identity(TARGET)!=state['new_target_id']:reconcile()
+                if state['new_target_id'] is None or identity(TARGET)!=state['new_target_id']:reconcile()
                 restore(state,old)
                 raise RuntimeError('BRIDGE_RUNTIME_PATCH_ROLLED_BACK')
             if hashbytes(actual)==OLD and identity(TARGET)==old_id:
@@ -171,7 +175,7 @@ def apply(source):
     print('BRIDGE_RUNTIME_PROOF_CONTEXT_PATCH_READY_DISABLED_NO_START')
 def rollback():
     state,old=read_state()
-    if state['phase']!='applied' or state['new_target_id'] is None:stop()
+    if state['phase'] not in ('applied','prepared') or state['new_target_id'] is None:stop()
     try:restore(state,old)
     except Exception:reconcile()
     print('BRIDGE_RUNTIME_PROOF_CONTEXT_ROLLBACK_READY_DISABLED_NO_START')
