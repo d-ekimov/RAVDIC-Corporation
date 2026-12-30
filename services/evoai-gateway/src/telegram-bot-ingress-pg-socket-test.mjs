@@ -1,0 +1,154 @@
+// Actual local Auth/Postgres with gateway-issued proof and independent per-bot Unix bridge sockets. No Telegram/provider calls.
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {request as httpRequest} from 'node:http';
+import {createTelegramLinkPgRuntime} from './telegram-link-pg-runtime-candidate.mjs';
+import {createTelegramLinkIssueCodec,telegramProofMac} from './telegram-link-issue-codec.mjs';
+import {createBotIngressRuntime} from './telegram_bot_ingress_runtime_candidate.mjs';
+import {createBotIngressSocketServer} from './telegram_bot_ingress_socket_candidate.mjs';
+import net from 'node:net';
+import {mkdtemp,chmod,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {makeService} from './server.mjs';
+import pg from 'pg';
+import {createPgGatewayRuntime,createBrowserBearerVerifier} from './gateway-pg-runtime.mjs';
+const api=new URL(process.env.API_URL??''),db=new URL(process.env.DB_URL??'');
+if(api.protocol!=='http:'||!['127.0.0.1','localhost'].includes(api.hostname)||api.port!=='54321'||!['127.0.0.1','localhost'].includes(db.hostname)||db.port!=='54322')throw Error('LOCAL_ONLY');
+const anon=process.env.ANON_KEY,service=process.env.SERVICE_ROLE_KEY;assert.ok(anon&&service);
+const auth=api.origin+'/auth/v1',verify=createBrowserBearerVerifier({authBase:auth,publicKey:anon,localFixture:true});
+const gen=()=>randomBytes(32).toString('base64url'),authorityKey=randomUUID(),ns='ravdic_evoai_telegram_private';
+const admin=new pg.Pool({connectionString:db.toString(),max:3});const pools=[],sockets=[];let server,disabledServer,dir;
+async function post(path,body,key=anon){const r=await fetch(auth+path,{method:'POST',headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error'});assert.ok(r.ok,'local Auth status='+r.status);return r.json();}
+async function account(){const email='telegram-fixture-'+randomUUID()+'@example.test',password='Fixture-'+gen(),u=await post('/admin/users',{email,password,email_confirm:true},service);await admin.query("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES($1,'evoai',true)",[u.id]);await admin.query("INSERT INTO ravdic_desktop_grant_private.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,true,statement_timestamp()+interval '1 day')",[u.id]);return {id:u.id,email,password};}
+async function role(name,parent){const pwd=gen();await admin.query("CREATE ROLE "+name+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pwd+"'; GRANT "+parent+" TO "+name);const url=new URL(db.toString());url.username=name;url.password=pwd;const p=new pg.Pool({connectionString:url.toString(),max:3});pools.push(p);return p;}
+async function call(pool,role,fn,args,casts){const client=await pool.connect();try{await client.query('BEGIN');await client.query('SET LOCAL ROLE '+role);const params=casts.map((x,i)=>'$'+(i+1)+'::'+x).join(',');const r=await client.query('SELECT '+ns+'.'+fn+'('+params+') AS value',args);await client.query('COMMIT');return r.rows[0].value;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
+const allow=(id,enabled=true,seconds=300)=>admin.query('INSERT INTO '+ns+'.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,$2,clock_timestamp()+make_interval(secs=>$3)) ON CONFLICT(subject_id) DO UPDATE SET enabled=excluded.enabled,allowed_until=excluded.allowed_until',[id,enabled,seconds]);
+try{
+ await admin.query("UPDATE ravdic_desktop_grant_private.control SET mode='pilot',authority_key=$1",[authorityKey]);
+ // The previous disposable regression leaves its synthetic records intact; only disable its eligibility.
+ await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE enabled');
+ await admin.query("UPDATE "+ns+".control SET mode='disabled'");
+ const gateway=await role('gateway_bridge_login','ravdic_evoai_gateway'),evo=await role('tg_bridge_evo_login','ravdic_evoai_telegram_evo'),vexa=await role('tg_bridge_vexa_login','ravdic_evoai_telegram_vexa');
+ const runtime=createPgGatewayRuntime({pool:gateway,authorityKey,activeKeyVersion:'local',keyring:new Map([['local',randomBytes(32)]]),accessTtlMs:600000,refreshTtlMs:86400000});
+ async function device(a,id){const login=await post('/token?grant_type=password',{email:a.email,password:a.password}),proof=await verify(login.access_token),v=gen(),uri='http://127.0.0.1:49157/callback',flow=await runtime.beginBrowser({redirectUri:uri,state:gen(),challenge:createHash('sha256').update(v).digest('base64url'),method:'site'});const consent=await runtime.finishBrowser({...flow,proof,approve:true});assert.ok(consent?.code);const ex=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:consent.code,verifier:v,redirectUri:uri},idempotencyKey:randomUUID()});assert.equal(ex.status,200);const bearer=ex.data.access;const reg=await runtime.backend.registerDevice({bearer,body:{deviceId:id,name:'Fixture',platform:'windows',version:'1'},idempotencyKey:randomUUID()});assert.equal(reg.status,200);return ex.data;}
+ const a=await account(),b=await account(),sessionA=await device(a,'tg-bridge-a1'),sessionA2=await device(a,'tg-bridge-a2'),sessionB=await device(b,'tg-bridge-b1');let ab=sessionA.access;const ab2=sessionA2.access,bb=sessionB.access;
+ 
+
+ // Actual deterministic codec, fictional independent keys only, no external provider calls.
+ const issueKeys=new Map([['fixture-v1',randomBytes(32)],['fixture-v2',randomBytes(32)]]), proofKey=randomBytes(32),requestDigestKey=randomBytes(32);
+ let activeVersion='fixture-v1',codec=createTelegramLinkIssueCodec({issueKeys,activeKeyVersion:activeVersion,requestDigestKey,proofKey});
+ let telegram=createTelegramLinkPgRuntime({pool:gateway,codec,enabled:true});
+ const origin='https://gateway.fixture.invalid',config={enabled:true,origin,authBase:auth,loginPath:'/evoai/login',methods:['site'],proxyToken:gen(),rateKey:randomBytes(32),telegramEnabled:true,telegramApproved:true,serveLoginAssets:false};
+ const listen=async(s)=>{await new Promise((ok,fail)=>{s.once('error',fail);s.listen(0,'127.0.0.1',ok)});return s;};
+ const close=s=>new Promise(ok=>s.close(ok));
+ const create=()=>makeService(config,{runtime,verifyBrowserBearer:verify,telegramRuntime:telegram});
+ assert.throws(()=>makeService({...config,telegramApproved:false},{runtime,verifyBrowserBearer:verify,telegramRuntime:telegram}),/Explicit Telegram pilot/);
+ server=await listen(create());
+ disabledServer=await listen(makeService({...config,telegramEnabled:false,telegramApproved:false},{runtime,verifyBrowserBearer:verify,telegramRuntime:telegram}));
+ const http=(bearer,key,body={},path='/v1/telegram/link',srv=server,method='POST',overrides={})=>new Promise((resolve,reject)=>{
+  const bytes=['GET','HEAD'].includes(method)?null:Buffer.from(JSON.stringify(body));
+  const headers={host:new URL(origin).host,'x-ravdic-version':'1','x-ravdic-proxy-token':config.proxyToken,'x-ravdic-client-ip':'127.0.0.1','idempotency-key':key,...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),...overrides};
+  if(bearer)headers.authorization='Bearer '+bearer;
+  const req=httpRequest({hostname:'127.0.0.1',port:srv.address().port,path,method,headers},res=>{const parts=[];res.on('data',x=>parts.push(x));res.on('end',()=>{try{const raw=Buffer.concat(parts).toString();if(res.statusCode!==200)assert.equal(raw,'');resolve({status:res.statusCode,body:raw?JSON.parse(raw):null});}catch(e){reject(e);}});});
+  req.setTimeout(15000,()=>req.destroy(Error('fixture HTTP timeout')));req.on('error',reject);req.end(bytes??undefined);
+ });
+ assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/link',disabledServer)).status,404);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/proof',server)).status,404);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/link',server,'POST',{'x-ravdic-proxy-token':'invalid'})).status,403);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/health',server,'GET')).status,200);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/devices',server,'GET')).status,200);
+
+ dir=await mkdtemp(join(tmpdir(),'evoai-tg-bridge-fixture-'));await chmod(dir,0o700);
+ const launchSocket=async(name,runtime,enabled=true)=>{const socketPath=join(dir,name+'.sock'),s=createBotIngressSocketServer({runtime,enabled});sockets.push(s);await new Promise((ok,fail)=>{s.once('error',fail);s.listen(socketPath,ok)});await chmod(socketPath,0o600);return socketPath;};
+ const callSocket=(socketPath,req)=>new Promise((resolve,reject)=>{
+  const c=net.createConnection({path:socketPath,allowHalfOpen:true}),parts=[];c.setTimeout(8000,()=>c.destroy(Error('fixture socket timeout')));
+  c.on('connect',()=>c.end(JSON.stringify(req)+'\n'));c.on('data',x=>parts.push(x));c.on('error',reject);c.on('end',()=>{try{const raw=Buffer.concat(parts).toString('utf8');assert.ok(raw.endsWith('\n')&&!raw.slice(0,-1).includes('\n'));resolve(JSON.parse(raw));}catch(e){reject(e);}});
+ });
+ const evoRuntime=createBotIngressRuntime({pool:evo,bot:'evo',proofKey,enabled:true}),vexaRuntime=createBotIngressRuntime({pool:vexa,bot:'vexa',proofKey,enabled:true});
+ const evoSock=await launchSocket('evo',evoRuntime),vexaSock=await launchSocket('vexa',vexaRuntime);
+ const offSock=await launchSocket('off-runtime',createBotIngressRuntime({pool:evo,bot:'evo',proofKey}),true),offTransport=await launchSocket('off-transport',evoRuntime,false);
+ const wrongRuntime=createBotIngressRuntime({pool:evo,bot:'vexa',proofKey,enabled:true}),wrongSock=await launchSocket('wrong-role',wrongRuntime);
+ const gwWrong=createBotIngressRuntime({pool:gateway,bot:'evo',proofKey,enabled:true});
+ const ok={status:'accepted'},no={status:'rejected'},empty={status:'ok',pending:false},has={status:'ok',pending:true};
+ const senderA='8111111111111',senderB='8222222222222',foreign='8333333333333',senderC='8444444444444';
+ let next=1234567800000;const id=()=>++next;
+ const linkHash=x=>createHash('sha256').update(x.link,'ascii').digest('hex');
+ const pend=(sock,sender)=>callSocket(sock,{op:'pending',sender});
+ const start=(sock,sender,updateId,x)=>callSocket(sock,{op:'start',sender,updateId,linkHash:linkHash(x)});
+ const code=(sock,sender,updateId,digits)=>callSocket(sock,{op:'code',sender,updateId,code:digits});
+ const issue=async bearer=>{const key=randomUUID(),r=await http(bearer,key);assert.equal(r.status,200);assert.deepEqual(Object.keys(r.body.data).sort(),['attempt','code','expires','link','state','userId'].sort());return {...r.body.data,key};};
+ const confirm=(bearer,x,identity)=>http(bearer,randomUUID(),{attempt:x.attempt,identity:'Telegram ID '+identity},'/v1/telegram/confirm');
+ const status=(bearer,x)=>http(bearer,randomUUID(),{attempt:x.attempt},'/v1/telegram/status');
+ const unlink=async bearer=>{const r=await http(bearer,randomUUID(),{},'/v1/telegram/link',server,'DELETE');assert.equal(r.status,200);assert.deepEqual(r.body.data,{accepted:true});};
+ const cancel=async(bearer,x)=>{const r=await http(bearer,randomUUID(),{attempt:x.attempt},'/v1/telegram/cancel');assert.equal(r.status,200);};
+ const correct=(sock,sender,updateId,x)=>code(sock,sender,updateId,x.code);
+ const cnt=async(q,args=[])=>Number((await admin.query(q,args)).rows[0].n);
+ // Both runtime and transport gates default off, without reading actual DB rows.
+ assert.deepEqual(await pend(offSock,senderA),{status:'unavailable'});assert.deepEqual(await pend(offTransport,senderA),{status:'unavailable'});
+ // Wrong scoped login role rolls back; gateway login cannot act as bot. The good pool
+ // continues to work after this actual database permission error, not merely a fake throw.
+ assert.deepEqual(await pend(wrongSock,senderA),{status:'unavailable'});assert.deepEqual(await gwWrong.handle({op:'pending',sender:senderA}),{status:'unavailable'});
+ assert.deepEqual(await pend(evoSock,senderA),empty);
+ assert.equal((await http(ab,randomUUID())).status,503);
+ assert.deepEqual(await callSocket(evoSock,{op:'start',sender:senderA,updateId:id(),linkHash:randomBytes(32).toString('hex')}),no);
+ // Direct table reads from the bot roles and gateway begin from a bot role stay forbidden.
+ for(const [pool,r] of [[evo,'ravdic_evoai_telegram_evo'],[vexa,'ravdic_evoai_telegram_vexa']]){
+  const c=await pool.connect();try{await c.query('BEGIN');await c.query('SET LOCAL ROLE '+r);await assert.rejects(c.query('SELECT * FROM '+ns+'.begin_requests'),e=>e.code==='42501');await c.query('ROLLBACK');}finally{c.release();}
+  await assert.rejects(call(pool,r,'reserve_begin',[ab,randomBytes(32),randomUUID(),'fixture-v1',new Date(Date.now()+240000)],['text','bytea','uuid','text','timestamptz']),e=>e.code==='42501');
+ }
+ await admin.query("UPDATE "+ns+".control SET mode='pilot'");await allow(a.id);assert.equal((await http(bb,randomUUID())).status,403);
+ const a1=await issue(ab);
+ assert.deepEqual(await pend(evoSock,senderA),empty);
+ assert.deepEqual(await callSocket(vexaSock,{op:'start',sender:senderB,updateId:id(),linkHash:randomBytes(32).toString('hex')}),no);
+ assert.deepEqual(await callSocket(evoSock,{op:'start',sender:senderA,updateId:id(),linkHash:'x'}),{status:'invalid'});
+ const firstStart=id(),firstCode=id();
+ assert.deepEqual(await start(evoSock,senderA,firstStart,a1),ok);assert.deepEqual(await start(evoSock,senderA,firstStart,a1),no);
+ assert.deepEqual(await pend(evoSock,senderA),has);assert.deepEqual(await pend(vexaSock,senderA),empty);assert.deepEqual(await pend(evoSock,foreign),empty);
+ assert.deepEqual(await start(vexaSock,senderA,id(),a1),no);assert.deepEqual(await correct(vexaSock,senderA,id(),a1),no);assert.deepEqual(await correct(evoSock,foreign,id(),a1),no);
+ // Raw six-digit code crosses the local socket only; actual bridge computes the V2 MAC,
+ // DB stores/compares the expected binary MAC, and only the verified sender+bot can advance.
+ const stored=(await admin.query('SELECT link_hash,code_mac,bot_key,telegram_id FROM '+ns+'.attempts WHERE attempt=$1',[a1.attempt])).rows[0];
+ const expectedHash=Buffer.from(linkHash(a1),'hex');
+ assert.deepEqual(stored,{link_hash:expectedHash,code_mac:telegramProofMac({proofKey,attempt:a1.attempt,linkHash:expectedHash,code:a1.code}),bot_key:'evo',telegram_id:senderA});
+ assert.deepEqual(await correct(evoSock,senderA,firstCode,a1),ok);assert.deepEqual(await correct(evoSock,senderA,firstCode,a1),no);assert.deepEqual(await pend(evoSock,senderA),empty);
+ const ready=await status(ab,a1);assert.equal(ready.status,200);assert.equal(ready.body.data.state,'ready');assert.equal(ready.body.data.identity,'Telegram ID '+senderA);
+ assert.equal((await status(ab2,a1)).status,403);assert.equal((await confirm(ab2,a1,senderA)).status,403);assert.equal((await confirm(bb,a1,senderA)).status,403);
+ assert.equal((await confirm(ab,a1,foreign)).status,409);assert.equal((await confirm(ab,a1,senderA)).status,200);
+ // An already linked Telegram identity cannot bind to a different subject even through the other bot.
+ await allow(b.id);const b1=await issue(bb);assert.deepEqual(await start(vexaSock,senderA,id(),b1),no);
+ assert.deepEqual(await start(vexaSock,senderB,id(),b1),ok);assert.deepEqual(await correct(vexaSock,senderB,id(),b1),ok);assert.equal((await confirm(bb,b1,senderB)).status,200);
+ await unlink(bb);await unlink(ab);
+ const a2=await issue(ab);
+ // Durable replay spans attempts, not only the current in-memory socket request. Same bot update
+ // IDs previously consumed are rejected even with a new valid token/code, while new IDs work.
+ assert.deepEqual(await start(evoSock,senderA,firstStart,a2),no);assert.deepEqual(await start(evoSock,senderA,id(),a2),ok);
+ assert.deepEqual(await correct(evoSock,senderA,firstCode,a2),no);assert.deepEqual(await correct(evoSock,senderA,id(),a2),ok);assert.equal((await confirm(ab,a2,senderA)).status,200);
+ assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.bot_receipts WHERE bot_key=$1 AND update_id IN($2,$3)',['evo',firstStart,firstCode]),2);
+ await unlink(ab);
+ // Five wrong codes, with distinct durable receipts, cancel attempt; actual correct code is then denied.
+ const a3=await issue(ab);assert.deepEqual(await start(vexaSock,senderA,id(),a3),ok);const wrong=a3.code==='000000'?'000001':'000000';
+ for(let i=0;i<5;i++)assert.deepEqual(await code(vexaSock,senderA,id(),wrong),no);
+ assert.deepEqual(await correct(vexaSock,senderA,id(),a3),no);assert.deepEqual(await pend(vexaSock,senderA),empty);
+ assert.deepEqual((await admin.query('SELECT failures,state FROM '+ns+'.attempts WHERE attempt=$1',[a3.attempt])).rows[0],{failures:5,state:'cancelled'});
+ // Independent subject eligibility expiry rejects further bot proof, no durable receipt for it.
+ const a4=await issue(ab);assert.deepEqual(await start(evoSock,senderC,id(),a4),ok);await allow(a.id,true,-1);
+ const expiredUpdate=id();assert.deepEqual(await correct(evoSock,senderC,expiredUpdate,a4),no);assert.deepEqual(await pend(evoSock,senderC),empty);assert.equal((await confirm(ab,a4,senderC)).status,403);
+ assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.bot_receipts WHERE bot_key=$1 AND update_id=$2',['evo',expiredUpdate]),0);
+ await allow(a.id);await cancel(ab,a4);
+ // The global gate remains independent and cannot leak a pending code through bridge response.
+ const a5=await issue(ab);assert.deepEqual(await start(vexaSock,senderC,id(),a5),ok);
+ await admin.query("UPDATE "+ns+".control SET mode='disabled'");
+ assert.deepEqual(await pend(vexaSock,senderC),empty);assert.deepEqual(await correct(vexaSock,senderC,id(),a5),no);assert.equal((await status(ab,a5)).status,503);
+ // Assert exact metadata, no raw token/key/code fields; raw material only lived in local test memory.
+ const digest=codec.requestDigest(a1.key),mapping=(await admin.query('SELECT request_digest,app_session_id,attempt,key_version,state FROM '+ns+'.begin_requests WHERE request_digest=$1',[digest])).rows[0];assert.deepEqual(mapping,{request_digest:digest,app_session_id:sessionA.sessionId,attempt:a1.attempt,key_version:'fixture-v1',state:'committed'});
+ const columns=await admin.query("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name IN('attempts','begin_requests','bot_receipts') ORDER BY table_name,ordinal_position",[ns]);const names=columns.rows.map(x=>x.column_name);assert.ok(!names.some(n=>['code','link','token','request_key','raw_code','raw_token'].includes(n)));
+ assert.equal((await admin.query("SELECT (to_jsonb(q)::text LIKE '%'||$2||'%' OR to_jsonb(q)::text LIKE '%'||$3||'%') AS raw FROM "+ns+".begin_requests q WHERE q.request_digest=$1",[digest,a1.key,a1.link])).rows[0].raw,false);
+ assert.equal((await admin.query("SELECT to_jsonb(a)::text LIKE '%'||$2||'%' AS raw FROM "+ns+".attempts a WHERE a.attempt=$1",[a1.attempt,a1.link])).rows[0].raw,false);
+ assert.equal(await cnt("SELECT count(*) AS n FROM pg_stat_activity WHERE usename IN('tg_bridge_evo_login','tg_bridge_vexa_login','gateway_bridge_login') AND state LIKE 'idle in transaction%'"),0);
+ console.log('ACTUAL_LOCAL_TELEGRAM_BOT_PG_UNIX_BRIDGE=PASS;GATEWAY_ISSUED_V2_MAC;PER_BOT_LOGIN;CLOSED_GATES;WRONG_ROLE_ROLLBACK;FOREIGN_SENDER;CROSS_BOT;DURABLE_CROSS_ATTEMPT_REPLAY;FIVE_FAILURES;SUBJECT_EXPIRY;SAME_SESSION_CONFIRM;UNIQUE_ID;NO_RAW;NO_IDLE_TX');
+}finally{
+ for(const s of sockets)if(s.listening)await new Promise(ok=>s.close(ok));
+ for(const s of [server,disabledServer])if(s?.listening)await new Promise(ok=>s.close(ok));
+ if(dir)await rm(dir,{recursive:true,force:true});for(const p of pools)await p.end();await admin.end();
+}
