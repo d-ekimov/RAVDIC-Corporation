@@ -63,7 +63,15 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/provider-bff-review.sql"
           awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/provider-bff-review.sql" > /tmp/provider-bff-local.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/provider-bff-local.sql
-          for f in gateway-rate-review sync-wire-v1-review sync-wire-v1-role-review privacy-sync-erase-review privacy-sync-export-review events-http-review; do
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/gateway-rate-review.sql"
+          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/gateway-rate-review.sql" > /tmp/gateway-rate-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/gateway-rate-local.sql
+          awk '{ if ($0=="COMMIT;") print "ROLLBACK;"; else print; }' "$dir/sync-wire-v1-disabled-install-candidate.sql" > /tmp/sync-guarded-rollback.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/sync-guarded-rollback.sql
+          test "$(psql "$DB_URL" -At -c "SELECT to_regnamespace('ravdic_evoai_sync_v1') IS NULL;")" = t
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/sync-wire-v1-disabled-install-candidate.sql"
+          echo "SYNC_GUARDED_DISABLED_INSTALL=PASS"
+          for f in privacy-sync-erase-review privacy-sync-export-review events-http-review; do
             psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/$f.sql"
             awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/$f.sql" > "/tmp/$f.sql"
             psql "$DB_URL" -v ON_ERROR_STOP=1 -f "/tmp/$f.sql"
