@@ -1,7 +1,7 @@
-name: EvoAI protected Telegram gateway wiring isolated acceptance
+name: EvoAI protected Telegram bridge and disabled installer isolated acceptance
 on:
   push:
-    branches: ['work/evoai-cloud-065-telegram-gateway-wiring-20261230']
+    branches: ['work/evoai-cloud-066-telegram-bot-bridge-20261230']
 permissions:
   contents: read
 jobs:
@@ -99,18 +99,17 @@ jobs:
           node --check services/evoai-gateway/web/bff-app.mjs
           node services/evoai-gateway/src/server-bff-package-test.mjs
           node services/evoai-gateway/src/provider-bff-http-test.mjs
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-link-independent-pilot-review.sql"
-          test "$(psql "$DB_URL" -At -c "SELECT to_regnamespace('ravdic_evoai_telegram_private') IS NULL;")" = t
-          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-link-independent-pilot-review.sql" > /tmp/telegram-link-independent-pilot-local.sql
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-link-independent-pilot-local.sql
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-begin-idempotency-review.sql"
-          test "$(psql "$DB_URL" -At -c "SELECT to_regclass('ravdic_evoai_telegram_private.begin_requests') IS NULL;")" = t
-          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-begin-idempotency-review.sql" > /tmp/telegram-begin-idempotency-local.sql
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-begin-idempotency-local.sql
+          awk '{ if ($0=="COMMIT;") print "ROLLBACK;"; else print; }' "$dir/telegram-link-disabled-install-candidate.sql" > /tmp/telegram-link-guarded-rollback.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-link-guarded-rollback.sql
+          test "$(psql "$DB_URL" -At -c "SELECT to_regnamespace('ravdic_evoai_telegram_private') IS NULL AND to_regrole('ravdic_evoai_telegram_evo') IS NULL AND to_regrole('ravdic_evoai_telegram_vexa') IS NULL;")" = t
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-link-disabled-install-candidate.sql"
+          echo TELEGRAM_GUARDED_DISABLED_INSTALL=PASS
           node --check services/evoai-gateway/src/telegram-link-issue-codec.mjs
           node --check services/evoai-gateway/src/telegram-credential-config.mjs
           node services/evoai-gateway/src/telegram-issue-codec-config-test.mjs
           node services/evoai-gateway/src/telegram-gateway-http-test.mjs
+          node services/evoai-gateway/src/test_telegram_bot_ingress_candidate.mjs
+          node services/evoai-gateway/src/telegram-bot-ingress-pg-socket-test.mjs
       - name: Build actual BFF container and verify disabled startup
         run: |
           set -euo pipefail
