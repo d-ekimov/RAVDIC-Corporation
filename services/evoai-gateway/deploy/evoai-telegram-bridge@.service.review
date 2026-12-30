@@ -1,0 +1,48 @@
+# Review-only systemd template. Not installed or enabled by this repository.
+[Unit]
+Description=EvoAI Telegram %i private link ingress bridge
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/evoai/telegram-bridge/%i/approved
+
+[Service]
+Type=simple
+User=evoai-tg-%i
+Group=evoai-tg-%i
+WorkingDirectory=/opt/ravdic/evoai-gateway
+ExecStart=/usr/bin/node /opt/ravdic/evoai-gateway/src/telegram-bot-service.mjs %i
+Environment=EVOAI_TELEGRAM_BOT=%i
+Environment=EVOAI_TELEGRAM_BOT_BRIDGE_ENABLED=false
+Environment=EVOAI_TELEGRAM_BOT_BRIDGE_APPROVED=false
+# Separate, reviewed root-owned drop-in sets the nonsecret project ref + both gates.
+LoadCredential=telegram-db-url:/etc/evoai/telegram-bridge/%i/db-url
+LoadCredential=telegram-db-ca.pem:/etc/evoai/telegram-bridge/%i/db-ca.pem
+LoadCredential=telegram-proof-key:/etc/evoai/telegram-bridge/%i/proof-key
+RuntimeDirectory=evoai-telegram-bridge-%i
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=no
+UMask=0007
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+TasksMax=32
+LimitNOFILE=128
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
