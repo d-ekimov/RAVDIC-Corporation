@@ -17,7 +17,7 @@ SOURCES={
  'package-lock.json':'f02ec7698a75f2707b3092e47f8fdaceac74845ecf035c003f0abeb8da9006cc',
  'src/telegram-bot-service.mjs':'49d41b5733a4f8a9cc3af0501236118444c9604e47ae3910ff0e0f1ed4ace06b',
  'src/telegram-bot-service-config.mjs':'88ddc75bb711e8f33f10e3abfe02a77882e49cde1da43c86a595613e7a401acb',
- 'src/telegram_bot_ingress_runtime_candidate.mjs':'860503998dfc201f72fd3ab3ce36d92be79e5110c217d6ded0d1165d8c2fd3dd',
+ 'src/telegram_bot_ingress_runtime_candidate.mjs':'29fc30444c521bd036d31107d7cd00718e4fae871360b4c8e10bf0cc166322f1',
  'src/telegram_bot_ingress_socket_candidate.mjs':'6c99891a3cd9a88778205ce2e73436f11bfbd3bf96b6acb9364b832860774212',
  'src/telegram-bot-bootstrap-candidate.mjs':'d79972617fdf25687394e20e3453928a36871d2ec2f7aeaa859cec69c7b91597',
  'deploy/evoai-telegram-bridge@.service.review':'e5498154093ac82fd76bb2e0ee6490fb4ecc7a7c0053c5aa488fed95c13b6e1b',
