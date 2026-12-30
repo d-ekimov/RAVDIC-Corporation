@@ -7,7 +7,7 @@ import {createTelegramLinkIssueCodec,telegramProofMac} from './telegram-link-iss
 import {createBotIngressRuntime} from './telegram_bot_ingress_runtime_candidate.mjs';
 import {createBotIngressSocketServer} from './telegram_bot_ingress_socket_candidate.mjs';
 import net from 'node:net';
-import {mkdtemp,chmod,rm,mkdir,writeFile,lstat,symlink,unlink,readdir,readlink,readFile} from 'node:fs/promises';
+import {mkdtemp,chmod,rm,mkdir,writeFile,lstat,symlink,unlink as unlinkFile,readdir,readlink,readFile} from 'node:fs/promises';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {rootCertificates} from 'node:tls';
@@ -98,8 +98,8 @@ try{
   await chmod(join(f.creds,name),0o600);await f.write(name,own+'?sslmode=disable');await chmod(join(f.creds,name),0o400);rejected(f);
   await chmod(join(f.creds,name),0o600);await f.write(name,own);await chmod(join(f.creds,name),0o400);
   const proof=join(f.creds,'telegram-proof-key');await chmod(proof,0o640);rejected(f);await chmod(proof,0o400);
-  await f.write('telegram-issue-keyring.json','{}');rejected(f);await unlink(join(f.creds,'telegram-issue-keyring.json'));
-  await unlink(proof);await symlink(join(f.creds,name),proof);rejected(f);await unlink(proof);await f.write('telegram-proof-key',proofKey.toString('base64'));
+  await f.write('telegram-issue-keyring.json','{}');rejected(f);await unlinkFile(join(f.creds,'telegram-issue-keyring.json'));
+  await unlinkFile(proof);await symlink(join(f.creds,name),proof);rejected(f);await unlinkFile(proof);await f.write('telegram-proof-key',proofKey.toString('base64'));
   await chmod(f.runtimeDir,0o770);rejected(f);await chmod(f.runtimeDir,0o750);
   await chmod(f.creds,0o750);rejected(f);await chmod(f.creds,0o700);
   assert.equal(parse(f).enabled,true);
