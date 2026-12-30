@@ -35,7 +35,7 @@ try{
   const code=String(n).padStart(6,'0'),codeMac=hmac(proofKey,'ravdic-evoai-telegram-link-v2\0',uuidBytes(attempt),sep,linkHash,sep,Buffer.from(code,'ascii'));return{link,code,linkHash,codeMac};
  }};
  const telegram=createTelegramLinkPgRuntime({pool:gateway,codec,enabled:true}),boundary=createAccountBoundary({enabled:true,backend:{...runtime.backend,...telegram}});
- const http=async(bearer,key,body={},path='/v1/telegram/link')=>{const headers={'x-ravdic-version':'1','content-type':'application/json','idempotency-key':key};if(bearer)headers.authorization='Bearer '+bearer;const response=await boundary(new Request('http://127.0.0.1'+path,{method:'POST',headers,body:JSON.stringify(body)}));return{status:response.status,body:await response.json()};};
+ const http=async(bearer,key,body={},path='/v1/telegram/link')=>{const headers={'x-ravdic-version':'1','content-type':'application/json','idempotency-key':key};if(bearer)headers.authorization='Bearer '+bearer;const response=await boundary(new Request('http://127.0.0.1'+path,{method:'POST',headers,body:JSON.stringify(body)}));const raw=await response.text();if(response.status!==200)assert.equal(raw,'');return{status:response.status,body:raw?JSON.parse(raw):null};};
  const newAttempt=()=>({id:randomUUID(),digest:randomBytes(32),link:randomBytes(32),mac:randomBytes(32),expires:new Date(Date.now()+240000)});
  const direct=(fn,args,casts)=>call(gateway,'ravdic_evoai_gateway',fn,args,casts);
  const reserve=(bearer,o,keyVersion=activeVersion)=>direct('reserve_begin',[bearer,o.digest,o.id,keyVersion,o.expires],['text','bytea','uuid','text','timestamptz']);
@@ -76,7 +76,13 @@ try{
  }finally{await qholder.query('ROLLBACK');qholder.release();}
  assert.equal((await admin.query('SELECT state FROM '+ns+'.attempts WHERE attempt=$1',[q1.id])).rows[0].state,'pending');await allow(a.id);
  assert.equal((await commit(ab,q3)).status,200);assert.equal((await admin.query('SELECT state FROM '+ns+'.attempts WHERE attempt=$1',[q1.id])).rows[0].state,'cancelled');
- assert.equal((await reserve(ab,q1retry)).status,409);assert.equal(await direct('cancel_link',[ab,q3.id],['text','uuid']),true);
+ assert.equal((await reserve(ab,q1retry)).status,409);
+ const collision=newAttempt(),collisionRes=await reserve(ab,collision);derive(collision,collisionRes);
+ // The old q1 hash remains unique; forced duplicate is rejected without cancelling active q3.
+ assert.equal((await commit(ab,collision,collision.keyVersion,q1.link,collision.mac)).status,409);
+ assert.equal((await admin.query('SELECT state FROM '+ns+'.attempts WHERE attempt=$1',[q3.id])).rows[0].state,'pending');
+ assert.equal((await admin.query('SELECT state FROM '+ns+'.begin_requests WHERE request_digest=$1',[collision.digest])).rows[0].state,'reserved');
+ assert.equal(await direct('cancel_link',[ab,q3.id],['text','uuid']),true);
  // Exercise the exact client POST empty-body contract and prove stable replay through refresh.
  const httpKey=randomUUID();assert.equal((await http(null,httpKey)).status,401);assert.equal((await http(ab,httpKey,{unexpected:true})).status,400);
  const duplicate=await Promise.all([http(ab,httpKey),http(ab,httpKey)]);assert.equal(duplicate[0].status,200);assert.deepEqual(duplicate[0],duplicate[1]);
@@ -164,5 +170,5 @@ try{
  await allow(a.id);assert.equal((await confirm(ab,o3,'777')).status,200);
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");assert.equal((await offer(ab,newAttempt())).status,503);assert.equal(await pending(evo,'evo','777'),null);
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM "+ns+".links")).rows[0].n,1);
- console.log('ACTUAL_LOCAL_TELEGRAM_BEGIN_IDEMPOTENCY=PASS;EMPTY_BODY_HTTP;SAME_SESSION_REFRESH;CROSS_SESSION_CONFLICT;KEY_VERSION_REPLAY;CONCURRENT_REPLAY;NO_RAW;RESERVATION_SUPERSEDE;POST_LOCK_COMMIT;DEFAULT_OFF;SUBJECT_EXPIRY;POST_LOCK_DESKTOP;POST_LOCK_START;POST_LOCK_CODE;POST_LOCK_CONFIRM;CROSS_BOT_DENIED;DURABLE_REPLAY;SAME_SESSION;UNIQUE_ID;REVOKED_DENIED');
+ console.log('ACTUAL_LOCAL_TELEGRAM_BEGIN_IDEMPOTENCY=PASS;EMPTY_BODY_HTTP;SAME_SESSION_REFRESH;CROSS_SESSION_CONFLICT;KEY_VERSION_REPLAY;CONCURRENT_REPLAY;NO_RAW;RESERVATION_SUPERSEDE;COLLISION_ROLLBACK;POST_LOCK_COMMIT;DEFAULT_OFF;SUBJECT_EXPIRY;POST_LOCK_DESKTOP;POST_LOCK_START;POST_LOCK_CODE;POST_LOCK_CONFIRM;CROSS_BOT_DENIED;DURABLE_REPLAY;SAME_SESSION;UNIQUE_ID;REVOKED_DENIED');
 }finally{for(const p of pools)await p.end();await admin.end();}
