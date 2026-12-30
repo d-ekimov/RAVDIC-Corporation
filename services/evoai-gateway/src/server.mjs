@@ -10,6 +10,7 @@ import pg from 'pg';
 import {createAccountBoundary} from './account-http-boundary.mjs';
 import {createBrowserConsentBoundary} from './browser-consent-http.mjs';
 import {createPgGatewayRuntime,createBrowserBearerVerifier} from './gateway-pg-runtime.mjs';
+import {createWalletReadRuntime} from './wallet-read-runtime.mjs';
 import {createPrivacySyncRuntime} from './privacy-sync-runtime.mjs';
 import {createSyncPgRuntime} from './sync-pg-runtime.mjs';
 import {validateBatch,batchKey} from './sync-wire-v1.mjs';
@@ -41,19 +42,22 @@ export function loadGatewayConfig(env=process.env){
  const privacySyncEnabled=env.EVOAI_PRIVACY_SYNC_ENABLED==='true';if(privacySyncEnabled&&env.EVOAI_PRIVACY_SYNC_APPROVED!=='true')throw Error('Explicit privacy sync pilot approval required');
  const privacyExportEnabled=env.EVOAI_PRIVACY_EXPORT_ENABLED==='true';let privacyExportKey;
  if(privacyExportEnabled){if(!privacySyncEnabled||env.EVOAI_PRIVACY_EXPORT_APPROVED!=='true')throw Error('Explicit export pilot approval required');const raw=readSecret(env.EVOAI_PRIVACY_EXPORT_CURSOR_KEY_FILE);privacyExportKey=Buffer.from(raw,'base64');if(privacyExportKey.length!==32||privacyExportKey.toString('base64')!==raw||syncKey&&timingSafeEqual(syncKey,privacyExportKey))throw Error('Independent export cursor key required');}
+ const walletReadsEnabled=env.EVOAI_WALLET_READS_ENABLED==='true';if(walletReadsEnabled&&env.EVOAI_WALLET_READS_APPROVED!=='true')throw Error('Explicit wallet read pilot approval required');
  const bffEnabled=env.EVOAI_BFF_ENABLED==='true';
  if(bffEnabled&&(env.EVOAI_BFF_APPROVED!=='true'||!serveLoginAssets||loginPath!=='/evoai/login'||methods.length!==1||methods[0]!=='site'))throw Error('Explicit BFF pilot approval and login assets required');
  const publicKey=readSecret(env.EVOAI_PUBLISHABLE_KEY_FILE);if(!publicKey.startsWith('sb_publishable_')){let claims;try{claims=JSON.parse(Buffer.from(publicKey.split('.')[1],'base64url').toString('utf8'));}catch{throw Error('Publishable key required');}if(claims.role!=='anon')throw Error('Publishable key required');}
  const accessTtlMs=integer(env.EVOAI_ACCESS_TTL_MS,60000,900000),refreshTtlMs=integer(env.EVOAI_REFRESH_TTL_MS,accessTtlMs,30*86400000);
- return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey,dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,bffEnabled,syncEnabled,syncKey,privacySyncEnabled,privacyExportEnabled,privacyExportKey,accessTtlMs,refreshTtlMs};
+ return{enabled,port,origin:origin.origin,authBase:auth.toString(),publicKey,dbUrl:db.toString(),ca:env.EVOAI_DB_CA_FILE?readFileSync(env.EVOAI_DB_CA_FILE,'utf8'):undefined,authorityKey:env.EVOAI_AUTHORITY_ID,activeKeyVersion:env.EVOAI_ACTIVE_KEY_VERSION,keys,proxyToken,rateKey,loginPath,methods,serveLoginAssets,bffEnabled,syncEnabled,syncKey,privacySyncEnabled,privacyExportEnabled,privacyExportKey,walletReadsEnabled,accessTtlMs,refreshTtlMs};
 }
 const digest=v=>createHash('sha256').update(v).digest();
-export function makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime}={}){
+export function makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime,walletReadsRuntime,eventFixtureRuntime}={}){
  let browser,account,assets,bffBoundary,syncInFlight=0;
  if(config.enabled){if(!runtime||typeof verifyBrowserBearer!=='function')throw Error('Gateway dependencies required');
   if(config.syncEnabled&&!syncRuntime)throw Error('Sync pilot dependencies required');
   if((config.privacySyncEnabled||config.privacyExportEnabled)&&!privacySyncRuntime)throw Error('Privacy sync dependencies required');
-  const backend={...runtime.backend,...(config.syncEnabled?{syncGetConsent:syncRuntime.getConsent,syncSetConsent:syncRuntime.setConsent,syncPush:syncRuntime.push,syncPull:syncRuntime.pull}:{}),...(config.privacySyncEnabled?{privacyErase:privacySyncRuntime.requestErase,privacyEraseStatus:privacySyncRuntime.eraseStatus,privacyEraseConfirm:privacySyncRuntime.confirmErase,privacyEraseCancel:privacySyncRuntime.cancelErase}:{}),...(config.privacyExportEnabled?{privacyExport:privacySyncRuntime.requestExport,privacyExportStatus:privacySyncRuntime.exportStatus,privacyExportPage:privacySyncRuntime.exportPage,privacyExportCancel:privacySyncRuntime.cancelExport}:{})};
+  if(config.walletReadsEnabled&&!walletReadsRuntime)throw Error('Wallet read dependencies required');
+  if(config.eventFixtureEnabled&&!eventFixtureRuntime)throw Error('Explicit event fixture dependencies required');
+  const backend={...runtime.backend,...(config.walletReadsEnabled?{getBalance:walletReadsRuntime.getBalance,getTransactions:walletReadsRuntime.getTransactions,getUsage:walletReadsRuntime.getUsage}:{}),...(config.eventFixtureEnabled?{eventsGetConsent:eventFixtureRuntime.getConsent,eventsSetConsent:eventFixtureRuntime.setConsent,eventsPull:eventFixtureRuntime.pull,eventsAck:eventFixtureRuntime.ack}:{}),...(config.syncEnabled?{syncGetConsent:syncRuntime.getConsent,syncSetConsent:syncRuntime.setConsent,syncPush:syncRuntime.push,syncPull:syncRuntime.pull}:{}),...(config.privacySyncEnabled?{privacyErase:privacySyncRuntime.requestErase,privacyEraseStatus:privacySyncRuntime.eraseStatus,privacyEraseConfirm:privacySyncRuntime.confirmErase,privacyEraseCancel:privacySyncRuntime.cancelErase}:{}),...(config.privacyExportEnabled?{privacyExport:privacySyncRuntime.requestExport,privacyExportStatus:privacySyncRuntime.exportStatus,privacyExportPage:privacySyncRuntime.exportPage,privacyExportCancel:privacySyncRuntime.cancelExport}:{})};
   account=createAccountBoundary({enabled:true,backend,projectionValidators:config.syncEnabled?{sync:body=>{try{const first=body.items[0];validateBatch(body.items,{userId:first.userId,deviceId:first.deviceId},batchKey(body.items));return true;}catch{return false;}}}:{}});
   // Rate checks happen at the single trusted listener before either boundary. No raw IP retained.
   browser=createBrowserConsentBoundary({enabled:true,origin:config.origin,loginPath:config.loginPath,enabledMethods:config.methods,runtime,verifyBrowserBearer,rateLimit:async()=>true});
@@ -76,9 +80,9 @@ export function makeService(config,{runtime,verifyBrowserBearer,providerBff,sync
    if(typeof supplied!=='string'||supplied.length>1024||!timingSafeEqual(digest(supplied),digest(config.proxyToken))||typeof ip!=='string'||!isIP(ip))return reply(res,403);
    const u=new URL(req.url,config.origin);if(u.origin!==config.origin)return reply(res,400);
    const syncRequest=u.pathname.startsWith('/v1/sync/');
-   const group=u.pathname.startsWith('/v1/privacy/')?'privacy':syncRequest?'sync':(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/evoai/login')||u.pathname.startsWith('/evoai/auth/')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
+   const group=u.pathname.startsWith('/v1/events/')?'events':['/v1/balance','/v1/transactions','/v1/usage'].includes(u.pathname)?'wallet':u.pathname.startsWith('/v1/privacy/')?'privacy':syncRequest?'sync':(u.pathname==='/authorize'||u.pathname.startsWith('/evoai/consent')||u.pathname.startsWith('/evoai/login')||u.pathname.startsWith('/evoai/auth/')||u.pathname.startsWith('/v1/auth/'))?'auth':'api';
    const bucket=createHmac('sha256',config.rateKey).update(group+'|'+ip.toLowerCase()).digest();
-   if(!await runtime.takeRate(bucket,group==='auth'?30:group==='sync'?30:group==='privacy'?6:180,60))return reply(res,429);
+   if(!await runtime.takeRate(bucket,group==='auth'?30:group==='sync'?30:group==='privacy'?6:group==='events'?12:group==='wallet'?30:180,60))return reply(res,429);
    const headers=new Headers();for(const [k,v] of Object.entries(req.headers)){if(k==='x-ravdic-proxy-token'||k==='x-ravdic-client-ip'||v===undefined)continue;for(const x of Array.isArray(v)?v:[v])headers.append(k,x);}
    const init={method:req.method,headers};if(!['GET','HEAD'].includes(req.method)){init.body=Readable.toWeb(req);init.duplex='half';}
    if(config.bffEnabled&&u.pathname==='/evoai/consent'&&req.method==='POST')return reply(res,503);
@@ -92,7 +96,7 @@ export function makeService(config,{runtime,verifyBrowserBearer,providerBff,sync
  });
 }
 export async function launch(env=process.env){
- const config=loadGatewayConfig(env);let pool,runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime,maintenanceTimer,maintenanceActive=false;
+ const config=loadGatewayConfig(env);let pool,runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime,walletReadsRuntime,maintenanceTimer,maintenanceActive=false;
  if(config.enabled){pool=new pg.Pool({connectionString:config.dbUrl,ssl:{rejectUnauthorized:true,...(config.ca?{ca:config.ca}:{})},max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
   pool.on('error',()=>{});
   const upstream=config.bffEnabled?createUpstreamFirstParty({authBase:config.authBase,publicKey:config.publicKey,callbackUrl:config.origin+'/evoai/auth/callback'}):null;
@@ -101,8 +105,9 @@ export async function launch(env=process.env){
    maintenanceTimer=setInterval(async()=>{if(maintenanceActive)return;maintenanceActive=true;try{await providerBff.reap(100);await runtime.reapExpiredUpstream(100);}catch{}finally{maintenanceActive=false;}},60000);maintenanceTimer.unref();}
   verifyBrowserBearer=createBrowserBearerVerifier({authBase:config.authBase,publicKey:config.publicKey});
   if(config.syncEnabled)syncRuntime=createSyncPgRuntime({pool,cursorKey:config.syncKey,enabled:true});
-  if(config.privacySyncEnabled)privacySyncRuntime=createPrivacySyncRuntime({pool,enabled:true,exportEnabled:config.privacyExportEnabled,exportCursorKey:config.privacyExportKey});}
- const server=makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(config.port,'127.0.0.1',resolve);});
+  if(config.privacySyncEnabled)privacySyncRuntime=createPrivacySyncRuntime({pool,enabled:true,exportEnabled:config.privacyExportEnabled,exportCursorKey:config.privacyExportKey});
+  if(config.walletReadsEnabled)walletReadsRuntime=createWalletReadRuntime({pool,enabled:true});}
+ const server=makeService(config,{runtime,verifyBrowserBearer,providerBff,syncRuntime,privacySyncRuntime,walletReadsRuntime});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(config.port,'127.0.0.1',resolve);});
  return{server,async close(){if(maintenanceTimer)clearInterval(maintenanceTimer);await new Promise(resolve=>server.close(resolve));if(pool)await pool.end();}};
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){launch().then(({close})=>{process.once('SIGTERM',()=>close().finally(()=>process.exit(0)));process.once('SIGINT',()=>close().finally(()=>process.exit(0)));console.log('EvoAI account gateway listener started (readiness checked separately)');}).catch(()=>{console.error('EvoAI gateway configuration/startup unavailable');process.exitCode=1;});}

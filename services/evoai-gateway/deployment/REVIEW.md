@@ -1,13 +1,14 @@
-# Deployment review (not to execute until owner approval and verified restore)
+# Deployment review — no executable production authorization
 
-Run the gateway behind an existing HTTPS reverse proxy on the same origin as the approved RAVDIC first-party login UI. It listens only on 127.0.0.1. On a Linux host use the reviewed systemd template or host-network container with no added capabilities, non-root, read-only FS. The container uses a pinned version tag and dependency lock; pin the actual image digest and complete security scan before deploying.
+Service is disabled by default, listens only on 127.0.0.1. Use a reviewed existing HTTPS reverse proxy on the exact approved first-party RAVDIC origin. Linux systemd template or host-network container: non-root, read-only filesystem, no added capabilities, dedicated credential files. Image digest and npm locks pinned; run actual OS image security review before public release.
 
 Reverse proxy requirements:
-- Match exact approved hostname; preserve that Host header.
-- Route /authorize, /v1/ and /evoai/consent paths to the loopback gateway. The actual configured login page is separately served on the same origin.
-- Remove any externally supplied X-Ravdic-Proxy-Token and X-Ravdic-Client-IP and replace them with a private authenticated hop marker and the verified client address. If behind Cloudflare, trust real-client-IP only for connections from Cloudflare IP ranges obtained from their current official list. Do not trust an arbitrary inbound forwarding header.
-- Never record Authorization, Cookie, Set-Cookie, proxy marker, request/response body, full query string or callback code in access logs. No cache. Use HTTPS/TLS, explicit body/time limits and network restrictions.
+- Exact approved hostname, preserve Host, overwrite external forwarding and hop-marker headers with verified local proxy values. If behind Cloudflare, trust client IP only from current official Cloudflare IP ranges; restrict origin ingress, do not trust arbitrary forward headers.
+- Route exactly /authorize, /v1/…, /evoai/login and its static assets, /evoai/consent/context, /evoai/consent (legacy only), /evoai/auth/… (BFF only). BFF callback is /evoai/auth/callback; use exact allowlist with provider and first-party Auth, not wildcard. Never publish direct loopback /healthz.
+- No caching on gateway/login/callback, no logging Authorization/Cookie/Set-Cookie/hop marker, request/response body, full query or callback code. Review edge/CDN/WAF log retention and redaction, error-log settings and access logs, not just application logs.
+- Max request body 12 MiB only for sync push; ordinary account/privacy requests 16 KiB, browser auth requests 4 KiB; timeouts/rate/concurrency caps; no direct listener exposure. Validated TLS to database. Keep content transfers and provider traffic unavailable unless explicitly enabled.
+- All optional modules independently default false. Never enable fixture events in production. Require approved BFF, sync, privacy erase/export configuration and compatible client before enabling those routes.
 
-Do not put secrets in repo, image, workflow, command line or browser. Use server-managed readable-only secret files. The reviewed SQL creates a NOLOGIN execution role; a separately approved restricted login/password configuration is necessary. Do not use database superuser or Supabase service role for the gateway.
+Dedicated login role obtains only membership in the reviewed NOLOGIN role. No database superuser or Supabase service-role token for the gateway. Use separate 32-byte cursor/rate keys, versioned encryption keyring and protected proxy marker. Keep credentials outside repository, image, workflow, command line and browser.
 
-No actual user wallet, subscription, bot or paid model route is activated. The separate unfinished modules remain disabled. Long-lived upstream refresh and real login UI remain outstanding. Account-only initial pilot should be restricted to approved test users and product access, with an explicit switch and rollback plan.
+The review SQL files end ROLLBACK and must not be changed/executed against production without owner-approved scope, fresh protected recovery backup, exact read-only preflight and full recovery rehearsal. See ordered-install-plan.md.
