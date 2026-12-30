@@ -1,0 +1,67 @@
+name: EvoAI exact systemd credential ACL regression
+on:
+  push:
+    branches: ['work/evoai-cloud-068-systemd-credential-acl-20261230']
+permissions:
+  contents: read
+jobs:
+  acl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          command -v /usr/bin/getfacl >/dev/null && command -v /usr/bin/setfacl >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y --no-install-recommends acl; }
+          npm ci --prefix services/evoai-gateway --ignore-scripts --no-audit --no-fund
+          node services/evoai-gateway/src/telegram-issue-codec-config-test.mjs
+      - name: Validate real root-owned numeric ACL on read-only credential mount
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          test "$uid" -gt 0
+          d=/run/credentials/evoai-acl-fixture.service
+          alias=/run/credentials/evoai-acl-fixture-alias.service
+          sudo mkdir -p /run/credentials
+          test ! -e "$d"
+          test ! -e "$alias"
+          sudo mkdir -m 0700 "$d"
+          sudo mount -t tmpfs -o mode=0700,nosuid,nodev,noexec,size=1m tmpfs "$d"
+          trap 'sudo rm -f "$alias"; sudo umount "$d"; sudo rmdir "$d"' EXIT
+          sudo python3 - "$d" <<'PY'
+          import base64,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          for name,raw in {'telegram-issue-keyring.json':json.dumps({'v1':base64.b64encode(bytes([1])*32).decode()},separators=(',',':')),'telegram-request-digest-key':base64.b64encode(bytes([2])*32).decode(),'telegram-proof-key':base64.b64encode(bytes([3])*32).decode()}.items():
+            p=root/name;p.write_text(raw);p.chmod(0o400)
+          PY
+          sudo chmod 0500 "$d"
+          sudo /usr/bin/setfacl -m "u:$uid:r-x" "$d"
+          sudo /usr/bin/setfacl -m "u:$uid:r--" "$d/telegram-issue-keyring.json" "$d/telegram-request-digest-key" "$d/telegram-proof-key"
+          test "$(stat -c '%u:%g:%a' "$d")" = 0:0:550
+          test "$(stat -c '%u:%g:%a' "$d/telegram-proof-key")" = 0:0:440
+          t=services/evoai-gateway/src/telegram-systemd-acl-test.mjs
+          rw() { sudo mount -o remount,rw,nosuid,nodev,noexec "$d"; }
+          ro() { sudo mount -o remount,ro,nosuid,nodev,noexec "$d"; }
+          node "$t" "$d" reject
+          ro
+          node "$t" "$d" pass
+          sudo ln -s "$d" "$alias"
+          node "$t" "$alias" reject
+          sudo rm -f "$alias"
+          rw
+          sudo /usr/bin/setfacl -m 'g::r--' "$d/telegram-proof-key"
+          ro; node "$t" "$d" reject
+          rw; sudo /usr/bin/setfacl -m 'g::---' "$d/telegram-proof-key"
+          sudo /usr/bin/setfacl -m 'u:65534:r--' "$d/telegram-proof-key"
+          ro; node "$t" "$d" reject
+          rw; sudo /usr/bin/setfacl -x 'u:65534' "$d/telegram-proof-key"
+          sudo /usr/bin/setfacl -m 'g::r-x' "$d"
+          ro; node "$t" "$d" reject
+          rw; sudo /usr/bin/setfacl -m 'g::---' "$d"
+          sudo /usr/bin/setfacl -d -m 'u::r-x,g::---,o::---' "$d"
+          ro; node "$t" "$d" reject
+          rw; sudo /usr/bin/setfacl -k "$d"
+          ro; node "$t" "$d" pass
+          echo SYSTEMD_CREDENTIAL_EXACT_ACL=PASS
