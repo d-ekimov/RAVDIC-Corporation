@@ -4,6 +4,7 @@ import getpass,grp,hashlib,hmac,json,os,pathlib,pwd,re,select,stat,subprocess,sy
 
 BOTS=('evo','vexa')
 UIDS={'evo':992,'vexa':991}
+GIDS={'evo':985,'vexa':984}
 PROJECT='zzjfceazpjpavnyyigek'
 RELEASE=pathlib.Path('/opt/ravdic/evoai-telegram-bridge/current')
 UNIT=pathlib.Path('/etc/systemd/system/evoai-telegram-bridge@.service')
@@ -95,7 +96,7 @@ def service_identities():
     out={}
     for bot in BOTS:
         u=pwd.getpwnam(user(bot));g=grp.getgrnam(user(bot))
-        if u.pw_uid!=UIDS[bot] or u.pw_gid!=g.gr_gid or u.pw_gid==0 or set(os.getgrouplist(u.pw_name,u.pw_gid))!={u.pw_gid}:stop()
+        if u.pw_uid!=UIDS[bot] or u.pw_gid!=g.gr_gid or u.pw_gid!=GIDS[bot] or set(os.getgrouplist(u.pw_name,u.pw_gid))!={u.pw_gid}:stop()
         out[bot]=(u.pw_uid,u.pw_gid)
     if len({v[0] for v in out.values()})!=2 or len({v[1] for v in out.values()})!=2:stop()
     return out
