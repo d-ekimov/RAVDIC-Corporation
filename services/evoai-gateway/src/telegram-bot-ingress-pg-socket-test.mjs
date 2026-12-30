@@ -38,6 +38,73 @@ try{
  const runtime=createPgGatewayRuntime({pool:gateway,authorityKey,activeKeyVersion:'local',keyring:new Map([['local',randomBytes(32)]]),accessTtlMs:600000,refreshTtlMs:86400000});
  async function device(a,id){const login=await post('/token?grant_type=password',{email:a.email,password:a.password}),proof=await verify(login.access_token),v=gen(),uri='http://127.0.0.1:49157/callback',flow=await runtime.beginBrowser({redirectUri:uri,state:gen(),challenge:createHash('sha256').update(v).digest('base64url'),method:'site'});const consent=await runtime.finishBrowser({...flow,proof,approve:true});assert.ok(consent?.code);const ex=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:consent.code,verifier:v,redirectUri:uri},idempotencyKey:randomUUID()});assert.equal(ex.status,200);const bearer=ex.data.access;const reg=await runtime.backend.registerDevice({bearer,body:{deviceId:id,name:'Fixture',platform:'windows',version:'1'},idempotencyKey:randomUUID()});assert.equal(reg.status,200);return ex.data;}
  const a=await account(),b=await account(),sessionA=await device(a,'tg-bridge-a1'),sessionA2=await device(a,'tg-bridge-a2'),sessionB=await device(b,'tg-bridge-b1');let ab=sessionA.access;const ab2=sessionA2.access,bb=sessionB.access;
+ // Rollback-only rehearsal of bounded activation using exactly one fictional subject.
+ const activationClient=await admin.connect();
+ try {
+  await activationClient.query('BEGIN');
+  await activationClient.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'");
+  await activationClient.query("LOCK TABLE ravdic_desktop_grant_private.control,ravdic_desktop_grant_private.pilot_subjects IN SHARE MODE");
+  await activationClient.query("LOCK TABLE "+['control','pilot_subjects','attempts','links','bot_receipts','begin_requests'].map(t=>ns+'.'+t).join(',')+" IN ACCESS EXCLUSIVE MODE");
+  // Previous CI regression data is synthetic, rollback restores the original fixture rows.
+  for(const t of ['begin_requests','bot_receipts','links','attempts','pilot_subjects'])await activationClient.query('DELETE FROM '+ns+'.'+t);
+  await activationClient.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id<>$1",[a.id]);
+  const cap=(await activationClient.query("SELECT allowed_until::text AS cap FROM ravdic_desktop_grant_private.pilot_subjects WHERE subject_id=$1",[a.id])).rows[0].cap;
+  assert.match(a.id,/^[0-9a-f-]{36}$/);assert.match(cap,/^[0-9 :+.-]+$/);
+  const fnHash=(await activationClient.query("SELECT md5(pg_get_functiondef('ravdic_evoai_telegram_private.subject_enabled(uuid)'::regprocedure)) AS h")).rows[0].h;
+  assert.match(fnHash,/^[a-f0-9]{32}$/);
+  await activationClient.query(`DO $pilot$ DECLARE s constant uuid:='${a.id}'; cap constant timestamptz:='${cap}'; e timestamptz; n int; BEGIN
+  IF (SELECT count(*) FROM ravdic_evoai_telegram_private.control WHERE singleton AND mode='disabled')<>1 OR EXISTS(SELECT 1 FROM ravdic_evoai_telegram_private.pilot_subjects UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.attempts UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.links UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.bot_receipts UNION ALL SELECT 1 FROM ravdic_evoai_telegram_private.begin_requests) THEN RAISE EXCEPTION 'TELEGRAM_EMPTY_CLOSED_REQUIRED'; END IF;
+  IF (SELECT count(*) FROM ravdic_desktop_grant_private.control WHERE singleton AND mode='pilot')<>1 OR (SELECT count(*) FROM ravdic_desktop_grant_private.pilot_subjects WHERE enabled AND allowed_until>clock_timestamp())<>1 OR NOT EXISTS(SELECT 1 FROM ravdic_desktop_grant_private.pilot_subjects WHERE subject_id=s AND enabled AND allowed_until=cap AND allowed_until>clock_timestamp()) OR public.ravdic_user_has_product_access(s,'evoai') IS DISTINCT FROM true OR NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=s AND u.deleted_at IS NULL AND u.is_anonymous IS FALSE AND (u.banned_until IS NULL OR u.banned_until<=clock_timestamp()) AND (u.email_confirmed_at IS NOT NULL OR u.phone_confirmed_at IS NOT NULL)) THEN RAISE EXCEPTION 'ACCOUNT_ELIGIBILITY_DRIFT'; END IF;
+  IF EXISTS(SELECT 1 FROM (VALUES ('ravdic_evoai_telegram_private.subject_enabled(uuid)','${fnHash}')) AS f(sig,h) WHERE to_regprocedure(f.sig) IS NULL OR md5(pg_get_functiondef(to_regprocedure(f.sig))) IS DISTINCT FROM f.h) THEN RAISE EXCEPTION 'FUNCTION_DRIFT'; END IF;
+  e:=least(cap,clock_timestamp()+interval '15 minutes');IF e<=clock_timestamp()+interval '5 minutes' THEN RAISE EXCEPTION 'TEST_WINDOW_TOO_SHORT'; END IF;
+  INSERT INTO ravdic_evoai_telegram_private.pilot_subjects(subject_id,enabled,allowed_until) VALUES(s,true,e);
+  UPDATE ravdic_evoai_telegram_private.control SET mode='pilot' WHERE singleton AND mode='disabled'; GET DIAGNOSTICS n=ROW_COUNT;IF n<>1 OR NOT ravdic_evoai_telegram_private.subject_enabled(s) OR (SELECT count(*) FROM ravdic_evoai_telegram_private.pilot_subjects)<>1 THEN RAISE EXCEPTION 'TEST_GATE_POSTCHECK'; END IF;
+  END $pilot// Actual local Auth/Postgres with gateway-issued proof and independent per-bot Unix bridge sockets. No Telegram/provider calls.
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {request as httpRequest} from 'node:http';
+import {createTelegramLinkPgRuntime} from './telegram-link-pg-runtime-candidate.mjs';
+import {createTelegramLinkIssueCodec,telegramProofMac} from './telegram-link-issue-codec.mjs';
+import {createBotIngressRuntime} from './telegram_bot_ingress_runtime_candidate.mjs';
+import {createBotIngressSocketServer} from './telegram_bot_ingress_socket_candidate.mjs';
+import net from 'node:net';
+import {mkdtemp,chmod,rm,mkdir,writeFile,lstat,symlink,unlink as unlinkFile,readdir,readlink,readFile} from 'node:fs/promises';
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {rootCertificates} from 'node:tls';
+import {fileURLToPath} from 'node:url';
+import {loadBotServiceConfig} from './telegram-bot-service-config.mjs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {makeService} from './server.mjs';
+import pg from 'pg';
+import {createPgGatewayRuntime,createBrowserBearerVerifier} from './gateway-pg-runtime.mjs';
+const api=new URL(process.env.API_URL??''),db=new URL(process.env.DB_URL??'');
+if(api.protocol!=='http:'||!['127.0.0.1','localhost'].includes(api.hostname)||api.port!=='54321'||!['127.0.0.1','localhost'].includes(db.hostname)||db.port!=='54322')throw Error('LOCAL_ONLY');
+const anon=process.env.ANON_KEY,service=process.env.SERVICE_ROLE_KEY;assert.ok(anon&&service);
+const auth=api.origin+'/auth/v1',verify=createBrowserBearerVerifier({authBase:auth,publicKey:anon,localFixture:true});
+const gen=()=>randomBytes(32).toString('base64url'),authorityKey=randomUUID(),ns='ravdic_evoai_telegram_private';
+const admin=new pg.Pool({connectionString:db.toString(),max:3});const pools=[],sockets=[],children=[],roleUrls=new Map();let server,disabledServer,dir;
+async function post(path,body,key=anon){const r=await fetch(auth+path,{method:'POST',headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error'});assert.ok(r.ok,'local Auth status='+r.status);return r.json();}
+async function account(){const email='telegram-fixture-'+randomUUID()+'@example.test',password='Fixture-'+gen(),u=await post('/admin/users',{email,password,email_confirm:true},service);await admin.query("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES($1,'evoai',true)",[u.id]);await admin.query("INSERT INTO ravdic_desktop_grant_private.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,true,statement_timestamp()+interval '1 day')",[u.id]);return {id:u.id,email,password};}
+async function role(name,parent){const pwd=gen();await admin.query("CREATE ROLE "+name+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pwd+"'; GRANT "+parent+" TO "+name+" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE");const url=new URL(db.toString());url.username=name;url.password=pwd;roleUrls.set(name,url.toString());const p=new pg.Pool({connectionString:url.toString(),max:3});pools.push(p);return p;}
+async function call(pool,role,fn,args,casts){const client=await pool.connect();try{await client.query('BEGIN');await client.query('SET LOCAL ROLE '+role);const params=casts.map((x,i)=>'$'+(i+1)+'::'+x).join(',');const r=await client.query('SELECT '+ns+'.'+fn+'('+params+') AS value',args);await client.query('COMMIT');return r.rows[0].value;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
+const allow=(id,enabled=true,seconds=300)=>admin.query('INSERT INTO '+ns+'.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,$2,clock_timestamp()+make_interval(secs=>$3)) ON CONFLICT(subject_id) DO UPDATE SET enabled=excluded.enabled,allowed_until=excluded.allowed_until',[id,enabled,seconds]);
+try{
+ await admin.query("UPDATE ravdic_desktop_grant_private.control SET mode='pilot',authority_key=$1",[authorityKey]);
+ // The previous disposable regression leaves its synthetic records intact; only disable its eligibility.
+ await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE enabled');
+ await admin.query("UPDATE "+ns+".control SET mode='disabled'");
+ const gateway=await role('gateway_bridge_login','ravdic_evoai_gateway'),evo=await role('ravdic_evoai_telegram_evo_login','ravdic_evoai_telegram_evo'),vexa=await role('ravdic_evoai_telegram_vexa_login','ravdic_evoai_telegram_vexa');
+ const runtime=createPgGatewayRuntime({pool:gateway,authorityKey,activeKeyVersion:'local',keyring:new Map([['local',randomBytes(32)]]),accessTtlMs:600000,refreshTtlMs:86400000});
+ async function device(a,id){const login=await post('/token?grant_type=password',{email:a.email,password:a.password}),proof=await verify(login.access_token),v=gen(),uri='http://127.0.0.1:49157/callback',flow=await runtime.beginBrowser({redirectUri:uri,state:gen(),challenge:createHash('sha256').update(v).digest('base64url'),method:'site'});const consent=await runtime.finishBrowser({...flow,proof,approve:true});assert.ok(consent?.code);const ex=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:consent.code,verifier:v,redirectUri:uri},idempotencyKey:randomUUID()});assert.equal(ex.status,200);const bearer=ex.data.access;const reg=await runtime.backend.registerDevice({bearer,body:{deviceId:id,name:'Fixture',platform:'windows',version:'1'},idempotencyKey:randomUUID()});assert.equal(reg.status,200);return ex.data;}
+ );
+  const v=(await activationClient.query("SELECT mode,(SELECT count(*)::int FROM "+ns+".pilot_subjects WHERE enabled AND allowed_until>clock_timestamp()+interval '5 minutes' AND allowed_until<=clock_timestamp()+interval '15 minutes') AS eligible FROM "+ns+".control")).rows[0];
+  assert.deepEqual(v,{mode:'pilot',eligible:1});
+ } finally {await activationClient.query('ROLLBACK');activationClient.release();}
+ assert.equal((await admin.query("SELECT mode FROM "+ns+".control")).rows[0].mode,'disabled');
+ console.log('ACTUAL_LOCAL_TELEGRAM_BOUNDED_ACTIVATION=PASS;ONE_FIXTURE_SUBJECT;EMPTY_GATE;TIME_CAP;ROLLBACK');
+
  
 
  // Actual deterministic codec, fictional independent keys only, no external provider calls.
@@ -192,10 +259,36 @@ try{
  assert.equal((await status(ab2,a1)).status,403);assert.equal((await confirm(ab2,a1,senderA)).status,403);assert.equal((await confirm(bb,a1,senderA)).status,403);
  assert.equal((await confirm(ab,a1,foreign)).status,409);assert.equal((await confirm(ab,a1,senderA)).status,200);
  assert.deepEqual(await context(evoSock,senderA),empty);
+
+ // Linked identity remains stored but all same-session actions fail at expiry.
+ const linkCount=await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[a.id]);
+ const beforeClosed=await Promise.all(['attempts','links','bot_receipts','begin_requests'].map(t=>cnt('SELECT count(*) AS n FROM '+ns+'.'+t)));
+ await allow(a.id,true,-1);
+ assert.equal((await status(ab,a1)).status,403);assert.equal((await confirm(ab,a1,senderA)).status,403);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/link',server,'DELETE')).status,403);
+ assert.equal((await http(ab,randomUUID())).status,403);
+ assert.deepEqual(await context(evoSock,senderA),empty);
+ assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[a.id]),linkCount);
+ // Unconditional close retains all data and disables exactly the pilot subject, no account gate changes.
+ const closeClient=await admin.connect();try{
+  await closeClient.query('BEGIN');await closeClient.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='20s'");
+  await closeClient.query("LOCK TABLE "+['control','pilot_subjects','attempts','links','bot_receipts','begin_requests'].map(t=>ns+'.'+t).join(',')+" IN ACCESS EXCLUSIVE MODE");
+  await closeClient.query("UPDATE "+ns+".control SET mode='disabled' WHERE singleton");
+  await closeClient.query("UPDATE "+ns+".pilot_subjects SET enabled=false WHERE subject_id=$1",[a.id]);await closeClient.query('COMMIT');
+ }catch(e){await closeClient.query('ROLLBACK');throw e;}finally{closeClient.release();}
+ assert.equal((await status(ab,a1)).status,503);assert.equal((await confirm(ab,a1,senderA)).status,503);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/link',server,'DELETE')).status,403);
+ assert.deepEqual(await Promise.all(['attempts','links','bot_receipts','begin_requests'].map(t=>cnt('SELECT count(*) AS n FROM '+ns+'.'+t))),beforeClosed);
+ assert.equal((await admin.query("SELECT mode FROM ravdic_desktop_grant_private.control")).rows[0].mode,'pilot');
+ assert.deepEqual(await context(evoSock,senderA),empty);
+ // Re-enable fictional fixture only, prove user unlink within expiry, and continue pre-existing tests.
+ await allow(a.id);await admin.query("UPDATE "+ns+".control SET mode='pilot'");
+ assert.equal((await status(ab,a1)).status,200);
+ console.log('ACTUAL_LOCAL_TELEGRAM_LINKED_EXPIRY_CLOSURE=PASS;STALE_SAME_SESSION_DENIED;NO_LINK_OR_RECEIPT_DELETE;ACCOUNT_UNCHANGED');
  // An already linked Telegram identity cannot bind to a different subject even through the other bot.
  await allow(b.id);const b1=await issue(bb);assert.deepEqual(await start(vexaSock,senderA,id(),b1),no);
  assert.deepEqual(await start(vexaSock,senderB,id(),b1),ok);assert.deepEqual(await correct(vexaSock,senderB,id(),b1),ok);assert.equal((await confirm(bb,b1,senderB)).status,200);
- await unlink(bb);await unlink(ab);
+ await unlink(bb);await unlink(ab);assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[a.id]),0);console.log('ACTUAL_LOCAL_TELEGRAM_UNLINK_BEFORE_EXPIRY=PASS');
  const a2=await issue(ab);
  // Durable replay spans attempts, not only the current in-memory socket request. Same bot update
  // IDs previously consumed are rejected even with a new valid token/code, while new IDs work.
