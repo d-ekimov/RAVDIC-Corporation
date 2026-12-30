@@ -1,0 +1,24 @@
+# 075 stopped-only proof-context runtime patch review (not deployed)
+
+Based on exact 074 full isolated CI SUCCESS (run 52690972792). No host, DB, credentials, roles or existing poller changed here. The original deployed 070/069 bridge runtime SHA256 is `860503998dfc201f72fd3ab3ce36d92be79e5110c217d6ded0d1165d8c2fd3dd`. Reviewed additive 074 runtime SHA256 is `29fc30444c521bd036d31107d7cd00718e4fae871360b4c8e10bf0cc166322f1`, blob c8473b1e653939547c9d4e66a3f9c7cf03b8b565. No SQL or role migration.
+
+## Future owner separate approval
+
+1. Confirm independent Telegram DB mode disabled, no active pilot, current verified backup, existing poller unchanged. If runtime-only bridge review is currently active, separately authorize stop using the exact 072 `--stop-closed-reviewed` operation; it removes its own runtime drops/markers and stops only the two bridge services. This patch script itself never calls stop, start, enable, daemon-reload, changes supplementary groups or opens a DB connection. It refuses active/failed/ambiguous units, non-disabled boot, any unexpected fragment/drop-in, runtime directory/approval marker or persistent approval.
+2. Stage exact 074 source file and exact 075 patch script in a private owner-reviewed directory. Verify their published SHA256. Then, only as root and under separate explicit owner approval:
+   ```
+   python3 patch-telegram-bridge-proof-context-stopped-review.py --apply-reviewed-stopped /review/exact/telegram_bot_ingress_runtime_candidate.mjs
+   ```
+   The script rechecks exact installed 070 release and all other seven source files/unit hashes, current runtime SHA and UID/GID/mode root:root0644, both inactive disabled systemd instances, no runtime/persistent approval. Locks only existing release base directory for cooperating patch invocations. Reads exact staged new source with O_NOFOLLOW + hash, validates syntax via Node --check (no execution), preserves original root source and manifest in **/opt/ravdic/evoai-telegram-bridge/runtime-backup-074-proof-context/** mode0700, original/manifest0600. Writes a same-filesystem temporary inode root:root0644, records exact staged inode in durable manifest before atomic replacement, rechecks stopped state+old target identity, replaces only runtime source, fsyncs and rechecks exact new hash and all other source hashes. Success `BRIDGE_RUNTIME_PROOF_CONTEXT_PATCH_READY_DISABLED_NO_START`. Credentials (except checking no approval marker), SQL identities, current user data, root gateway and single existing poller untouched. No service activation.
+3. At a later separate owner-approved closed runtime start, use exact 075 `start-telegram-bridge-closed-review.py`: it changes only the runtime SHA pin from old to new; all 072 UID/GID, ACL, metadata gate locks, runtime marker/drop-ins, and no boot enable guarantees unchanged. Metadata helper is byte-identical to 072. The hidden terminal administrator password is still entered only by the owner. Stop and patch, then start, may be coordinated in one prepared sequence only if the owner expressly approves every named stage; these individual scripts do not automatically chain.
+4. Existing single-poller integration is separate private candidate 073/074 and remains untested against actual private runtime until independent offline execution. Do not start another poller or add groups/restart/enable link mode based only on bridge patch/start. Actual single-subject link gate/allowlist is separate.
+
+## Rollback
+
+If replacement succeeds but postflight fails, script restores only the exact newly recorded replacement inode/hash while both units stopped; verifies exact original source and keeps private original+manifest. If inode, content, other files or unit state drift, stop and preserve protected backup for review; no blind overwrite. A failure before replacement preserves original and backup metadata. Later explicit rollback while both bridges stopped:
+```
+python3 patch-telegram-bridge-proof-context-stopped-review.py --rollback-reviewed-stopped
+```
+Requires exact backup directory/file identities and original SHA, replacement inode and new SHA, unchanged other source/unit hashes, no runtime approval or activation. Restores original atomically, leaves units disabled/inactive and backup retained. After rollback use original 072 start pin, not 075 pin. No credentials or DB role removal; no poller changes. Reconciliation-required status means stop and inspect metadata, not retry blindly.
+
+CI synthetic root filesystem and fake systemd metadata validates exact old/new source, active unit refusal, runtime marker and source/other drift refusal, atomic backup, explicit rollback, postflight and ambiguous post-replace fsync compensation, tampered new/backup refusal, no credentials/roles/poller or service state action. Actual bridge Proof Context PostgreSQL/Unix and closed-start/ACL regressions remain independent 074/072 results; no actual owner host patch run by CI.
