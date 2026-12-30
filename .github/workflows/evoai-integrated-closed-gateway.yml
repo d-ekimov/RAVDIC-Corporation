@@ -1,7 +1,7 @@
-name: EvoAI independent Telegram link pilot isolated acceptance
+name: EvoAI durable Telegram begin isolated acceptance
 on:
   push:
-    branches: ['work/evoai-cloud-063-telegram-independent-pilot-20261230']
+    branches: ['work/evoai-cloud-064-telegram-begin-idempotency-20261230']
 permissions:
   contents: read
 jobs:
@@ -103,7 +103,11 @@ jobs:
           test "$(psql "$DB_URL" -At -c "SELECT to_regnamespace('ravdic_evoai_telegram_private') IS NULL;")" = t
           awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-link-independent-pilot-review.sql" > /tmp/telegram-link-independent-pilot-local.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-link-independent-pilot-local.sql
-          node services/evoai-gateway/src/telegram-link-independent-pilot-test.mjs
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-begin-idempotency-review.sql"
+          test "$(psql "$DB_URL" -At -c "SELECT to_regclass('ravdic_evoai_telegram_private.begin_requests') IS NULL;")" = t
+          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-begin-idempotency-review.sql" > /tmp/telegram-begin-idempotency-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-begin-idempotency-local.sql
+          node services/evoai-gateway/src/telegram-begin-idempotency-test.mjs
       - name: Build actual BFF container and verify disabled startup
         run: |
           set -euo pipefail
