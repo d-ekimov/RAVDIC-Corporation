@@ -1,7 +1,7 @@
-name: EvoAI integrated closed gateway acceptance
+name: EvoAI password BFF isolated acceptance
 on:
   push:
-    branches: ['work/evoai-cloud-059-integrated-closed-gateway-20261230']
+    branches: ['work/evoai-cloud-060-password-bff-20261230']
 permissions:
   contents: read
 jobs:
