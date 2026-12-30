@@ -5,7 +5,8 @@ import {request as httpRequest} from 'node:http';
 import {makeService} from './server.mjs';
 import {createPgGatewayRuntime,createBrowserBearerVerifier} from './gateway-pg-runtime.mjs';
 import {createSyncPgRuntime} from './sync-pg-runtime.mjs';
-import {eventDigest,batchKey} from './sync-wire-v1.mjs';
+import {eventDigest,batchKey,categories as allCategories} from './sync-wire-v1.mjs';
+import {fixture} from './sync-projection-fixtures.mjs';
 const api=new URL(process.env.API_URL??''),db=new URL(process.env.DB_URL??'');
 if(api.protocol!=='http:'||!['127.0.0.1','localhost'].includes(api.hostname)||api.port!=='54321'||!['127.0.0.1','localhost'].includes(db.hostname)||db.port!=='54322')throw Error('LOCAL_ONLY');
 const anon=process.env.ANON_KEY,service=process.env.SERVICE_ROLE_KEY;assert.ok(anon&&service);
@@ -30,14 +31,14 @@ try{
  let callNumber=0;
  function http(s,method,path,{bearer,body,idempotencyKey,version='1'}={}){
   return new Promise((resolve,reject)=>{const bytes=body===undefined?null:Buffer.from(JSON.stringify(body));const headers={host:new URL(origin).host,'x-ravdic-proxy-token':config.proxyToken,'x-ravdic-client-ip':'127.0.0.'+(2+(callNumber++%16)),'x-ravdic-version':version,...(bearer?{authorization:'Bearer '+bearer}:{}),...(idempotencyKey?{'idempotency-key':idempotencyKey}:{}),...(bytes?{'content-type':'application/json','content-length':bytes.length}:{})};
-   const req=httpRequest({hostname:'127.0.0.1',port:s.address().port,path,method,headers},res=>{const parts=[];res.on('data',x=>parts.push(x));res.on('end',()=>{let value=null;try{value=JSON.parse(Buffer.concat(parts).toString());}catch{}if(res.statusCode===200){assert.equal(value?.version,1);resolve({status:200,data:value.data});}else resolve({status:res.statusCode});});});req.on('error',reject);req.end(bytes??undefined);
+   const req=httpRequest({hostname:'127.0.0.1',port:s.address().port,path,method,headers},res=>{const parts=[];res.on('data',x=>parts.push(x));res.on('end',()=>{let value=null;try{value=JSON.parse(Buffer.concat(parts).toString());}catch{}if(res.statusCode===200){assert.equal(value?.version,1);resolve({status:200,data:value.data});}else resolve({status:res.statusCode});});});req.setTimeout(15000,()=>req.destroy(Error('fixture HTTP timeout')));req.on('error',reject);req.end(bytes??undefined);
   });
  }
  assert.equal((await http(disabledServer,'GET','/v1/sync/consent',d1)).status,503);
  assert.equal((await http(server,'GET','/v1/sync/consent')).status,401);
  assert.equal((await http(server,'GET','/v1/sync/consent',{...d1,version:'2'})).status,400);
  const initial=await http(server,'GET','/v1/sync/consent',d1);assert.equal(initial.status,200);assert.deepEqual(initial.data.epochs,{});assert.equal(initial.data.revision,null);
- const set=async(d,expectedRevision,categories,key=randomUUID())=>http(server,'POST','/v1/sync/consent',{...d,body:{expectedRevision,categories},idempotencyKey:key});
+ const set=async(d,expectedRevision,categories,key=randomUUID(),sharedCategories)=>http(server,'POST','/v1/sync/consent',{...d,body:{expectedRevision,categories,...(sharedCategories===undefined?{}:{sharedCategories})},idempotencyKey:key});
  const setKey=randomUUID(),c1=await set(d1,null,['emotion'],setKey);assert.equal(c1.status,200);assert.deepEqual(await set(d1,null,['emotion'],setKey),c1);assert.equal((await set(d1,null,[])).status,409);
  const c2=await set(d2,null,['emotion']),c3=await set(d3,null,['emotion']);assert.equal(c2.status,200);assert.equal(c3.status,200);
  const change=(d,c,patch={})=>{const r={version:1,product:'evoai',userId:d.userId,eventId:randomUUID(),owner:'robot',category:'emotion',recordId:'main',deleted:false,value:{name:'interest',level:0.5,at:1700000000000},deviceId:d.deviceId,baseRevision:0,consentEpoch:c.data.epochs.emotion,...patch};r.digest=eventDigest(r);return r;};
@@ -53,7 +54,7 @@ try{
  const dbRows=await admin.query("SELECT wire FROM "+ns+".records");assert.equal(dbRows.rowCount,1);assert.ok(!dbRows.rows[0].wire.includes('interest'));assert.equal(JSON.parse(dbRows.rows[0].wire)[6],null);
  // Reviewed local profile/preferences and settings stay product-scoped, not shared RAVDIC profile or wallet.
  const beforeProfile=await admin.query("SELECT user_id,display_name FROM public.ravdic_profiles WHERE user_id=$1",[a.id]);
- const profileCats=['profile','settings','emotion'],a1=await set(d1,on.data.revision,profileCats),a2=await set(d2,c2.data.revision,profileCats);assert.equal(a1.status,200);assert.equal(a2.status,200);assert.deepEqual(a1.data.availableCategories,['emotion','profile','settings']);assert.equal(a1.data.epochs.emotion,on.data.epochs.emotion);
+ const profileCats=['profile','settings','emotion'],a1=await set(d1,on.data.revision,profileCats),a2=await set(d2,c2.data.revision,profileCats);assert.equal(a1.status,200);assert.equal(a2.status,200);assert.deepEqual(a1.data.availableCategories,allCategories);assert.equal(a1.data.epochs.emotion,on.data.epochs.emotion);
  const pv={version:1,revision:7,values:{displayName:'Fixture',currency:'EUR'}},sv={uiTheme:'dark',uiLanguage:'ru',uiAccent:'purple',uiScale:110,reduceMotion:false,showInterfacePortraits:true,responseLength:'adaptive',allowQuestions:true,allowTopics:false,autoScroll:true,ttsPlaybackRate:1.25};
  const pChange=change(d1,a1,{category:'profile',owner:'shared',value:pv,consentEpoch:a1.data.epochs.profile}),sChange=change(d1,a1,{category:'settings',owner:'shared',value:sv,consentEpoch:a1.data.epochs.settings});
  assert.equal((await push(d1,[pChange,sChange])).status,200);
@@ -65,5 +66,33 @@ try{
  const badCurrency=change(d1,a1,{category:'profile',owner:'shared',value:{...pv,values:{displayName:'Fixture',currency:'RUB'}},consentEpoch:a1.data.epochs.profile});assert.equal((await push(d1,[badCurrency])).status,400);
  const forbidden=await http(server,'POST','/v1/sync/pull',{...d3,body:{product:'evoai',cursor:null,categories:['profile'],limit:50},idempotencyKey:randomUUID()});assert.equal(forbidden.status,403);
  console.log('REVIEWED_PROFILE_SETTINGS_EMOTION_HTTP=PASS;SECRET_SCAN;NO_CAPTURE_PERMISSIONS;PRODUCT_LOCAL_PROFILE_ONLY');
+ // All canonical categories through actual restricted HTTP/PG and explicit shared scopes.
+ const both=await set(d1,a1.data.revision,allCategories,randomUUID(),['memory','knowledge']),privateOnly=await set(d2,a2.data.revision,allCategories,randomUUID(),[]);
+ assert.equal(both.status,200);assert.equal(privateOnly.status,200);assert.deepEqual(both.data.sharedCategories,['knowledge','memory']);assert.deepEqual(privateOnly.data.sharedCategories,[]);
+ const newChange=(d,c,category,patch={})=>{const f=fixture(category);const r={version:1,product:'evoai',userId:d.userId,eventId:randomUUID(),owner:f.owner,category,recordId:f.recordId,deleted:false,value:f.value,deviceId:d.deviceId,baseRevision:0,consentEpoch:c.data.epochs[category],...patch};r.digest=eventDigest(r);return r;};
+ const extra=allCategories.filter(x=>!['profile','settings','emotion'].includes(x)).map(c=>newChange(d1,both,c));
+ const mem=fixture('memory').value,know=fixture('knowledge').value;
+ const sharedMemory=newChange(d1,both,'memory',{recordId:'memory-shared',value:{...mem,id:'memory-shared',scope:'shared'}});
+ const sharedKnowledge=newChange(d1,both,'knowledge',{recordId:'knowledge-shared',owner:'shared',value:{...know,id:'knowledge-shared',access:'shared'}});
+ const batch=[...extra,sharedMemory,sharedKnowledge],written=await push(d1,batch);assert.equal(written.status,200);assert.equal(written.data.items.length,11);
+ assert.deepEqual(await push(d1,batch),written);
+ const revisionOf=r=>written.data.items.find(x=>x.eventId===r.eventId).revision;
+ const allPull=(d,cursor=null)=>http(server,'POST','/v1/sync/pull',{...d,body:{product:'evoai',cursor,categories:allCategories,limit:50},idempotencyKey:randomUUID()});
+ const ownPage=await allPull(d1),privatePage=await allPull(d2);assert.equal(ownPage.status,200);assert.equal(ownPage.data.items.length,14);assert.deepEqual([...new Set(ownPage.data.items.map(x=>x.category))].sort(),[...allCategories].sort());
+ assert.equal(privatePage.status,200);assert.equal(privatePage.data.items.length,12);assert.ok(!privatePage.data.items.some(x=>['memory-shared','knowledge-shared'].includes(x.recordId)));
+ const conv=extra.find(x=>x.category==='conversations'),convOut=privatePage.data.items.find(x=>x.recordId===conv.recordId);assert.deepEqual(convOut.value,conv.value);assert.equal(eventDigest(convOut),conv.digest);
+ const noShared=newChange(d2,privateOnly,'memory',{recordId:'shared-denied',value:{...mem,id:'shared-denied',scope:'shared'}});assert.equal((await push(d2,[noShared])).status,403);
+ const shared2=await set(d2,privateOnly.data.revision,allCategories,randomUUID(),['memory','knowledge']);assert.equal(shared2.status,200);assert.notEqual(shared2.data.epochs.memory,privateOnly.data.epochs.memory);assert.notEqual(shared2.data.epochs.knowledge,privateOnly.data.epochs.knowledge);assert.equal((await allPull(d2,privatePage.data.cursor)).status,409);assert.equal((await allPull(d2)).data.items.length,14);assert.equal((await push(d2,[noShared])).status,403);
+ const privateRecord=extra.find(x=>x.category==='memory'),changedScope=newChange(d2,shared2,'memory',{recordId:privateRecord.recordId,baseRevision:revisionOf(privateRecord),value:{...privateRecord.value,scope:'shared'}});assert.equal((await push(d2,[changedScope])).status,409);
+ const goal=extra.find(x=>x.category==='goals'),switched=newChange(d2,shared2,'reminders',{recordId:goal.recordId,value:{...goal.value,kind:'reminder'}});assert.equal((await push(d2,[switched])).status,409);
+ const goneConv=newChange(d2,shared2,'conversations',{recordId:conv.recordId,baseRevision:revisionOf(conv),deleted:true,value:null});assert.equal((await push(d2,[goneConv])).status,200);
+ const postDelete=await allPull(d1);assert.equal(postDelete.status,200);assert.equal(postDelete.data.items.find(x=>x.recordId===conv.recordId).value,null);
+ const storedConv=await admin.query("SELECT wire FROM "+ns+".records WHERE subject_id=$1 AND category='conversations' AND record_id=$2",[d1.userId,conv.recordId]);assert.equal(JSON.parse(storedConv.rows[0].wire)[6],null);assert.ok(!storedConv.rows[0].wire.includes('Synthetic message'));
+ const bad=fixture('conversations').value;bad.messages[0].attachmentManifest.originalsAvailable=true;assert.equal((await push(d1,[newChange(d1,both,'conversations',{value:bad})])).status,400);
+ // Two large but individually bounded synthetic records exercise the response byte cap.
+ for(const n of [1,2]){const nId='bulk-'+n,large=newChange(d1,both,'conversations',{recordId:nId,value:{id:nId,messages:[{role:'user',content:'z'.repeat(6500000)}]}});assert.equal((await push(d1,[large])).status,200);}
+ const largePage=await allPull(d1,postDelete.data.cursor);assert.equal(largePage.status,200);assert.equal(largePage.data.items.length,1);assert.equal(largePage.data.more,true);assert.ok(Buffer.byteLength(JSON.stringify({version:1,data:largePage.data}))<=12*1024*1024);
+ const largeNext=await allPull(d1,largePage.data.cursor);assert.equal(largeNext.status,200);assert.equal(largeNext.data.items.length,1);assert.equal(largeNext.data.more,false);
+ console.log('ALL_12_ACTUAL_HTTP_PROJECTIONS=PASS;SHARED_SEPARATE_OPTIN_EPOCH;SCOPE_TRANSITION_DENIED;GOAL_IDENTITY;MEDIA_METADATA;PULL_BYTE_CAP');
  console.log('ACTUAL_HTTP_AUTH_SYNC_TWO_DEVICES=PASS;OWNER_ISOLATION;WIRE_ORDER;ATOMIC_CAS;CONSENT_EPOCH;PERMANENT_TOMBSTONE;SIGNED_CURSOR');
 }finally{for(const s of [server,disabledServer])if(s?.listening)await new Promise(resolve=>s.close(resolve));if(gateway)await gateway.end();await admin.end();}
