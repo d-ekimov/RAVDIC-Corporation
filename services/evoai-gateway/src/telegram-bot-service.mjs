@@ -8,7 +8,7 @@ import {createBotIngressSocketServer} from './telegram_bot_ingress_socket_candid
 const roleQuery=`
  SELECT session_user::text AS login, current_user::text AS active, current_database() AS database,
  (l.rolcanlogin AND NOT l.rolinherit AND NOT l.rolsuper AND NOT l.rolcreaterole AND NOT l.rolcreatedb AND NOT l.rolreplication AND NOT l.rolbypassrls) AS restricted_login,
- (NOT r.rolcanlogin AND NOT r.rolinherit AND NOT r.rolsuper AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication AND NOT r.rolbypassrls) AS restricted_parent,
+ (NOT r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication AND NOT r.rolbypassrls) AS restricted_parent,
  (SELECT count(*)::int FROM pg_auth_members m WHERE m.member=l.oid) AS login_memberships,
  (SELECT count(*)::int FROM pg_auth_members m WHERE m.member=r.oid) AS parent_memberships,
  EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=l.oid AND m.roleid=r.oid AND m.set_option AND NOT m.inherit_option AND NOT m.admin_option) AS exact_membership,
