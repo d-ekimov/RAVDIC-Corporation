@@ -116,8 +116,8 @@ try{
   assert.equal(output.trim(),'FIXTURE_SCOPE_READY');assert.equal(err,'');const path=join(f.runtimeDir,'ingress.sock'),ss=await lstat(path);
   assert.equal(ss.isSocket(),true);assert.equal(ss.uid,process.geteuid());assert.equal(ss.gid,process.getegid());assert.equal(ss.mode&0o777,0o660);
   // Linux process fd inspection: no public TCP LISTEN owned by bridge.
-  const fdDir='/proc/'+child.pid+'/fd',owned=new Set();for(const n of await readdir(fdDir)){try{const v=await readlink(join(fdDir,n));if(/^socket:\\[\\d+\\]$/.test(v))owned.add(v.slice(8,-1));}catch(e){if(e.code!=='ENOENT')throw e;}}
-  assert.ok(owned.size>0);for(const proto of ['tcp','tcp6']){const lines=(await readFile('/proc/'+child.pid+'/net/'+proto,'utf8')).trim().split('\\n').slice(1);for(const line of lines){const cols=line.trim().split(/\\s+/);assert.ok(!(cols[3]==='0A'&&owned.has(cols[9])));}}
+  const fdDir='/proc/'+child.pid+'/fd',owned=new Set();for(const n of await readdir(fdDir)){try{const v=await readlink(join(fdDir,n));if(/^socket:\[\d+\]$/.test(v))owned.add(v.slice(8,-1));}catch(e){if(e.code!=='ENOENT')throw e;}}
+  assert.ok(owned.size>0);for(const proto of ['tcp','tcp6']){const lines=(await readFile('/proc/'+child.pid+'/net/'+proto,'utf8')).trim().split('\n').slice(1);for(const line of lines){const cols=line.trim().split(/\s+/);assert.ok(!(cols[3]==='0A'&&owned.has(cols[9])));}}
   return path;
  };
  // Actual scoped DB rejects extra memberships before opening any Unix listener; no secrets logged.
