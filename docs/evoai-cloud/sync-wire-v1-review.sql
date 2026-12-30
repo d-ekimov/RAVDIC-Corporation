@@ -74,7 +74,7 @@ BEGIN
  IF jsonb_typeof(v) IS DISTINCT FROM 'object' THEN RETURN false;END IF;
  IF p_category='emotion' THEN
   RETURN (v?&ARRAY['name','level','at'] AND (SELECT count(*) FROM jsonb_object_keys(v))=3
-   AND jsonb_typeof(v->'name')='string' AND char_length(v->>'name') BETWEEN 1 AND 64 AND btrim(v->>'name')<>'' AND v->>'name'!~'[[:cntrl:]]'
+   AND jsonb_typeof(v->'name')='string' AND v->>'name' IN('neutral','joy','interest','focus','surprise','irritation','boredom','playful','concern','tired') AND v->>'name'!~'[[:cntrl:]]'
    AND v->>'name'!~*'(-----BEGIN .*PRIVATE KEY|Bearer[[:space:]]+[^[:space:]]+|(api[_ -]?key|password|пароль|secret|токен)[[:space:]]*[:=][[:space:]]*[^[:space:]]+|data:[^,[:space:]]+;base64,)'
    AND jsonb_typeof(v->'level')='number' AND jsonb_typeof(v->'at')='number' AND CASE WHEN v->>'at'~'^[0-9]{1,16}$' THEN (v->>'at')::bigint<=9007199254740991 ELSE false END) IS TRUE;
  ELSIF p_category='profile' THEN

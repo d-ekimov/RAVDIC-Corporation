@@ -30,7 +30,7 @@ export function validateValue(category,recordId,deleted,value){
  if(typeof deleted!=='boolean'||deleted!==(value===null)||!reviewedCategories.includes(category))throw Error('PROJECTION_INVALID');
  if(deleted)return;privacyScan(value);
  if(category==='emotion'){
-  if(!exact(value,['name','level','at'])||!string(value.name,1,64)||!value.name.trim()||!Number.isFinite(value.level)||!safeInt(value.at))throw Error('PROJECTION_INVALID');return;
+  if(!exact(value,['name','level','at'])||!['neutral','joy','interest','focus','surprise','irritation','boredom','playful','concern','tired'].includes(value.name)||!Number.isFinite(value.level)||!safeInt(value.at))throw Error('PROJECTION_INVALID');return;
  }
  if(category==='profile'){
   if(!exact(value,['version','revision','values'])||value.version!==1||!safeInt(value.revision)||value.revision<1||!exact(value.values,['displayName','currency'])||!string(value.values.displayName,0,80)||!['','UAH','USD','EUR'].includes(value.values.currency))throw Error('PROJECTION_INVALID');return;
