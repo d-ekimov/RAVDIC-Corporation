@@ -9,9 +9,9 @@ fi
 root=/opt/ravdic/evoai-telegram-bridge/current
 source="$root/src/telegram-bot-bootstrap-candidate.mjs"
 creds=/etc/ravdic/evoai-telegram-bridge-credentials
-test -d "$root" && test "$(readlink -f "$root")" = "$root" && test "$(stat -c '%u' "$root")" = 0
-test -f "$source" && test ! -L "$source" && test "$(stat -c '%u' "$source")" = 0
-test ! -e "$creds" && test ! -L "$creds"
+if [[ ! -d "$root" || "$(/usr/bin/readlink -f "$root")" != "$root" || "$(/usr/bin/stat -c '%u' "$root")" != 0 ]]; then echo BOOTSTRAP_RELEASE_STOP >&2; exit 1; fi
+if [[ ! -f "$source" || -L "$source" || "$(/usr/bin/stat -c '%u' "$source")" != 0 ]]; then echo BOOTSTRAP_RELEASE_STOP >&2; exit 1; fi
+if [[ -e "$creds" || -L "$creds" ]]; then echo BOOTSTRAP_CREDENTIAL_DESTINATION_EXISTS_STOP >&2; exit 1; fi
 printf '%s  %s\n' "$2" "$source" | /usr/bin/sha256sum --check --status
 for bot in evo vexa; do
   unit="evoai-telegram-bridge@$bot.service"
