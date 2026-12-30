@@ -209,3 +209,16 @@ jobs:
           rw; sudo /usr/bin/setfacl -k "$d"
           ro; run evo evo pass
           echo TELEGRAM_BOT_SYSTEMD_EXACT_ACL=PASS
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          npm ci --prefix services/evoai-gateway --ignore-scripts --no-audit --no-fund
+          bash -n services/evoai-gateway/deploy/bootstrap-telegram-bridge-credentials-review.sh
+          python3 -m py_compile services/evoai-gateway/deploy/install-telegram-bridge-disabled-review.py
+          python3 services/evoai-gateway/deploy/test-telegram-bridge-release-review.py
