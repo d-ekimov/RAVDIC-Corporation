@@ -57,6 +57,7 @@ export function loadBotServiceConfig(env,bot,{fixtureRuntimeDir}={}){
   const ds=lstatSync(dir);
   if(!ds.isDirectory()||ds.uid!==uid||ds.gid!==gid||(ds.mode&0o777)!==0o750)bad();
   const socketPath=join(dir,'ingress.sock');if(Buffer.byteLength(socketPath)>100)bad();
+  if(!fixture&&env.CREDENTIALS_DIRECTORY!=='/run/credentials/evoai-telegram-bridge@'+bot+'.service')bad();
   const cd=credDir(env.CREDENTIALS_DIRECTORY,uid);
   const proofKey=parseProof(credential(cd,'telegram-proof-key',uid,128));
   const ca=credential(cd,'telegram-db-ca.pem',uid,65536),url=credential(cd,'telegram-db-url',uid,4096);
