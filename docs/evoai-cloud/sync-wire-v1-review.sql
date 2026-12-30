@@ -16,7 +16,7 @@ CREATE TABLE ravdic_evoai_sync_v1.consent(
 CREATE TABLE ravdic_evoai_sync_v1.counter(subject_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,revision bigint NOT NULL CHECK(revision BETWEEN 0 AND 9007199254740991));
 CREATE TABLE ravdic_evoai_sync_v1.records(
  subject_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,category text NOT NULL CHECK(category IN('profile','settings','conversations','history','memory','knowledge','emotion','goals','reminders','experience','room','personality')),owner text NOT NULL CHECK(owner IN('robot','waifu','shared')),record_id text NOT NULL CHECK(char_length(record_id) BETWEEN 1 AND 300 AND btrim(record_id)<>'' AND record_id!~'[[:cntrl:]]' AND(category NOT IN('profile','settings','emotion','personality') OR record_id='main')),
- event_id text NOT NULL,device_id text NOT NULL,digest text NOT NULL CHECK(digest~'^[a-f0-9]{64}$'),deleted boolean NOT NULL,wire text NOT NULL,scope_shared boolean NOT NULL DEFAULT false CHECK(NOT scope_shared OR category IN('memory','knowledge')),
+ event_id text NOT NULL,device_id text NOT NULL,digest text NOT NULL CHECK(digest~'^[a-f0-9]{64}$'),deleted boolean NOT NULL,wire text NOT NULL,tombstone_wire text NOT NULL CHECK(octet_length(tombstone_wire)<=4096),scope_shared boolean NOT NULL DEFAULT false CHECK(NOT scope_shared OR category IN('memory','knowledge')),
  base_revision bigint NOT NULL,revision bigint NOT NULL,PRIMARY KEY(subject_id,category,owner,record_id),UNIQUE(subject_id,revision),
  CHECK((category IN('profile','settings','room') AND owner='shared') OR(category='knowledge' AND owner IN('robot','waifu','shared')) OR(category NOT IN('profile','settings','room','knowledge') AND owner IN('robot','waifu'))),
  CHECK(category<>'knowledge' OR scope_shared=(owner='shared')),
@@ -158,14 +158,14 @@ BEGIN
  SELECT encode(sha256(convert_to('['||string_agg(to_jsonb(e.value->>'eventId')::text,',' ORDER BY e.ordinality)||']','UTF8')),'hex') INTO expected_key FROM jsonb_array_elements(p_items) WITH ORDINALITY e;
  IF expected_key IS DISTINCT FROM p_key OR (SELECT count(DISTINCT value->>'eventId') FROM jsonb_array_elements(p_items))<>jsonb_array_length(p_items) THEN RAISE EXCEPTION 'batch' USING ERRCODE='22023';END IF;
  FOR i IN SELECT value FROM jsonb_array_elements(p_items) LOOP
-  IF jsonb_typeof(i) IS DISTINCT FROM 'object' OR NOT(i?&ARRAY['eventId','owner','category','recordId','digest','deleted','deviceId','baseRevision','consentEpoch','wire']) OR (SELECT count(*) FROM jsonb_object_keys(i))<>10
+  IF jsonb_typeof(i) IS DISTINCT FROM 'object' OR NOT(i?&ARRAY['eventId','owner','category','recordId','digest','deleted','deviceId','baseRevision','consentEpoch','wire','tombstoneWire']) OR (SELECT count(*) FROM jsonb_object_keys(i))<>11
   OR EXISTS(SELECT 1 FROM jsonb_each(i) e WHERE e.key NOT IN('deleted','baseRevision') AND jsonb_typeof(e.value)<>'string')
   OR i->>'eventId'!~'^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' OR i->>'eventId' IN('constructor','prototype') OR i->>'category' NOT IN('profile','settings','conversations','history','memory','knowledge','emotion','goals','reminders','experience','room','personality') OR NOT ((i->>'category' IN('profile','settings','room') AND i->>'owner'='shared') OR(i->>'category'='knowledge' AND i->>'owner' IN('robot','waifu','shared')) OR(i->>'category' NOT IN('profile','settings','room','knowledge') AND i->>'owner' IN('robot','waifu'))) OR char_length(i->>'recordId') NOT BETWEEN 1 AND 300 OR btrim(i->>'recordId')='' OR i->>'recordId'~'[[:cntrl:]]' OR (i->>'category' IN('profile','settings','emotion','personality') AND i->>'recordId'<>'main') OR i->>'deviceId'<>x.device_id
   OR jsonb_typeof(i->'deleted')<>'boolean' OR jsonb_typeof(i->'baseRevision')<>'number' OR i->>'baseRevision'!~'^[0-9]{1,16}$' OR (i->>'baseRevision')::bigint>9007199254740991
-  OR i->>'digest'!~'^[a-f0-9]{64}$' OR i->>'consentEpoch'!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR octet_length(i->>'wire')>12578816
+  OR i->>'digest'!~'^[a-f0-9]{64}$' OR i->>'consentEpoch'!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR octet_length(i->>'wire')>12578816 OR octet_length(i->>'tombstoneWire')>4096
   OR encode(sha256(convert_to(i->>'wire','UTF8')),'hex')<>i->>'digest' THEN RAISE EXCEPTION 'wire' USING ERRCODE='22023';END IF;
   w:=(i->>'wire')::jsonb;IF jsonb_typeof(w)<>'array' OR jsonb_array_length(w)<>7 THEN RAISE EXCEPTION 'wire' USING ERRCODE='22023';END IF;v:=w->6;
-  IF w IS DISTINCT FROM jsonb_build_array('evoai',x.subject_id::text,i->>'category',i->>'owner',i->>'recordId',(i->>'deleted')::boolean,v) THEN RAISE EXCEPTION 'wire identity' USING ERRCODE='22023';END IF;
+  IF w IS DISTINCT FROM jsonb_build_array('evoai',x.subject_id::text,i->>'category',i->>'owner',i->>'recordId',(i->>'deleted')::boolean,v) OR (i->>'tombstoneWire')::jsonb IS DISTINCT FROM jsonb_build_array('evoai',x.subject_id::text,i->>'category',i->>'owner',i->>'recordId',true,NULL::jsonb) THEN RAISE EXCEPTION 'wire identity' USING ERRCODE='22023';END IF;
   IF (i->>'deleted')::boolean THEN IF v IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'tombstone' USING ERRCODE='22023';END IF;
   ELSE
    IF NOT ravdic_evoai_sync_v1.valid_projection(i->>'category',i->>'owner',i->>'recordId',v) THEN RAISE EXCEPTION 'projection' USING ERRCODE='22023';END IF;
@@ -184,8 +184,8 @@ BEGIN
   END IF;
   IF coalesce(old.revision,0)<>(i->>'baseRevision')::bigint OR coalesce(old.deleted,false) THEN RAISE EXCEPTION 'CAS or permanent tombstone' USING ERRCODE='23505';END IF;
   INSERT INTO ravdic_evoai_sync_v1.counter AS c VALUES(x.subject_id,1) ON CONFLICT(subject_id) DO UPDATE SET revision=c.revision+1 RETURNING revision INTO new_rev;
-  INSERT INTO ravdic_evoai_sync_v1.records VALUES(x.subject_id,i->>'category',i->>'owner',i->>'recordId',i->>'eventId',x.device_id,i->>'digest',(i->>'deleted')::boolean,i->>'wire',shared_scope,(i->>'baseRevision')::bigint,new_rev)
-  ON CONFLICT(subject_id,category,owner,record_id) DO UPDATE SET event_id=excluded.event_id,device_id=excluded.device_id,digest=excluded.digest,deleted=excluded.deleted,wire=excluded.wire,scope_shared=excluded.scope_shared,base_revision=excluded.base_revision,revision=excluded.revision;
+  INSERT INTO ravdic_evoai_sync_v1.records VALUES(x.subject_id,i->>'category',i->>'owner',i->>'recordId',i->>'eventId',x.device_id,i->>'digest',(i->>'deleted')::boolean,i->>'wire',i->>'tombstoneWire',shared_scope,(i->>'baseRevision')::bigint,new_rev)
+  ON CONFLICT(subject_id,category,owner,record_id) DO UPDATE SET event_id=excluded.event_id,device_id=excluded.device_id,digest=excluded.digest,deleted=excluded.deleted,wire=excluded.wire,tombstone_wire=excluded.tombstone_wire,scope_shared=excluded.scope_shared,base_revision=excluded.base_revision,revision=excluded.revision;
   INSERT INTO ravdic_evoai_sync_v1.receipts VALUES(x.subject_id,i->>'eventId',fp,i->>'digest',new_rev);
   out_items:=out_items||jsonb_build_array(jsonb_build_object('eventId',i->>'eventId','digest',i->>'digest','revision',new_rev));
  END LOOP;

@@ -24,7 +24,8 @@ export function validateChange(r,{userId,deviceId}){
  if(!exact(r,keys)||r.version!==1||r.product!=='evoai'||r.userId!==userId||r.deviceId!==deviceId||!identifier(userId)||!identifier(deviceId)||!identifier(r.eventId)||!categories.includes(r.category)||!ownerAllowed(r.category,r.owner)||!validRecord(r.category,r.recordId)||!safeInt(r.baseRevision)||typeof r.digest!=='string'||!HEX.test(r.digest)||typeof r.consentEpoch!=='string'||!UUID.test(r.consentEpoch))throw Error('ENVELOPE_INVALID');
  validateProjection(r.category,r.owner,r.recordId,r.deleted,r.value);
  const wire=eventWire(r);if(Buffer.byteLength(wire)>maxBytes-4096||hash(wire)!==r.digest)throw Error('INTEGRITY');
- return {eventId:r.eventId,owner:r.owner,category:r.category,recordId:r.recordId,digest:r.digest,deleted:r.deleted,deviceId:r.deviceId,baseRevision:r.baseRevision,consentEpoch:r.consentEpoch,wire};
+ const tombstoneWire=eventWire({...r,deleted:true,value:null});
+ return {eventId:r.eventId,owner:r.owner,category:r.category,recordId:r.recordId,digest:r.digest,deleted:r.deleted,deviceId:r.deviceId,baseRevision:r.baseRevision,consentEpoch:r.consentEpoch,wire,tombstoneWire};
 }
 export function validateBatch(items,context,idempotencyKey){
  if(!Array.isArray(items)||items.length<1||items.length>25||typeof idempotencyKey!=='string'||!HEX.test(idempotencyKey)||new Set(items.map(x=>x?.eventId)).size!==items.length||Buffer.byteLength(JSON.stringify(items))>maxBytes||batchKey(items)!==idempotencyKey)throw Error('BATCH_INVALID');
