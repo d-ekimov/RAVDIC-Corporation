@@ -136,6 +136,7 @@ try{
  let next=1234567800000;const id=()=>++next;
  const linkHash=x=>createHash('sha256').update(x.link,'ascii').digest('hex');
  const pend=(sock,sender)=>callSocket(sock,{op:'pending',sender});
+ const context=(sock,sender)=>callSocket(sock,{op:'proof_context',sender});
  const start=(sock,sender,updateId,x)=>callSocket(sock,{op:'start',sender,updateId,linkHash:linkHash(x)});
  const code=(sock,sender,updateId,digits)=>callSocket(sock,{op:'code',sender,updateId,code:digits});
  const issue=async bearer=>{const key=randomUUID(),r=await http(bearer,key);assert.equal(r.status,200);assert.deepEqual(Object.keys(r.body.data).sort(),['attempt','code','expires','link','state','userId'].sort());return {...r.body.data,key};};
@@ -147,15 +148,18 @@ try{
  const cnt=async(q,args=[])=>Number((await admin.query(q,args)).rows[0].n);
  // Both runtime and transport gates default off, without reading actual DB rows.
  assert.deepEqual(await pend(offSock,senderA),{status:'unavailable'});assert.deepEqual(await pend(offTransport,senderA),{status:'unavailable'});
+ assert.deepEqual(await context(offSock,senderA),{status:'unavailable'});assert.deepEqual(await context(offTransport,senderA),{status:'unavailable'});
  // Wrong scoped login role rolls back; gateway login cannot act as bot. The good pool
  // continues to work after this actual database permission error, not merely a fake throw.
  assert.deepEqual(await pend(wrongSock,senderA),{status:'unavailable'});assert.deepEqual(await gwWrong.handle({op:'pending',sender:senderA}),{status:'unavailable'});
+ assert.deepEqual(await context(wrongSock,senderA),{status:'unavailable'});
  assert.deepEqual(await pend(evoSock,senderA),empty);
  // Revalidate the actual login scope on every acquired connection, even after launch.
  await admin.query('GRANT ravdic_evoai_telegram_vexa TO ravdic_evoai_telegram_evo_login WITH ADMIN FALSE, INHERIT FALSE, SET TRUE');
  assert.deepEqual(await pend(evoSock,senderA),{status:'unavailable'});assert.deepEqual(await pend(vexaSock,senderA),empty);
  await admin.query('REVOKE ravdic_evoai_telegram_vexa FROM ravdic_evoai_telegram_evo_login');assert.deepEqual(await pend(evoSock,senderA),empty);
  assert.equal((await http(ab,randomUUID())).status,503);
+ assert.deepEqual(await context(evoSock,senderA),empty);assert.deepEqual(await context(vexaSock,senderA),empty);
  assert.deepEqual(await callSocket(evoSock,{op:'start',sender:senderA,updateId:id(),linkHash:randomBytes(32).toString('hex')}),no);
  // Direct table reads from the bot roles and gateway begin from a bot role stay forbidden.
  for(const [pool,r] of [[evo,'ravdic_evoai_telegram_evo'],[vexa,'ravdic_evoai_telegram_vexa']]){
@@ -170,6 +174,7 @@ try{
  const firstStart=id(),firstCode=id();
  assert.deepEqual(await start(evoSock,senderA,firstStart,a1),ok);assert.deepEqual(await start(evoSock,senderA,firstStart,a1),no);
  assert.deepEqual(await pend(evoSock,senderA),has);assert.deepEqual(await pend(vexaSock,senderA),empty);assert.deepEqual(await pend(evoSock,foreign),empty);
+ assert.deepEqual(await context(evoSock,senderA),has);assert.deepEqual(await context(vexaSock,senderA),empty);assert.deepEqual(await context(evoSock,foreign),empty);
  assert.deepEqual(await start(vexaSock,senderA,id(),a1),no);assert.deepEqual(await correct(vexaSock,senderA,id(),a1),no);assert.deepEqual(await correct(evoSock,foreign,id(),a1),no);
  // Raw six-digit code crosses the local socket only; actual bridge computes the V2 MAC,
  // DB stores/compares the expected binary MAC, and only the verified sender+bot can advance.
@@ -177,9 +182,16 @@ try{
  const expectedHash=Buffer.from(linkHash(a1),'hex');
  assert.deepEqual(stored,{link_hash:expectedHash,code_mac:telegramProofMac({proofKey,attempt:a1.attempt,linkHash:expectedHash,code:a1.code}),bot_key:'evo',telegram_id:senderA});
  assert.deepEqual(await correct(evoSock,senderA,firstCode,a1),ok);assert.deepEqual(await correct(evoSock,senderA,firstCode,a1),no);assert.deepEqual(await pend(evoSock,senderA),empty);
+ // Ready still owns proof context until confirmation. A new six-digit repeat must be
+ // intercepted by link-only poller and terminal rejected, with legacy pending unchanged.
+ assert.deepEqual(await context(evoSock,senderA),has);assert.deepEqual(await context(vexaSock,senderA),empty);
+ const readyRepeat=id();assert.deepEqual(await correct(evoSock,senderA,readyRepeat,a1),no);
+ assert.deepEqual(await context(evoSock,senderA),has);
+ assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.bot_receipts WHERE bot_key=$1 AND update_id=$2',['evo',readyRepeat]),0);
  const ready=await status(ab,a1);assert.equal(ready.status,200);assert.equal(ready.body.data.state,'ready');assert.equal(ready.body.data.identity,'Telegram ID '+senderA);
  assert.equal((await status(ab2,a1)).status,403);assert.equal((await confirm(ab2,a1,senderA)).status,403);assert.equal((await confirm(bb,a1,senderA)).status,403);
  assert.equal((await confirm(ab,a1,foreign)).status,409);assert.equal((await confirm(ab,a1,senderA)).status,200);
+ assert.deepEqual(await context(evoSock,senderA),empty);
  // An already linked Telegram identity cannot bind to a different subject even through the other bot.
  await allow(b.id);const b1=await issue(bb);assert.deepEqual(await start(vexaSock,senderA,id(),b1),no);
  assert.deepEqual(await start(vexaSock,senderB,id(),b1),ok);assert.deepEqual(await correct(vexaSock,senderB,id(),b1),ok);assert.equal((await confirm(bb,b1,senderB)).status,200);
@@ -195,22 +207,24 @@ try{
  const a3=await issue(ab);assert.deepEqual(await start(vexaSock,senderA,id(),a3),ok);const wrong=a3.code==='000000'?'000001':'000000';
  for(let i=0;i<5;i++)assert.deepEqual(await code(vexaSock,senderA,id(),wrong),no);
  assert.deepEqual(await correct(vexaSock,senderA,id(),a3),no);assert.deepEqual(await pend(vexaSock,senderA),empty);
+ assert.deepEqual(await context(vexaSock,senderA),empty);
  assert.deepEqual((await admin.query('SELECT failures,state FROM '+ns+'.attempts WHERE attempt=$1',[a3.attempt])).rows[0],{failures:5,state:'cancelled'});
  // Independent subject eligibility expiry rejects further bot proof, no durable receipt for it.
  const a4=await issue(ab);assert.deepEqual(await start(evoSock,senderC,id(),a4),ok);await allow(a.id,true,-1);
- const expiredUpdate=id();assert.deepEqual(await correct(evoSock,senderC,expiredUpdate,a4),no);assert.deepEqual(await pend(evoSock,senderC),empty);assert.equal((await confirm(ab,a4,senderC)).status,403);
+ const expiredUpdate=id();assert.deepEqual(await correct(evoSock,senderC,expiredUpdate,a4),no);assert.deepEqual(await pend(evoSock,senderC),empty);assert.deepEqual(await context(evoSock,senderC),empty);assert.equal((await confirm(ab,a4,senderC)).status,403);
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.bot_receipts WHERE bot_key=$1 AND update_id=$2',['evo',expiredUpdate]),0);
  await allow(a.id);await cancel(ab,a4);
  // The global gate remains independent and cannot leak a pending code through bridge response.
  const a5=await issue(ab);assert.deepEqual(await start(vexaSock,senderC,id(),a5),ok);
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");
- assert.deepEqual(await pend(vexaSock,senderC),empty);assert.deepEqual(await correct(vexaSock,senderC,id(),a5),no);assert.equal((await status(ab,a5)).status,503);
+ assert.deepEqual(await pend(vexaSock,senderC),empty);assert.deepEqual(await context(vexaSock,senderC),empty);assert.deepEqual(await correct(vexaSock,senderC,id(),a5),no);assert.equal((await status(ab,a5)).status,503);
  // Assert exact metadata, no raw token/key/code fields; raw material only lived in local test memory.
  const digest=codec.requestDigest(a1.key),mapping=(await admin.query('SELECT request_digest,app_session_id,attempt,key_version,state FROM '+ns+'.begin_requests WHERE request_digest=$1',[digest])).rows[0];assert.deepEqual(mapping,{request_digest:digest,app_session_id:sessionA.sessionId,attempt:a1.attempt,key_version:'fixture-v1',state:'committed'});
  const columns=await admin.query("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name IN('attempts','begin_requests','bot_receipts') ORDER BY table_name,ordinal_position",[ns]);const names=columns.rows.map(x=>x.column_name);assert.ok(!names.some(n=>['code','link','token','request_key','raw_code','raw_token'].includes(n)));
  assert.equal((await admin.query("SELECT (to_jsonb(q)::text LIKE '%'||$2||'%' OR to_jsonb(q)::text LIKE '%'||$3||'%') AS raw FROM "+ns+".begin_requests q WHERE q.request_digest=$1",[digest,a1.key,a1.link])).rows[0].raw,false);
  assert.equal((await admin.query("SELECT to_jsonb(a)::text LIKE '%'||$2||'%' AS raw FROM "+ns+".attempts a WHERE a.attempt=$1",[a1.attempt,a1.link])).rows[0].raw,false);
  assert.equal(await cnt("SELECT count(*) AS n FROM pg_stat_activity WHERE usename IN('ravdic_evoai_telegram_evo_login','ravdic_evoai_telegram_vexa_login','gateway_bridge_login') AND state LIKE 'idle in transaction%'"),0);
+ console.log('ACTUAL_LOCAL_TELEGRAM_PROOF_CONTEXT=PASS;LEGACY_PENDING_UNCHANGED;PENDING_AND_READY;READY_REPEAT_TERMINAL_REJECT;CONFIRMED_CANCELLED_EXPIRED_DISABLED_FALSE;CROSS_BOT_FOREIGN_FALSE;NO_EXTRA_RECEIPT');
  console.log('BOT_PROTECTED_SERVICE_CONFIG_REAL_LAUNCH=PASS;CLI_DEFAULT_OFF;APPROVAL;ROLE_BINDING;EXTRA_MEMBERSHIP_REJECTED;PER_QUERY_SCOPE_RECHECK;PROTECTED_CREDENTIALS;NO_ISSUE_KEYS;FIXED_UNIX_PERMISSION;NO_TCP_LISTEN;TWO_PROCESSES');
  console.log('ACTUAL_LOCAL_TELEGRAM_BOT_PG_UNIX_BRIDGE=PASS;GATEWAY_ISSUED_V2_MAC;PER_BOT_LOGIN;CLOSED_GATES;WRONG_ROLE_ROLLBACK;FOREIGN_SENDER;CROSS_BOT;DURABLE_CROSS_ATTEMPT_REPLAY;FIVE_FAILURES;SUBJECT_EXPIRY;SAME_SESSION_CONFIRM;UNIQUE_ID;NO_RAW;NO_IDLE_TX');
 }finally{
