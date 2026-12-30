@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';import net from 'node:net';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {createHmac} from 'node:crypto';
+import {createBotIngressRuntime} from './telegram_bot_ingress_runtime_candidate.mjs';
+import {createBotIngressSocketServer} from './telegram_bot_ingress_socket_candidate.mjs';
+const a='12345678-1234-4abc-9234-567890abcdef',h='aa'.repeat(32),proof=Buffer.alloc(32,8);
+const queries=[];let fail=false,hasPending=true,release=[];
+const pool={async connect(){return {async query(q){queries.push(q);if(typeof q==='string')return {rows:[]};if(fail)throw Error('fixture failed');if(q.text.includes('_pending'))return {rows:[{value:hasPending?{attempt:a,linkHash:h,state:'pending'}:null}]};return {rows:[{value:true}]};},release(x){release.push(x)}}}};
+let e=createBotIngressRuntime({pool,bot:'evo',proofKey:proof,enabled:true}),v=createBotIngressRuntime({pool,bot:'vexa',proofKey:proof,enabled:true});
+const who='7654321';
+assert.deepEqual(await e.handle({op:'pending',sender:who}),{status:'ok',pending:true});
+assert.equal((await e.handle({op:'start',sender:who,updateId:1,linkHash:h})).status,'accepted');
+assert.equal((await e.handle({op:'code',sender:who,updateId:2,code:'042137'})).status,'accepted');
+const mc=queries.find(x=>typeof x==='object'&&x.text.includes('_code'));
+const expected=createHmac('sha256',proof).update(Buffer.concat([Buffer.from('ravdic-evoai-telegram-link-v2\0','ascii'),Buffer.from(a.replaceAll('-',''),'hex'),Buffer.from([0]),Buffer.from(h,'hex'),Buffer.from([0]),Buffer.from('042137','ascii')])).digest();
+assert.deepEqual(mc.values,[who,'2',a,expected]);assert.ok(!JSON.stringify(queries).includes('042137'));
+assert.ok(queries.includes('SET LOCAL ROLE ravdic_evoai_telegram_evo'));
+assert.equal((await v.handle({op:'start',sender:who,updateId:3,linkHash:h})).status,'accepted');assert.ok(queries.includes('SET LOCAL ROLE ravdic_evoai_telegram_vexa'));
+assert.ok(queries.some(x=>typeof x==='object'&&x.text.includes('vexa_start')));
+let before=queries.length;assert.equal((await e.handle({op:'start',sender:who,updateId:3,linkHash:h,bot:'vexa'})).status,'invalid');assert.equal(queries.length,before);
+assert.equal((await createBotIngressRuntime({pool,bot:'evo',proofKey:proof,enabled:false}).handle({op:'pending',sender:who})).status,'unavailable');assert.equal(queries.length,before);
+hasPending=false;assert.equal((await v.handle({op:'code',sender:who,updateId:4,code:'111111'})).status,'rejected');hasPending=true;
+fail=true;assert.equal((await e.handle({op:'pending',sender:who})).status,'unavailable');assert.ok(queries.includes('ROLLBACK'));fail=false;
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tg-bridge-fixture-'));let server;const sock=path.join(dir,'bridge.sock');
+try{
+ server=createBotIngressSocketServer({runtime:e,enabled:true,timeoutMs:1000});
+ await new Promise((ok,err)=>{server.once('error',err);server.listen(sock,ok)});
+ const send=raw=>new Promise((ok,err)=>{const c=net.createConnection(sock,{allowHalfOpen:true});let resp='';c.on('error',err);c.on('data',x=>resp+=x.toString());c.on('end',()=>{try{ok(JSON.parse(resp))}catch(e){err(e)}});c.on('connect',()=>c.end(raw));});
+ assert.deepEqual(await send(JSON.stringify({op:'pending',sender:who})+'\n'),{status:'ok',pending:true});
+ assert.deepEqual(await send('{"op":"pending","sender":"7654321"}\n{}\n'),{status:'invalid'});
+ assert.deepEqual(await send('x'.repeat(2049)+'\n'),{status:'invalid'});
+ console.log('BOT_INGRESS_FAKE_POOL_UNIX_SOCKET_PASS;FIXED_ROLES;NO_RAW_CODE_TO_SQL;STRICT_FRAMING;DEFAULT_OFF;ROLLBACK');
+}finally{if(server)await new Promise(ok=>server.close(ok));await fs.rm(dir,{recursive:true,force:true});}
