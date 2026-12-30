@@ -7,7 +7,12 @@ import {createTelegramLinkIssueCodec,telegramProofMac} from './telegram-link-iss
 import {createBotIngressRuntime} from './telegram_bot_ingress_runtime_candidate.mjs';
 import {createBotIngressSocketServer} from './telegram_bot_ingress_socket_candidate.mjs';
 import net from 'node:net';
-import {mkdtemp,chmod,rm} from 'node:fs/promises';
+import {mkdtemp,chmod,rm,mkdir,writeFile,lstat,symlink,unlink,readdir,readlink,readFile} from 'node:fs/promises';
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {rootCertificates} from 'node:tls';
+import {fileURLToPath} from 'node:url';
+import {loadBotServiceConfig} from './telegram-bot-service-config.mjs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {makeService} from './server.mjs';
@@ -18,10 +23,10 @@ if(api.protocol!=='http:'||!['127.0.0.1','localhost'].includes(api.hostname)||ap
 const anon=process.env.ANON_KEY,service=process.env.SERVICE_ROLE_KEY;assert.ok(anon&&service);
 const auth=api.origin+'/auth/v1',verify=createBrowserBearerVerifier({authBase:auth,publicKey:anon,localFixture:true});
 const gen=()=>randomBytes(32).toString('base64url'),authorityKey=randomUUID(),ns='ravdic_evoai_telegram_private';
-const admin=new pg.Pool({connectionString:db.toString(),max:3});const pools=[],sockets=[];let server,disabledServer,dir;
+const admin=new pg.Pool({connectionString:db.toString(),max:3});const pools=[],sockets=[],children=[],roleUrls=new Map();let server,disabledServer,dir;
 async function post(path,body,key=anon){const r=await fetch(auth+path,{method:'POST',headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error'});assert.ok(r.ok,'local Auth status='+r.status);return r.json();}
 async function account(){const email='telegram-fixture-'+randomUUID()+'@example.test',password='Fixture-'+gen(),u=await post('/admin/users',{email,password,email_confirm:true},service);await admin.query("INSERT INTO public.ravdic_user_products(user_id,product_key,allowed) VALUES($1,'evoai',true)",[u.id]);await admin.query("INSERT INTO ravdic_desktop_grant_private.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,true,statement_timestamp()+interval '1 day')",[u.id]);return {id:u.id,email,password};}
-async function role(name,parent){const pwd=gen();await admin.query("CREATE ROLE "+name+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pwd+"'; GRANT "+parent+" TO "+name);const url=new URL(db.toString());url.username=name;url.password=pwd;const p=new pg.Pool({connectionString:url.toString(),max:3});pools.push(p);return p;}
+async function role(name,parent){const pwd=gen();await admin.query("CREATE ROLE "+name+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pwd+"'; GRANT "+parent+" TO "+name+" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE");const url=new URL(db.toString());url.username=name;url.password=pwd;roleUrls.set(name,url.toString());const p=new pg.Pool({connectionString:url.toString(),max:3});pools.push(p);return p;}
 async function call(pool,role,fn,args,casts){const client=await pool.connect();try{await client.query('BEGIN');await client.query('SET LOCAL ROLE '+role);const params=casts.map((x,i)=>'$'+(i+1)+'::'+x).join(',');const r=await client.query('SELECT '+ns+'.'+fn+'('+params+') AS value',args);await client.query('COMMIT');return r.rows[0].value;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
 const allow=(id,enabled=true,seconds=300)=>admin.query('INSERT INTO '+ns+'.pilot_subjects(subject_id,enabled,allowed_until) VALUES($1,$2,clock_timestamp()+make_interval(secs=>$3)) ON CONFLICT(subject_id) DO UPDATE SET enabled=excluded.enabled,allowed_until=excluded.allowed_until',[id,enabled,seconds]);
 try{
@@ -29,7 +34,7 @@ try{
  // The previous disposable regression leaves its synthetic records intact; only disable its eligibility.
  await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE enabled');
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");
- const gateway=await role('gateway_bridge_login','ravdic_evoai_gateway'),evo=await role('tg_bridge_evo_login','ravdic_evoai_telegram_evo'),vexa=await role('tg_bridge_vexa_login','ravdic_evoai_telegram_vexa');
+ const gateway=await role('gateway_bridge_login','ravdic_evoai_gateway'),evo=await role('ravdic_evoai_telegram_evo_login','ravdic_evoai_telegram_evo'),vexa=await role('ravdic_evoai_telegram_vexa_login','ravdic_evoai_telegram_vexa');
  const runtime=createPgGatewayRuntime({pool:gateway,authorityKey,activeKeyVersion:'local',keyring:new Map([['local',randomBytes(32)]]),accessTtlMs:600000,refreshTtlMs:86400000});
  async function device(a,id){const login=await post('/token?grant_type=password',{email:a.email,password:a.password}),proof=await verify(login.access_token),v=gen(),uri='http://127.0.0.1:49157/callback',flow=await runtime.beginBrowser({redirectUri:uri,state:gen(),challenge:createHash('sha256').update(v).digest('base64url'),method:'site'});const consent=await runtime.finishBrowser({...flow,proof,approve:true});assert.ok(consent?.code);const ex=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:consent.code,verifier:v,redirectUri:uri},idempotencyKey:randomUUID()});assert.equal(ex.status,200);const bearer=ex.data.access;const reg=await runtime.backend.registerDevice({bearer,body:{deviceId:id,name:'Fixture',platform:'windows',version:'1'},idempotencyKey:randomUUID()});assert.equal(reg.status,200);return ex.data;}
  const a=await account(),b=await account(),sessionA=await device(a,'tg-bridge-a1'),sessionA2=await device(a,'tg-bridge-a2'),sessionB=await device(b,'tg-bridge-b1');let ab=sessionA.access;const ab2=sessionA2.access,bb=sessionB.access;
@@ -65,8 +70,64 @@ try{
   const c=net.createConnection({path:socketPath,allowHalfOpen:true}),parts=[];c.setTimeout(8000,()=>c.destroy(Error('fixture socket timeout')));
   c.on('connect',()=>c.end(JSON.stringify(req)+'\n'));c.on('data',x=>parts.push(x));c.on('error',reject);c.on('end',()=>{try{const raw=Buffer.concat(parts).toString('utf8');assert.ok(raw.endsWith('\n')&&!raw.slice(0,-1).includes('\n'));resolve(JSON.parse(raw));}catch(e){reject(e);}});
  });
+ // Run the real service entrypoint/config default-off; production CLI has no fixture escape.
+ const cliPath=fileURLToPath(new URL('./telegram-bot-service.mjs',import.meta.url));
+ const cleanEnv={PATH:process.env.PATH,EVOAI_TELEGRAM_BOT:'evo'};
+ const offCli=spawnSync(process.execPath,[cliPath,'evo'],{env:cleanEnv,encoding:'utf8'});
+ assert.equal(offCli.status,0);assert.equal(offCli.stdout.trim(),'BOT_BRIDGE_DISABLED');assert.equal(offCli.stderr,'');
+ const unapprovedCli=spawnSync(process.execPath,[cliPath,'evo'],{env:{...cleanEnv,EVOAI_TELEGRAM_BOT_BRIDGE_ENABLED:'true'},encoding:'utf8'});
+ assert.equal(unapprovedCli.status,1);assert.equal(unapprovedCli.stderr.trim(),'BOT_BRIDGE_START_REJECTED');
+ const fresh=async(bot)=>{
+  const runtimeDir=join(dir,bot+'-run'),creds=join(dir,bot+'-cred');await mkdir(runtimeDir,{mode:0o750});await chmod(runtimeDir,0o750);await mkdir(creds,{mode:0o700});
+  const write=(name,raw)=>writeFile(join(creds,name),raw,{mode:0o400});
+  await write('telegram-db-url',roleUrls.get('ravdic_evoai_telegram_'+bot+'_login'));
+  await write('telegram-db-ca.pem',rootCertificates[0]);await write('telegram-proof-key',proofKey.toString('base64'));
+  const env={PATH:process.env.PATH,EVOAI_TELEGRAM_BOT:bot,EVOAI_TELEGRAM_BOT_BRIDGE_ENABLED:'true',EVOAI_TELEGRAM_BOT_BRIDGE_APPROVED:'true',CREDENTIALS_DIRECTORY:creds};
+  return {runtimeDir,creds,env,write};
+ };
+ const fE=await fresh('evo'),fV=await fresh('vexa');
+ const parse=f=>loadBotServiceConfig(f.env,f.env.EVOAI_TELEGRAM_BOT,{fixtureRuntimeDir:f.runtimeDir});
+ const rejected=f=>assert.throws(()=>parse(f),/BOT_SERVICE_CONFIG_REJECTED/);
+ for(const f of [fE,fV]){
+  assert.equal(parse(f).socketPath,join(f.runtimeDir,'ingress.sock'));assert.deepEqual(parse(f).proofKey,proofKey);
+  // Raw env secrets, wrong role, URI downgrade, altered credential directory and extra issue key fail closed.
+  rejected({...f,env:{...f.env,EVOAI_TELEGRAM_ISSUE_KEY:'forbidden'}});rejected({...f,env:{...f.env,PGOPTIONS:'-c sslmode=disable'}});
+  rejected({...f,env:{...f.env,EVOAI_TELEGRAM_BOT_BRIDGE_APPROVED:'false'}});
+  const other=f===fE?'vexa':'evo',name='telegram-db-url',own=roleUrls.get('ravdic_evoai_telegram_'+f.env.EVOAI_TELEGRAM_BOT+'_login');
+  await chmod(join(f.creds,name),0o600);await f.write(name,roleUrls.get('ravdic_evoai_telegram_'+other+'_login'));await chmod(join(f.creds,name),0o400);rejected(f);
+  await chmod(join(f.creds,name),0o600);await f.write(name,own+'?sslmode=disable');await chmod(join(f.creds,name),0o400);rejected(f);
+  await chmod(join(f.creds,name),0o600);await f.write(name,own);await chmod(join(f.creds,name),0o400);
+  const proof=join(f.creds,'telegram-proof-key');await chmod(proof,0o640);rejected(f);await chmod(proof,0o400);
+  await f.write('telegram-issue-keyring.json','{}');rejected(f);await unlink(join(f.creds,'telegram-issue-keyring.json'));
+  await unlink(proof);await symlink(join(f.creds,name),proof);rejected(f);await unlink(proof);await f.write('telegram-proof-key',proofKey.toString('base64'));
+  await chmod(f.runtimeDir,0o770);rejected(f);await chmod(f.runtimeDir,0o750);
+  await chmod(f.creds,0o750);rejected(f);await chmod(f.creds,0o700);
+  assert.equal(parse(f).enabled,true);
+ }
+ const serviceUrl=new URL('./telegram-bot-service.mjs',import.meta.url).href,configUrl=new URL('./telegram-bot-service-config.mjs',import.meta.url).href;
+ const fixtureCode=`import {launchBotService} from '${serviceUrl}';import {loadBotServiceConfig} from '${configUrl}';
+  try{const bot=process.argv[1],dir=process.argv[2];const s=await launchBotService(loadBotServiceConfig(process.env,bot,{fixtureRuntimeDir:dir}));
+  console.log('FIXTURE_SCOPE_READY');process.once('SIGTERM',()=>void s.stop());}catch{console.error('FIXTURE_SCOPE_REJECTED');process.exitCode=1;}`;
+ const launchProcess=async(f,expectReady=true)=>{
+  const child=spawn(process.execPath,['--input-type=module','-e',fixtureCode,f.env.EVOAI_TELEGRAM_BOT,f.runtimeDir],{env:f.env,stdio:['ignore','pipe','pipe']});
+  children.push(child);let output='',err='';child.stdout.on('data',x=>output+=x.toString());child.stderr.on('data',x=>err+=x.toString());
+  if(!expectReady){const [rc]=await once(child,'exit');assert.equal(rc,1);assert.equal(err.trim(),'FIXTURE_SCOPE_REJECTED');assert.equal(output,'');return;}
+  for(let i=0;i<100&&!output.includes('FIXTURE_SCOPE_READY');i++){if(child.exitCode!==null)throw Error('fixture process failed');await new Promise(r=>setTimeout(r,100));}
+  assert.equal(output.trim(),'FIXTURE_SCOPE_READY');assert.equal(err,'');const path=join(f.runtimeDir,'ingress.sock'),ss=await lstat(path);
+  assert.equal(ss.isSocket(),true);assert.equal(ss.uid,process.geteuid());assert.equal(ss.gid,process.getegid());assert.equal(ss.mode&0o777,0o660);
+  // Linux process fd inspection: no public TCP LISTEN owned by bridge.
+  const fdDir='/proc/'+child.pid+'/fd',owned=new Set();for(const n of await readdir(fdDir)){try{const v=await readlink(join(fdDir,n));if(/^socket:\\[\\d+\\]$/.test(v))owned.add(v.slice(8,-1));}catch(e){if(e.code!=='ENOENT')throw e;}}
+  assert.ok(owned.size>0);for(const proto of ['tcp','tcp6']){const lines=(await readFile('/proc/'+child.pid+'/net/'+proto,'utf8')).trim().split('\\n').slice(1);for(const line of lines){const cols=line.trim().split(/\\s+/);assert.ok(!(cols[3]==='0A'&&owned.has(cols[9])));}}
+  return path;
+ };
+ // Actual scoped DB rejects extra memberships before opening any Unix listener; no secrets logged.
+ await admin.query('GRANT ravdic_evoai_telegram_vexa TO ravdic_evoai_telegram_evo_login WITH ADMIN FALSE, INHERIT FALSE, SET TRUE');
+ await launchProcess(fE,false);await assert.rejects(lstat(join(fE.runtimeDir,'ingress.sock')),e=>e.code==='ENOENT');
+ await admin.query('REVOKE ravdic_evoai_telegram_vexa FROM ravdic_evoai_telegram_evo_login');
+ const launchedEvo=await launchProcess(fE),launchedVexa=await launchProcess(fV);
+ // Existing fixture stubs below still exercise runtime and transport negative combinations.
  const evoRuntime=createBotIngressRuntime({pool:evo,bot:'evo',proofKey,enabled:true}),vexaRuntime=createBotIngressRuntime({pool:vexa,bot:'vexa',proofKey,enabled:true});
- const evoSock=await launchSocket('evo',evoRuntime),vexaSock=await launchSocket('vexa',vexaRuntime);
+ const evoSock=launchedEvo,vexaSock=launchedVexa;
  const offSock=await launchSocket('off-runtime',createBotIngressRuntime({pool:evo,bot:'evo',proofKey}),true),offTransport=await launchSocket('off-transport',evoRuntime,false);
  const wrongRuntime=createBotIngressRuntime({pool:evo,bot:'vexa',proofKey,enabled:true}),wrongSock=await launchSocket('wrong-role',wrongRuntime);
  const gwWrong=createBotIngressRuntime({pool:gateway,bot:'evo',proofKey,enabled:true});
@@ -90,6 +151,10 @@ try{
  // continues to work after this actual database permission error, not merely a fake throw.
  assert.deepEqual(await pend(wrongSock,senderA),{status:'unavailable'});assert.deepEqual(await gwWrong.handle({op:'pending',sender:senderA}),{status:'unavailable'});
  assert.deepEqual(await pend(evoSock,senderA),empty);
+ // Revalidate the actual login scope on every acquired connection, even after launch.
+ await admin.query('GRANT ravdic_evoai_telegram_vexa TO ravdic_evoai_telegram_evo_login WITH ADMIN FALSE, INHERIT FALSE, SET TRUE');
+ assert.deepEqual(await pend(evoSock,senderA),{status:'unavailable'});assert.deepEqual(await pend(vexaSock,senderA),empty);
+ await admin.query('REVOKE ravdic_evoai_telegram_vexa FROM ravdic_evoai_telegram_evo_login');assert.deepEqual(await pend(evoSock,senderA),empty);
  assert.equal((await http(ab,randomUUID())).status,503);
  assert.deepEqual(await callSocket(evoSock,{op:'start',sender:senderA,updateId:id(),linkHash:randomBytes(32).toString('hex')}),no);
  // Direct table reads from the bot roles and gateway begin from a bot role stay forbidden.
@@ -145,9 +210,11 @@ try{
  const columns=await admin.query("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name IN('attempts','begin_requests','bot_receipts') ORDER BY table_name,ordinal_position",[ns]);const names=columns.rows.map(x=>x.column_name);assert.ok(!names.some(n=>['code','link','token','request_key','raw_code','raw_token'].includes(n)));
  assert.equal((await admin.query("SELECT (to_jsonb(q)::text LIKE '%'||$2||'%' OR to_jsonb(q)::text LIKE '%'||$3||'%') AS raw FROM "+ns+".begin_requests q WHERE q.request_digest=$1",[digest,a1.key,a1.link])).rows[0].raw,false);
  assert.equal((await admin.query("SELECT to_jsonb(a)::text LIKE '%'||$2||'%' AS raw FROM "+ns+".attempts a WHERE a.attempt=$1",[a1.attempt,a1.link])).rows[0].raw,false);
- assert.equal(await cnt("SELECT count(*) AS n FROM pg_stat_activity WHERE usename IN('tg_bridge_evo_login','tg_bridge_vexa_login','gateway_bridge_login') AND state LIKE 'idle in transaction%'"),0);
+ assert.equal(await cnt("SELECT count(*) AS n FROM pg_stat_activity WHERE usename IN('ravdic_evoai_telegram_evo_login','ravdic_evoai_telegram_vexa_login','gateway_bridge_login') AND state LIKE 'idle in transaction%'"),0);
+ console.log('BOT_PROTECTED_SERVICE_CONFIG_REAL_LAUNCH=PASS;CLI_DEFAULT_OFF;APPROVAL;ROLE_BINDING;EXTRA_MEMBERSHIP_REJECTED;PER_QUERY_SCOPE_RECHECK;PROTECTED_CREDENTIALS;NO_ISSUE_KEYS;FIXED_UNIX_PERMISSION;NO_TCP_LISTEN;TWO_PROCESSES');
  console.log('ACTUAL_LOCAL_TELEGRAM_BOT_PG_UNIX_BRIDGE=PASS;GATEWAY_ISSUED_V2_MAC;PER_BOT_LOGIN;CLOSED_GATES;WRONG_ROLE_ROLLBACK;FOREIGN_SENDER;CROSS_BOT;DURABLE_CROSS_ATTEMPT_REPLAY;FIVE_FAILURES;SUBJECT_EXPIRY;SAME_SESSION_CONFIRM;UNIQUE_ID;NO_RAW;NO_IDLE_TX');
 }finally{
+ for(const child of children){if(child.exitCode===null){child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,7000))]);if(child.exitCode===null)child.kill('SIGKILL');}}
  for(const s of sockets)if(s.listening)await new Promise(ok=>s.close(ok));
  for(const s of [server,disabledServer])if(s?.listening)await new Promise(ok=>s.close(ok));
  if(dir)await rm(dir,{recursive:true,force:true});for(const p of pools)await p.end();await admin.end();
