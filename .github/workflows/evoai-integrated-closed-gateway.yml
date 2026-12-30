@@ -1,7 +1,7 @@
-name: EvoAI password BFF isolated acceptance
+name: EvoAI Telegram ingress roles isolated acceptance
 on:
   push:
-    branches: ['work/evoai-cloud-060-password-bff-20261230']
+    branches: ['work/evoai-cloud-061-telegram-ingress-roles-20261230']
 permissions:
   contents: read
 jobs:
@@ -91,6 +91,13 @@ jobs:
           node --check services/evoai-gateway/web/bff-app.mjs
           node services/evoai-gateway/src/server-bff-package-test.mjs
           node services/evoai-gateway/src/provider-bff-http-test.mjs
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-link-fixture-review.sql"
+          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-link-fixture-review.sql" > /tmp/telegram-link-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-link-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-bot-ingress-role-review.sql"
+          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-bot-ingress-role-review.sql" > /tmp/telegram-bot-roles-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-bot-roles-local.sql
+          node services/evoai-gateway/src/telegram-bot-ingress-role-test.mjs
       - name: Build actual BFF container and verify disabled startup
         run: |
           set -euo pipefail
