@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Owner-reviewed closed bridge start/stop candidate. No persistent enable or poller changes."""
-import getpass,grp,hashlib,hmac,json,os,pathlib,pwd,re,select,stat,subprocess,sys,time
+import getpass,grp,hashlib,hmac,json,os,pathlib,pwd,re,select,signal,stat,subprocess,sys,time
 
 BOTS=('evo','vexa')
 UIDS={'evo':992,'vexa':991}
@@ -258,6 +258,7 @@ def prompt_password():
     return getpass.getpass('Enter RAVDIC Cloud DATABASE administrator password (hidden): ')
 def launch_meta():
     return subprocess.Popen(['/usr/bin/node',str(helper()),'--verify-main-closed-metadata'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin'},close_fds=True)
+def alarm_stop(_signum,_frame):stop()
 def start_closed(src,digest):
     installed();source_credentials();ids=service_identities();poller_before=poller_groups(ids)
     rootpath(SYSTEMD_RUNTIME,'dir');rootpath(APPROVAL.parent,'dir')
@@ -267,7 +268,7 @@ def start_closed(src,digest):
         if not absent(runpath(b)) or not absent(dropdir(b)) or not absent(PERSISTENT/(unit(b)+'.d')) or not absent(CREDS/b/'approved'):stop()
     for p in [PERSISTENT/'evoai-telegram-bridge@.service.d',SYSTEMD_RUNTIME/'evoai-telegram-bridge@.service.d']:
         if not absent(p):stop()
-    state={'records':[],'attempted':[],'complete':False};p=None;password=''
+    state={'records':[],'attempted':[],'complete':False};p=None;password='';alarm_previous=None
     try:
         mkdir_new(APPROVAL,0o700);record(state,APPROVAL,'dir',0o700)
         data=copy_helper(src,digest);record(state,helper(),'file',0o400,data);persist(state)
@@ -276,6 +277,8 @@ def start_closed(src,digest):
         p=launch_meta()
         p.stdin.write(password.encode()+b'\n');p.stdin.flush();password=''
         await_line(p,b'BRIDGE_CLOSED_METADATA_LOCK_READY',15)
+        # Bound entire startup/postflight strictly below the metadata transaction idle limit.
+        alarm_previous=signal.signal(signal.SIGALRM,alarm_stop);signal.setitimer(signal.ITIMER_REAL,50)
         for b in BOTS:
             write_new(marker(b),MARKER,0o400);record(state,marker(b),'file',0o400,MARKER)
             mkdir_new(dropdir(b),0o755);record(state,dropdir(b),'dir',0o755)
@@ -296,9 +299,12 @@ def start_closed(src,digest):
         p.stdin.write(b'VERIFY_RELEASE\n');p.stdin.flush();await_line(p,b'BRIDGE_CLOSED_METADATA_RELEASED',15)
         p.stdin.close();p.wait(timeout=5)
         if p.returncode!=0:stop()
-        p=None;state['complete']=True;persist(state);valid_records(state)
+        p=None;signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,alarm_previous);alarm_previous=None
+        state['complete']=True;persist(state);valid_records(state)
         print('BRIDGE_CLOSED_RUNTIME_READY_TWO_UNIX_LISTENERS_NO_POLLER_OR_BOOT_ENABLE')
     except Exception:
+        if alarm_previous is not None:
+            signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,alarm_previous)
         try:
             if state['records']:cleanup(state)
         finally:stop_meta(p);password=''
