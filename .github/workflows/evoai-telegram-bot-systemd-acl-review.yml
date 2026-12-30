@@ -171,12 +171,12 @@ jobs:
             printf 'postgresql://ravdic_evoai_telegram_%s_login:fictional-only@db.%s.supabase.co:5432/postgres' "$b" "$project" | sudo tee "$d/telegram-db-url" >/dev/null
             "$nodebin" -p 'require("tls").rootCertificates[0]' | sudo tee "$d/telegram-db-ca.pem" >/dev/null
             "$nodebin" -p 'Buffer.alloc(32,42).toString("base64")' | sudo tee "$d/telegram-proof-key" >/dev/null
-            sudo chmod 0400 "$d/"*
+            sudo chmod 0400 "$d/telegram-db-url" "$d/telegram-db-ca.pem" "$d/telegram-proof-key"
             sudo chmod 0500 "$d"
             sudo /usr/bin/setfacl -m "u:$u:r-x" "$d"
-            sudo /usr/bin/setfacl -m "u:$u:r--" "$d/"*
-            test "$(stat -c '%u:%g:%a' "$d")" = 0:0:550
-            test "$(stat -c '%u:%g:%a' "$d/telegram-proof-key")" = 0:0:440
+            sudo /usr/bin/setfacl -m "u:$u:r--" "$d/telegram-db-url" "$d/telegram-db-ca.pem" "$d/telegram-proof-key"
+            test "$(sudo stat -c '%u:%g:%a' "$d")" = 0:0:550
+            test "$(sudo stat -c '%u:%g:%a' "$d/telegram-proof-key")" = 0:0:440
             sudo mount -o remount,ro,nosuid,nodev,noexec "$d"
           done
           run() {
