@@ -1,7 +1,7 @@
-name: EvoAI independent synchronization pilot isolated acceptance
+name: EvoAI independent Telegram link pilot isolated acceptance
 on:
   push:
-    branches: ['work/evoai-cloud-062-sync-independent-pilot-20261230']
+    branches: ['work/evoai-cloud-063-telegram-independent-pilot-20261230']
 permissions:
   contents: read
 jobs:
@@ -99,13 +99,11 @@ jobs:
           node --check services/evoai-gateway/web/bff-app.mjs
           node services/evoai-gateway/src/server-bff-package-test.mjs
           node services/evoai-gateway/src/provider-bff-http-test.mjs
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-link-fixture-review.sql"
-          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-link-fixture-review.sql" > /tmp/telegram-link-local.sql
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-link-local.sql
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-bot-ingress-role-review.sql"
-          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-bot-ingress-role-review.sql" > /tmp/telegram-bot-roles-local.sql
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-bot-roles-local.sql
-          node services/evoai-gateway/src/telegram-bot-ingress-role-test.mjs
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-link-independent-pilot-review.sql"
+          test "$(psql "$DB_URL" -At -c "SELECT to_regnamespace('ravdic_evoai_telegram_private') IS NULL;")" = t
+          awk '{ if ($0=="ROLLBACK;") print "COMMIT;"; else print; }' "$dir/telegram-link-independent-pilot-review.sql" > /tmp/telegram-link-independent-pilot-local.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/telegram-link-independent-pilot-local.sql
+          node services/evoai-gateway/src/telegram-link-independent-pilot-test.mjs
       - name: Build actual BFF container and verify disabled startup
         run: |
           set -euo pipefail
