@@ -10,7 +10,7 @@ const eventId=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const code=v=>typeof v==='string'&&/^[0-9]{6}$/.test(v);
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
-const valid=x=> exact(x,['op','sender'])&&x.op==='pending'&&sender(x.sender)
+const valid=x=> exact(x,['op','sender'])&&['pending','proof_context'].includes(x.op)&&sender(x.sender)
  ||exact(x,['op','sender','updateId','linkHash'])&&x.op==='start'&&sender(x.sender)&&eventId(x.updateId)&&hex(x.linkHash)
  ||exact(x,['op','sender','updateId','code'])&&x.op==='code'&&sender(x.sender)&&eventId(x.updateId)&&code(x.code);
 const pending=v=>exact(v,['attempt','linkHash','state'])&&uuid(v.attempt)&&hex(v.linkHash)&&['pending','ready'].includes(v.state);
@@ -41,6 +41,9 @@ export function createBotIngressRuntime({pool,bot,proofKey,enabled=false}){
     const v=await query('pending',[request.sender]);
     if(v!==null&&!pending(v))throw Error('BRIDGE_RESPONSE');
     if(request.op==='pending')response={status:'ok',pending:v!==null&&v.state==='pending'};
+    // Additive local-only proof privacy query: ready remains a protected proof context.
+    // Preserve legacy pending=false for ready; no new SQL API or grants.
+    else if(request.op==='proof_context')response={status:'ok',pending:v!==null};
     else if(v===null||v.state!=='pending')response=rejected();
     else{
      const mac=proofMac(key,v.attempt,v.linkHash,request.code),r=await query('code',[request.sender,String(request.updateId),v.attempt,mac]);
