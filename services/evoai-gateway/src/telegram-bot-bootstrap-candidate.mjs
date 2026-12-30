@@ -8,7 +8,6 @@ import {join,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const ns='ravdic_evoai_telegram_private';
 const bots=['evo','vexa'],role=b=>'ravdic_evoai_telegram_'+b,login=b=>role(b)+'_login';
-const ordinary=(s)=>typeof s==='string'&&/^[A-Za-z0-9._-]+$/.test(s);
 const lockedTables=['control','pilot_subjects','attempts','links','bot_receipts','begin_requests'];
 const project='zzjfceazpjpavnyyigek',host='aws-0-eu-west-1.pooler.supabase.com';
 const finalDir='/etc/ravdic/evoai-telegram-bridge-credentials',sourceDir='/etc/ravdic/evoai-gateway-credentials';
@@ -63,7 +62,7 @@ export function scramVerifier(password,salt=randomBytes(16)){
  salted.fill(0);client.fill(0);return 'SCRAM-SHA-256$4096:'+salt.toString('base64')+'$'+stored+':'+server;
 }
 async function acquire(c){
- await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='10s'");await c.query("SET LOCAL lock_timeout='3s'");
+ await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='10s'");await c.query("SET LOCAL lock_timeout='3s'");await c.query("SET LOCAL idle_in_transaction_session_timeout='20s'");
  await c.query("SELECT pg_advisory_xact_lock(hashtext('ravdic.evoai.telegram.bot-login.bootstrap'))");
 }
 async function gate(c){
@@ -91,12 +90,14 @@ async function scope(c,ids,activated){
  const rows=await identities(c);if(rows.length!==2||rows.some((r,i)=>r.rolname!==ids[i].rolname||r.oid!==ids[i].oid))fail('BOOTSTRAP_LOGIN_IDENTITY_CHANGED');
  for(const b of bots){
   const l=login(b),r=role(b),other=role(b==='evo'?'vexa':'evo');
-  const m=(await c.query(`SELECT x.rolcanlogin AS login,NOT(x.rolinherit OR x.rolsuper OR x.rolcreaterole OR x.rolcreatedb OR x.rolreplication OR x.rolbypassrls) AS restricted,x.rolconnlimit AS limit,
+  const m=(await c.query(`SELECT x.rolcanlogin AS login,NOT(x.rolinherit OR x.rolsuper OR x.rolcreaterole OR x.rolcreatedb OR x.rolreplication OR x.rolbypassrls) AS restricted,x.rolconnlimit AS conn_limit,
     (SELECT count(*)::int FROM pg_auth_members m WHERE m.member=x.oid) AS memberships,
     EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles y ON y.oid=m.roleid WHERE m.member=x.oid AND y.rolname=$2 AND m.set_option AND NOT m.inherit_option AND NOT m.admin_option) AS exact,
-    NOT has_schema_privilege(x.oid,$3,'USAGE') AS no_direct,NOT pg_has_role(x.oid,'ravdic_evoai_gateway','SET') AS no_gateway,NOT pg_has_role(x.oid,$4::name,'SET') AS no_other
+    NOT has_schema_privilege(x.oid,$3::text,'USAGE') AS no_direct,NOT pg_has_role(x.oid,'ravdic_evoai_gateway','SET') AS no_gateway,NOT pg_has_role(x.oid,$4::name,'SET') AS no_other
     FROM pg_roles x WHERE x.rolname=$1`,[l,r,ns,other])).rows[0];
-  if(!m||m.login!==activated||m.limit!==3||m.memberships!==1||!['restricted','exact','no_direct','no_gateway','no_other'].every(k=>m[k]===true))fail('BOOTSTRAP_LOGIN_SCOPE_STOP');
+  if(!m||m.login!==activated||m.conn_limit!==3||m.memberships!==1||!['restricted','exact','no_direct','no_gateway','no_other'].every(k=>m[k]===true))fail('BOOTSTRAP_LOGIN_SCOPE_STOP');
+  const own=(await c.query("SELECT x.rolname AS member,m.admin_option,m.inherit_option,m.set_option FROM pg_auth_members m JOIN pg_roles y ON y.oid=m.roleid JOIN pg_roles x ON x.oid=m.member WHERE y.rolname=$1",[l])).rows;
+  if(own.some(x=>x.member!=='postgres'||!x.admin_option||x.inherit_option||x.set_option))fail('BOOTSTRAP_LOGIN_GRANT_STOP');
   const a=(await c.query("SELECT x.rolname AS member,m.admin_option,m.inherit_option,m.set_option FROM pg_auth_members m JOIN pg_roles y ON y.oid=m.roleid JOIN pg_roles x ON x.oid=m.member WHERE y.rolname=$1",[r])).rows;
   if(a.filter(x=>x.member===l&&x.set_option&&!x.inherit_option&&!x.admin_option).length!==1||a.some(x=>x.member!==l&&!(x.member==='postgres'&&x.admin_option&&!x.inherit_option&&!x.set_option)))fail('BOOTSTRAP_PARENT_MEMBERSHIP_STOP');
  }
@@ -167,6 +168,7 @@ function uri(bot,password){
 }
 function tlsClient(user,password,ca){
  return async()=>{const c=new pg.Client({host,port:5432,database:'postgres',user,password,ssl:{rejectUnauthorized:true,ca},connectionTimeoutMillis:5000,query_timeout:15000});
+  c.on('error',()=>{});
   try{await c.connect();const t=c.connection.stream;if(!t?.encrypted||!t.authorized)fail('BOOTSTRAP_TLS_STOP');return c;}catch{await end(c);throw Error('BOOTSTRAP_TLS_STOP');}
  };
 }
