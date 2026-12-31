@@ -1,7 +1,7 @@
 name: EvoAI stopped-only proof context patch review
 on:
   push:
-    branches: ['work/evoai-cloud-078-guarded-profile-retained-reactivation-review-20261231']
+    branches: ['work/evoai-cloud-079-menu-readonly-db-review-20261231']
 permissions:
   contents: read
 jobs:
