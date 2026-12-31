@@ -430,9 +430,11 @@ try{
  const ce=await runtime.finishBrowser({...fe,proof:proofExtra,approve:true});
  const xe=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:ce.code,verifier:ve,redirectUri:ue},idempotencyKey:randomUUID()});
  assert.equal(xe.status,200);
- await assert.rejects(openTg());
+ await assert.rejects(openTg(),e=>e.code==='ERR_ASSERTION'&&e.actual?.total_live===2&&e.actual?.registered_live===1&&JSON.stringify({...e.actual,total_live:1})===JSON.stringify(e.expected));
  assert.equal((await admin.query("SELECT mode FROM "+ns+".control")).rows[0].mode,'disabled');
- const logoutExtra=await http(xe.data.access,randomUUID(),{},'/v1/auth/logout');
+ assert.equal((await admin.query("SELECT enabled FROM "+ns+".pilot_subjects WHERE subject_id=$1",[c.id])).rows[0].enabled,false);
+ sameSnapshot(await snap(),retained,'EXTRA_SESSION_GUARD_RETAINED_ROWS_CHANGED');
+ const logoutExtra=await http(xe.data.access,randomUUID(),{sessionId:xe.data.sessionId},'/v1/auth/logout');
  assert.equal(logoutExtra.status,200);
  await openTg();
  assert.equal((await status(oldBearer,oldAttempt)).status,401);
