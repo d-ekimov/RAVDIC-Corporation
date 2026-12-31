@@ -79,9 +79,11 @@ try{
  assert.throws(()=>makeService({...config,telegramApproved:false},{runtime,verifyBrowserBearer:verify,telegramRuntime:telegram}),/Explicit Telegram pilot/);
  server=await listen(create());
  disabledServer=await listen(makeService({...config,telegramEnabled:false,telegramApproved:false},{runtime,verifyBrowserBearer:verify,telegramRuntime:telegram}));
+ // Separate trusted proxy fixture addresses model independent client networks; never change the real limiter.
+ let fixtureClientIp='192.0.2.10';
  const http=(bearer,key,body={},path='/v1/telegram/link',srv=server,method='POST',overrides={})=>new Promise((resolve,reject)=>{
   const bytes=['GET','HEAD'].includes(method)?null:Buffer.from(JSON.stringify(body));
-  const headers={host:new URL(origin).host,'x-ravdic-version':'1','x-ravdic-proxy-token':config.proxyToken,'x-ravdic-client-ip':'127.0.0.1','idempotency-key':key,...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),...overrides};
+  const headers={host:new URL(origin).host,'x-ravdic-version':'1','x-ravdic-proxy-token':config.proxyToken,'x-ravdic-client-ip':fixtureClientIp,'idempotency-key':key,...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),...overrides};
   if(bearer)headers.authorization='Bearer '+bearer;
   const req=httpRequest({hostname:'127.0.0.1',port:srv.address().port,path,method,headers},res=>{const parts=[];res.on('data',x=>parts.push(x));res.on('end',()=>{try{const raw=Buffer.concat(parts).toString();if(res.statusCode!==200)assert.equal(raw,'');resolve({status:res.statusCode,body:raw?JSON.parse(raw):null});}catch(e){reject(e);}});});
   req.setTimeout(15000,()=>req.destroy(Error('fixture HTTP timeout')));req.on('error',reject);req.end(bytes??undefined);
@@ -249,6 +251,10 @@ try{
  await allow(b.id);const b1=await issue(bb);assert.deepEqual(await start(vexaSock,senderA,id(),b1),no);
  assert.deepEqual(await start(vexaSock,senderB,id(),b1),ok);assert.deepEqual(await correct(vexaSock,senderB,id(),b1),ok);assert.equal((await confirm(bb,b1,senderB)).status,200);
  await unlink(bb);await unlink(ab);assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[a.id]),0);console.log('ACTUAL_LOCAL_TELEGRAM_UNLINK_BEFORE_EXPIRY=PASS');
+ // Remaining replay/failure scenarios use another documentation-only client network.
+ // The same subject, bearer, session and bot identities persist across this network change.
+ // The real 30/60s Telegram per-IP bucket remains enforced; the expanded fixture exceeds it in aggregate.
+ fixtureClientIp='192.0.2.11';
  const a2=await issue(ab);
  // Durable replay spans attempts, not only the current in-memory socket request. Same bot update
  // IDs previously consumed are rejected even with a new valid token/code, while new IDs work.
@@ -281,6 +287,14 @@ try{
  assert.equal((await admin.query("SELECT (to_jsonb(q)::text LIKE '%'||$2||'%' OR to_jsonb(q)::text LIKE '%'||$3||'%') AS raw FROM "+ns+".begin_requests q WHERE q.request_digest=$1",[digest,a1.key,a1.link])).rows[0].raw,false);
  assert.equal((await admin.query("SELECT to_jsonb(a)::text LIKE '%'||$2||'%' AS raw FROM "+ns+".attempts a WHERE a.attempt=$1",[a1.attempt,a1.link])).rows[0].raw,false);
  assert.equal(await cnt("SELECT count(*) AS n FROM pg_stat_activity WHERE usename IN('ravdic_evoai_telegram_evo_login','ravdic_evoai_telegram_vexa_login','gateway_bridge_login') AND state LIKE 'idle in transaction%'"),0);
+ // Dedicated independent network exercises the original actual database-backed rate limiter.
+ // Unknown route is read-only; it still consumes a Telegram bucket entry at the trusted listener.
+ fixtureClientIp='192.0.2.12';
+ for(let i=0;i<30;i++)assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/proof')).status,404);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/proof')).status,429);
+ fixtureClientIp='192.0.2.13';
+ assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/proof')).status,404);
+ console.log('ACTUAL_LOCAL_TELEGRAM_RATE_LIMIT=PASS;THIRTY_PER_TRUSTED_IP;31ST_429;INDEPENDENT_IP_404');
  console.log('ACTUAL_LOCAL_TELEGRAM_PROOF_CONTEXT=PASS;LEGACY_PENDING_UNCHANGED;PENDING_AND_READY;READY_REPEAT_TERMINAL_REJECT;CONFIRMED_CANCELLED_EXPIRED_DISABLED_FALSE;CROSS_BOT_FOREIGN_FALSE;NO_EXTRA_RECEIPT');
  console.log('BOT_PROTECTED_SERVICE_CONFIG_REAL_LAUNCH=PASS;CLI_DEFAULT_OFF;APPROVAL;ROLE_BINDING;EXTRA_MEMBERSHIP_REJECTED;PER_QUERY_SCOPE_RECHECK;PROTECTED_CREDENTIALS;NO_ISSUE_KEYS;FIXED_UNIX_PERMISSION;NO_TCP_LISTEN;TWO_PROCESSES');
  console.log('ACTUAL_LOCAL_TELEGRAM_BOT_PG_UNIX_BRIDGE=PASS;GATEWAY_ISSUED_V2_MAC;PER_BOT_LOGIN;CLOSED_GATES;WRONG_ROLE_ROLLBACK;FOREIGN_SENDER;CROSS_BOT;DURABLE_CROSS_ATTEMPT_REPLAY;FIVE_FAILURES;SUBJECT_EXPIRY;SAME_SESSION_CONFIRM;UNIQUE_ID;NO_RAW;NO_IDLE_TX');
