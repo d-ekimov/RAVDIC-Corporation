@@ -476,7 +476,8 @@ try{
   await menu.query('UPDATE '+mn+'.control SET enabled=true WHERE singleton');
   assert.deepEqual(await read(),u);
   // Synthetic owner-only fixture consent for exact confirmed attempt, no public writer.
-  assert.equal((await menu.query('INSERT INTO '+mn+'.consents(attempt,subject_id,app_session_id,bot_key,purpose,generation,telegram_cap,allowed_until) SELECT a.attempt,a.subject_id,a.app_session_id,a.bot_key,\'private_link_profile_status\',g.generation,t.allowed_until,least(t.allowed_until,d.allowed_until,z.authority_until,z.refresh_until) FROM '+ns+'.attempts a JOIN '+ns+'.pilot_subjects t ON t.subject_id=a.subject_id JOIN ravdic_desktop_grant_private.pilot_subjects d ON d.subject_id=a.subject_id JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=a.app_session_id CROSS JOIN '+mn+'.control g WHERE a.attempt=$1 AND a.subject_id=$2 AND a.state=\'linked\'',[newAttempt.attempt,c.id])).rowCount,1);
+  const grantFixture=async()=>assert.equal((await menu.query('INSERT INTO '+mn+'.consents(attempt,subject_id,app_session_id,bot_key,purpose,generation,telegram_control_epoch,telegram_subject_epoch,telegram_cap,allowed_until) SELECT a.attempt,a.subject_id,a.app_session_id,a.bot_key,\'private_link_profile_status\',g.generation,tc.menu_epoch,t.menu_epoch,t.allowed_until,least(t.allowed_until,d.allowed_until,z.authority_until,z.refresh_until) FROM '+ns+'.attempts a JOIN '+ns+'.pilot_subjects t ON t.subject_id=a.subject_id JOIN ravdic_desktop_grant_private.pilot_subjects d ON d.subject_id=a.subject_id JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=a.app_session_id CROSS JOIN '+mn+'.control g CROSS JOIN '+ns+'.control tc WHERE tc.singleton AND tc.mode=\'pilot\' AND a.attempt=$1 AND a.subject_id=$2 AND a.state=\'linked\'',[newAttempt.attempt,c.id])).rowCount,1);
+  await grantFixture();
   assert.deepEqual(await read(),v);
   for(const input of [['vexa'],['evo','1','1'],['evo',senderD,'1'],['evo',senderD,senderD,false],['evo',senderD,senderD,true,false],['evo','9007199254740992','9007199254740992'],['evo','not-id','not-id']])assert.deepEqual(await read(...input),u);
   const deny=async(q,args=[])=>{await menu.query('SAVEPOINT menu_negative');try{await menu.query(q,args);assert.deepEqual(await read(),u);}finally{await menu.query('ROLLBACK TO SAVEPOINT menu_negative');await menu.query('RELEASE SAVEPOINT menu_negative');}assert.deepEqual(await read(),v);};
@@ -492,11 +493,42 @@ try{
   await deny('UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
   await deny('UPDATE ravdic_desktop_grant_private.profile_plan_assignments SET enabled=false WHERE subject_id=$1',[c.id]);
   await deny('UPDATE public.ravdic_user_products SET allowed=false WHERE user_id=$1 AND product_key=\'evoai\'',[c.id]);
+  // No operator menu update: same TG cap, same live desktop grant and link.
+  const lifecycle=async()=> (await menu.query("SELECT tc.menu_epoch AS control_epoch,t.menu_epoch AS subject_epoch,t.allowed_until AS cap,g.generation AS menu_generation,c.telegram_control_epoch AS agreed_control,c.telegram_subject_epoch AS agreed_subject,c.telegram_cap AS agreed_cap,ravdic_desktop_grant_private.app_session_live(z) AS live, a.state='linked' AND l.revoked_at IS NULL AS linked FROM "+ns+".control tc CROSS JOIN "+mn+".control g JOIN "+mn+".consents c ON c.generation=g.generation JOIN "+ns+".pilot_subjects t ON t.subject_id=c.subject_id JOIN "+ns+".attempts a ON a.attempt=c.attempt JOIN "+ns+".links l ON l.subject_id=a.subject_id AND l.telegram_id=a.telegram_id JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=c.app_session_id WHERE tc.singleton AND g.singleton AND c.attempt=$1",[newAttempt.attempt])).rows[0];
+  const beforeControl=await lifecycle();
+  assert.ok(beforeControl.live&&beforeControl.linked&&beforeControl.control_epoch===beforeControl.agreed_control&&beforeControl.subject_epoch===beforeControl.agreed_subject);
+  await menu.query("UPDATE "+ns+".control SET mode='disabled' WHERE singleton");
+  assert.deepEqual(await read(),u);
+  await menu.query("UPDATE "+ns+".control SET mode='pilot' WHERE singleton");
+  assert.deepEqual(await read(),u);
+  const controlReopened=await lifecycle();
+  assert.ok(controlReopened.live&&controlReopened.linked&&controlReopened.cap.getTime()===beforeControl.cap.getTime()
+   &&controlReopened.menu_generation===beforeControl.menu_generation&&controlReopened.control_epoch!==beforeControl.control_epoch
+   &&controlReopened.agreed_control===beforeControl.agreed_control&&controlReopened.subject_epoch===beforeControl.subject_epoch,'TG_CONTROL_REOPEN_REVIVED_CONSENT');
+  // Explicit fresh synthetic consent only, in fixture (not a writer).
+  assert.equal((await menu.query('DELETE FROM '+mn+'.consents WHERE attempt=$1',[newAttempt.attempt])).rowCount,1);
+  await grantFixture();
+  assert.deepEqual(await read(),v);
+  const beforeSubject=await lifecycle();
+  await menu.query("UPDATE "+ns+".pilot_subjects SET enabled=false WHERE subject_id=$1",[c.id]);
+  assert.deepEqual(await read(),u);
+  await menu.query("UPDATE "+ns+".pilot_subjects SET enabled=true WHERE subject_id=$1",[c.id]);
+  assert.deepEqual(await read(),u);
+  const subjectReopened=await lifecycle();
+  assert.ok(subjectReopened.live&&subjectReopened.linked&&subjectReopened.cap.getTime()===beforeSubject.cap.getTime()
+   &&subjectReopened.menu_generation===beforeSubject.menu_generation&&subjectReopened.control_epoch===beforeSubject.control_epoch
+   &&subjectReopened.subject_epoch!==beforeSubject.subject_epoch&&subjectReopened.agreed_subject===beforeSubject.agreed_subject,'TG_SUBJECT_REOPEN_REVIVED_CONSENT');
+  assert.equal((await menu.query('DELETE FROM '+mn+'.consents WHERE attempt=$1',[newAttempt.attempt])).rowCount,1);
+  await grantFixture();
+  assert.deepEqual(await read(),v);
   await menu.query('UPDATE '+mn+'.control SET enabled=false');
   await menu.query('UPDATE '+mn+'.control SET enabled=true');
   assert.deepEqual(await read(),u);
  }finally{await menu.query('ROLLBACK');menu.release();}
  assert.equal((await admin.query("SELECT to_regnamespace('ravdic_evoai_menu_projection_review') IS NULL AS gone")).rows[0].gone,true);
+ assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND attname='menu_epoch' AND NOT attisdropped")).rows[0].n,0);
+ assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_trigger WHERE tgrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND tgname IN('review_menu_control_epoch','review_menu_subject_epoch')")).rows[0].n,0);
+ console.log('ACTUAL_LOCAL_TELEGRAM_MENU_LIFECYCLE_EPOCHS=PASS;TG_CONTROL_SAME_CAP_REOPEN_DENIED;TG_SUBJECT_SAME_CAP_REOPEN_DENIED;UNCHANGED_MENU_GENERATION_AND_LIVE_LINK;FRESH_EXPLICIT_FIXTURE_CONSENT;EPOCH_DDL_ROLLED_BACK');
  console.log('ACTUAL_LOCAL_TELEGRAM_MENU_OWNER_ONLY_PROJECTION=PASS;DEFAULT_OFF;EMPTY_CONSENT;EXACT_BOT_LINK_SESSION;NO_RAW_DTO;WITHDRAWAL;EXPIRY;PRODUCT_PROFILE_GATES;MENU_GENERATION;NO_ROLE_GRANTS;ROLLBACK');
  await unlink(newBearer);
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[c.id]),0);
