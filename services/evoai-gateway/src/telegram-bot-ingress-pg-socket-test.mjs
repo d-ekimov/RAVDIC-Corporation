@@ -322,8 +322,6 @@ try{
   await timed.query('UPDATE '+ns+'.begin_requests SET created_at=$2,expires_at=$3 WHERE request_digest=$1',[oldDigest,times.created,times.expires]);
   await timed.query('UPDATE '+ns+'.pilot_subjects SET enabled=false,allowed_until=$2 WHERE subject_id=$1',[c.id,times.expires]);
   await timed.query("UPDATE "+ns+".control SET mode='disabled' WHERE singleton");
-  await timed.query('UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false,allowed_until=$2 WHERE subject_id=$1',[c.id,times.expires]);
-  await timed.query("UPDATE ravdic_desktop_grant_private.control SET mode='disabled',authority_key=NULL WHERE singleton");
   await timed.query('COMMIT');
  }catch(e){await timed.query('ROLLBACK');throw e;}finally{timed.release();}
  const snap=async()=>({
@@ -332,7 +330,16 @@ try{
   receipts:(await admin.query('SELECT to_jsonb(x) AS value FROM '+ns+'.bot_receipts x WHERE bot_key=$1 AND update_id IN($2,$3) ORDER BY update_id',['evo',oldStart,oldCode])).rows.map(x=>x.value)
  });
  const retained=await snap();assert.equal(retained.receipts.length,2);
+ // Telegram-only closure is 503. Closing Account too disables gateway_health, so
+ // take_rate denies at the trusted listener before it reaches Telegram (429).
  assert.equal((await status(oldBearer,oldAttempt)).status,503);
+ const closingAccount=await admin.connect();try{
+  await closingAccount.query('BEGIN');
+  await closingAccount.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false,allowed_until=clock_timestamp()-interval '1 minute' WHERE subject_id=$1",[c.id]);
+  await closingAccount.query("UPDATE ravdic_desktop_grant_private.control SET mode='disabled',authority_key=NULL WHERE singleton");
+  await closingAccount.query('COMMIT');
+ }catch(e){await closingAccount.query('ROLLBACK');throw e;}finally{closingAccount.release();}
+ assert.equal((await status(oldBearer,oldAttempt)).status,429);
  assert.deepEqual(await context(evoSock,senderD),empty);
  const reopen=await admin.connect();try{
   await reopen.query('BEGIN');
@@ -370,9 +377,10 @@ try{
  assert.deepEqual(await snap(),retained);
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");
  await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
+ assert.equal((await status(newBearer,newAttempt)).status,503);
  await admin.query("UPDATE ravdic_desktop_grant_private.control SET mode='disabled',authority_key=NULL");
  await admin.query('UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
- assert.equal((await status(newBearer,newAttempt)).status,503);
+ assert.equal((await status(newBearer,newAttempt)).status,429);
  console.log('ACTUAL_LOCAL_TELEGRAM_RETAINED_PILOT_REOPEN=PASS;READY_EXPIRED;OLD_SESSION_DENIED;OLD_BEGIN_AND_PROOF_REPLAY_DENIED;NEW_CONFIRM_UNLINK;OLD_ROWS_PRESERVED;CLOSED');
  console.log('ACTUAL_LOCAL_TELEGRAM_PROOF_CONTEXT=PASS;LEGACY_PENDING_UNCHANGED;PENDING_AND_READY;READY_REPEAT_TERMINAL_REJECT;CONFIRMED_CANCELLED_EXPIRED_DISABLED_FALSE;CROSS_BOT_FOREIGN_FALSE;NO_EXTRA_RECEIPT');
  console.log('BOT_PROTECTED_SERVICE_CONFIG_REAL_LAUNCH=PASS;CLI_DEFAULT_OFF;APPROVAL;ROLE_BINDING;EXTRA_MEMBERSHIP_REJECTED;PER_QUERY_SCOPE_RECHECK;PROTECTED_CREDENTIALS;NO_ISSUE_KEYS;FIXED_UNIX_PERMISSION;NO_TCP_LISTEN;TWO_PROCESSES');
