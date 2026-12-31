@@ -1,19 +1,30 @@
 -- DISABLED OWNER-ONLY REVIEW. ROLLBACK by default; no deployment/activation authority.
 -- No bridge/public wrapper or bot EXECUTE rights. Sender/chat/local-consent parameters
 -- are fixture inputs, NOT independently authenticated evidence. Private poller boundary,
--- callback replay and lifecycle invalidation must be separately reviewed before grants.
+-- callback replay and delivery race must be separately reviewed before grants.
+-- Rollback-only lifecycle proof: bind consent to immutable observed TG epochs.
+-- Each TG control/subject INSERT or UPDATE creates a fresh epoch in NEW only;
+-- no cross-table trigger writes, no dependency on an operator rotating a menu gate.
 BEGIN;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='30s';
 DO $pre$ BEGIN
  IF to_regnamespace('ravdic_evoai_menu_projection_review') IS NOT NULL
  OR to_regclass('ravdic_evoai_telegram_private.links') IS NULL
+ OR EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND attname='menu_epoch' AND NOT attisdropped)
  OR to_regprocedure('ravdic_desktop_grant_private.app_session_live(ravdic_desktop_grant_private.app_sessions)') IS NULL
  OR to_regprocedure('ravdic_desktop_grant_private.profile_projection(uuid)') IS NULL
  THEN RAISE EXCEPTION 'MENU_PROJECTION_PRECHECK';END IF;
 END $pre$;
 CREATE SCHEMA ravdic_evoai_menu_projection_review;
 REVOKE ALL ON SCHEMA ravdic_evoai_menu_projection_review FROM PUBLIC,anon,authenticated,service_role,ravdic_evoai_gateway,ravdic_evoai_telegram_evo,ravdic_evoai_telegram_vexa;
+-- Candidate adds two default-generated epoch columns, not a live migration.
+ALTER TABLE ravdic_evoai_telegram_private.control ADD COLUMN menu_epoch uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE ravdic_evoai_telegram_private.pilot_subjects ADD COLUMN menu_epoch uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE FUNCTION ravdic_evoai_menu_projection_review.rotate_telegram_epoch() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $f$
+BEGIN NEW.menu_epoch:=gen_random_uuid(); RETURN NEW; END $f$;
+CREATE TRIGGER review_menu_control_epoch BEFORE INSERT OR UPDATE ON ravdic_evoai_telegram_private.control FOR EACH ROW EXECUTE FUNCTION ravdic_evoai_menu_projection_review.rotate_telegram_epoch();
+CREATE TRIGGER review_menu_subject_epoch BEFORE INSERT OR UPDATE ON ravdic_evoai_telegram_private.pilot_subjects FOR EACH ROW EXECUTE FUNCTION ravdic_evoai_menu_projection_review.rotate_telegram_epoch();
 CREATE TABLE ravdic_evoai_menu_projection_review.control(
  singleton boolean PRIMARY KEY CHECK(singleton),enabled boolean NOT NULL DEFAULT false,
  generation uuid NOT NULL DEFAULT gen_random_uuid()
@@ -26,6 +37,8 @@ CREATE TABLE ravdic_evoai_menu_projection_review.consents(
  bot_key text NOT NULL CHECK(bot_key IN('evo','vexa')),
  purpose text NOT NULL CHECK(purpose='private_link_profile_status'),
  generation uuid NOT NULL,
+ telegram_control_epoch uuid NOT NULL,
+ telegram_subject_epoch uuid NOT NULL,
  telegram_cap timestamptz NOT NULL,
  allowed_until timestamptz NOT NULL,
  revoked_at timestamptz,
@@ -52,7 +65,8 @@ BEGIN
  JOIN ravdic_evoai_menu_projection_review.consents c ON c.generation=g.generation
  JOIN ravdic_evoai_telegram_private.attempts a ON a.attempt=c.attempt AND a.subject_id=c.subject_id AND a.app_session_id=c.app_session_id AND a.bot_key=c.bot_key
  JOIN ravdic_evoai_telegram_private.links l ON l.subject_id=a.subject_id AND l.telegram_id=a.telegram_id
- JOIN ravdic_evoai_telegram_private.pilot_subjects p ON p.subject_id=a.subject_id AND p.allowed_until=c.telegram_cap
+ JOIN ravdic_evoai_telegram_private.control tc ON tc.singleton AND tc.mode='pilot' AND tc.menu_epoch=c.telegram_control_epoch
+ JOIN ravdic_evoai_telegram_private.pilot_subjects p ON p.subject_id=a.subject_id AND p.allowed_until=c.telegram_cap AND p.menu_epoch=c.telegram_subject_epoch
  JOIN ravdic_desktop_grant_private.pilot_subjects d ON d.subject_id=a.subject_id
  JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=a.app_session_id AND z.subject_id=a.subject_id
  WHERE g.singleton AND g.enabled AND c.purpose='private_link_profile_status' AND c.bot_key=p_bot AND c.revoked_at IS NULL
