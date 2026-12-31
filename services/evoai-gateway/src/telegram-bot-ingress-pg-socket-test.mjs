@@ -325,11 +325,13 @@ try{
   await timed.query('COMMIT');
  }catch(e){await timed.query('ROLLBACK');throw e;}finally{timed.release();}
  const snap=async()=>({
-  attempt:(await admin.query("SELECT to_jsonb(x)-'state' AS value FROM "+ns+'.attempts x WHERE attempt=$1',[oldAttempt.attempt])).rows[0].value,
+  attempt:(await admin.query('SELECT to_jsonb(x) AS value FROM '+ns+'.attempts x WHERE attempt=$1',[oldAttempt.attempt])).rows[0].value,
   begin:(await admin.query('SELECT to_jsonb(x) AS value FROM '+ns+'.begin_requests x WHERE request_digest=$1',[oldDigest])).rows[0].value,
   receipts:(await admin.query('SELECT to_jsonb(x) AS value FROM '+ns+'.bot_receipts x WHERE bot_key=$1 AND update_id IN($2,$3) ORDER BY update_id',['evo',oldStart,oldCode])).rows.map(x=>x.value)
  });
  const retained=await snap();assert.equal(retained.receipts.length,2);
+ assert.ok(retained.attempt.state==='ready'&&retained.attempt.telegram_id===senderD,'OLD_READY_IDENTITY_PRECONDITION');
+ const sameSnapshot=(actual,expected,label)=>assert.ok(JSON.stringify(actual)===JSON.stringify(expected),label);
  // Telegram-only closure is 503. Closing Account too disables gateway_health, so
  // take_rate denies at the trusted listener before it reaches Telegram (429).
  assert.equal((await status(oldBearer,oldAttempt)).status,503);
@@ -363,7 +365,12 @@ try{
  assert.deepEqual(await context(evoSock,senderD),empty);
  assert.deepEqual(await start(evoSock,senderD,id(),oldAttempt),no);
  assert.deepEqual(await correct(evoSock,senderD,id(),oldAttempt),no);
+ sameSnapshot(await snap(),retained,'OLD_ROWS_CHANGED_BEFORE_COMMITTED_BEGIN');
  const newAttempt=await issue(newBearer);assert.notEqual(newAttempt.attempt,oldAttempt.attempt);
+ // Successful commit_begin cancels the exact old ready row and clears telegram_id.
+ // Retain every other field, original begin request and both receipts. No value dumps.
+ const minimized={...retained,attempt:{...retained.attempt,state:'cancelled',telegram_id:null}};
+ sameSnapshot(await snap(),minimized,'OLD_ATTEMPT_MINIMIZATION_DIFF');
  assert.deepEqual(await start(evoSock,senderD,oldStart,newAttempt),no);
  assert.deepEqual(await start(evoSock,senderD,id(),newAttempt),ok);
  assert.deepEqual(await correct(evoSock,senderD,oldCode,newAttempt),no);
@@ -374,14 +381,14 @@ try{
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[c.id]),0);
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.attempts WHERE subject_id=$1',[c.id]),2);
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.begin_requests WHERE subject_id=$1',[c.id]),2);
- assert.deepEqual(await snap(),retained);
+ sameSnapshot(await snap(),minimized,'OLD_ROWS_CHANGED_AFTER_CONFIRM_UNLINK');
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");
  await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
  assert.equal((await status(newBearer,newAttempt)).status,503);
  await admin.query("UPDATE ravdic_desktop_grant_private.control SET mode='disabled',authority_key=NULL");
  await admin.query('UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
  assert.equal((await status(newBearer,newAttempt)).status,429);
- console.log('ACTUAL_LOCAL_TELEGRAM_RETAINED_PILOT_REOPEN=PASS;READY_EXPIRED;OLD_SESSION_DENIED;OLD_BEGIN_AND_PROOF_REPLAY_DENIED;NEW_CONFIRM_UNLINK;OLD_ROWS_PRESERVED;CLOSED');
+ console.log('ACTUAL_LOCAL_TELEGRAM_RETAINED_PILOT_REOPEN=PASS;READY_EXPIRED;OLD_SESSION_DENIED;OLD_BEGIN_AND_PROOF_REPLAY_DENIED;NEW_CONFIRM_UNLINK;OLD_ROWS_PRESERVED_EXCEPT_CANCELLED_IDENTITY_CLEAR;CLOSED');
  console.log('ACTUAL_LOCAL_TELEGRAM_PROOF_CONTEXT=PASS;LEGACY_PENDING_UNCHANGED;PENDING_AND_READY;READY_REPEAT_TERMINAL_REJECT;CONFIRMED_CANCELLED_EXPIRED_DISABLED_FALSE;CROSS_BOT_FOREIGN_FALSE;NO_EXTRA_RECEIPT');
  console.log('BOT_PROTECTED_SERVICE_CONFIG_REAL_LAUNCH=PASS;CLI_DEFAULT_OFF;APPROVAL;ROLE_BINDING;EXTRA_MEMBERSHIP_REJECTED;PER_QUERY_SCOPE_RECHECK;PROTECTED_CREDENTIALS;NO_ISSUE_KEYS;FIXED_UNIX_PERMISSION;NO_TCP_LISTEN;TWO_PROCESSES');
  console.log('ACTUAL_LOCAL_TELEGRAM_BOT_PG_UNIX_BRIDGE=PASS;GATEWAY_ISSUED_V2_MAC;PER_BOT_LOGIN;CLOSED_GATES;WRONG_ROLE_ROLLBACK;FOREIGN_SENDER;CROSS_BOT;DURABLE_CROSS_ATTEMPT_REPLAY;FIVE_FAILURES;SUBJECT_EXPIRY;SAME_SESSION_CONFIRM;UNIQUE_ID;NO_RAW;NO_IDLE_TX');
