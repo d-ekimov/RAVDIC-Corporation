@@ -1,0 +1,45 @@
+name: Dialogue lost receipt isolated review
+on:
+  push:
+    branches: ['work/231-dialogue-lost-receipt-review-20261231']
+permissions:
+  contents: read
+jobs:
+  dialogue:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture_root
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: dialogue_review_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U fixture_root -d dialogue_review_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: fixture_root
+      PGPASSWORD: local_fixture_only
+      PGDATABASE: dialogue_review_fixture
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --test tests/dialogues.test.cjs tests/dialogues-retry.test.cjs
+      - name: Exact RPC on disposable PostgreSQL fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f tests/dialogues-retry-fixture.sql
+          src=supabase/migrations/20261227044000_ravdic_direct_dialogues.sql
+          test "$(git hash-object "$src")" = 9aa3f94bd2a49046de1f29d108ca671e42c79d54
+          psql -At -c "select md5(pg_get_functiondef('ravdic_notifications_private.admin_overview()'::regprocedure))" > /tmp/dialogue-review-fixture-hash
+          node - <<'NODE'
+          const fs=require('node:fs'),s=fs.readFileSync('supabase/migrations/20261227044000_ravdic_direct_dialogues.sql','utf8'),h=fs.readFileSync('/tmp/dialogue-review-fixture-hash','utf8').trim(),prod='dc32d7e33750e906936a6f1989761385';
+          if(!/^[a-f0-9]{32}$/.test(h)||s.split(prod).length!==2)throw Error('fixture guard');
+          fs.writeFileSync('/tmp/dialogue-review-local.sql',s.replace(prod,h));
+          NODE
+          psql -v ON_ERROR_STOP=1 -f /tmp/dialogue-review-local.sql
+          psql -v ON_ERROR_STOP=1 -f tests/dialogues-retry-postcommit.sql
