@@ -300,12 +300,20 @@ try{
  // fixture rows remain intact. Simulate elapsed finite caps in this disposable database.
  fixtureClientIp='192.0.2.14';
  const c=await account(),senderD='8555555555555';
+ // This table/function are disposable fixture substitutes, not production migrations.
+ // Extend their local representation only after prior tests have completed.
+ await admin.query("ALTER TABLE public.ravdic_user_products ADD COLUMN access_status text NOT NULL DEFAULT 'early_access', ADD COLUMN expires_at timestamptz");
+ await admin.query("CREATE OR REPLACE FUNCTION public.ravdic_user_has_product_access(p_user_id uuid,p_product_key text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$ SELECT EXISTS(SELECT 1 FROM public.ravdic_user_products WHERE user_id=p_user_id AND product_key=p_product_key AND allowed AND access_status='early_access' AND (expires_at IS NULL OR expires_at>statement_timestamp())) $f$");
+ await admin.query("UPDATE public.ravdic_user_products SET expires_at=clock_timestamp()+interval '60 minutes' WHERE user_id=$1 AND product_key='evoai'",[c.id]);
+ await admin.query("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES($1,'Synthetic profile')",[c.id]);
+ await admin.query("INSERT INTO ravdic_desktop_grant_private.profile_plan_assignments(subject_id,plan_key,enabled,active_from,active_until) VALUES($1,'early_access',true,clock_timestamp()-interval '1 day',clock_timestamp()+interval '45 minutes')",[c.id]);
  await admin.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id<>$1 AND enabled",[c.id]);
  await admin.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET allowed_until=clock_timestamp()+interval '45 minutes' WHERE subject_id=$1",[c.id]);
  await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE enabled');
  await allow(c.id,true,900);
  await admin.query("UPDATE "+ns+".control SET mode='pilot'");
  const oldSession=await device(c,'tg-retained-old'),oldBearer=oldSession.access;
+ assert.equal((await http(oldBearer,randomUUID(),{},'/v1/profile',server,'GET')).status,200);
  const oldAttempt=await issue(oldBearer),oldStart=id(),oldCode=id();
  assert.deepEqual(await start(evoSock,senderD,oldStart,oldAttempt),ok);
  assert.deepEqual(await correct(evoSock,senderD,oldCode,oldAttempt),ok);
@@ -329,6 +337,10 @@ try{
   begin:(await admin.query('SELECT to_jsonb(x) AS value FROM '+ns+'.begin_requests x WHERE request_digest=$1',[oldDigest])).rows[0].value,
   receipts:(await admin.query('SELECT to_jsonb(x) AS value FROM '+ns+'.bot_receipts x WHERE bot_key=$1 AND update_id IN($2,$3) ORDER BY update_id',['evo',oldStart,oldCode])).rows.map(x=>x.value)
  });
+ // Keep Account open briefly, expire informational plan only; actual profile should be 503.
+ await admin.query("UPDATE ravdic_desktop_grant_private.profile_plan_assignments SET active_until=clock_timestamp()-interval '1 minute' WHERE subject_id=$1",[c.id]);
+ assert.equal((await http(oldBearer,randomUUID(),{},'/v1/profile',server,'GET')).status,503);
+ const oldPlan=(await admin.query("SELECT active_from,active_until FROM ravdic_desktop_grant_private.profile_plan_assignments WHERE subject_id=$1",[c.id])).rows[0];
  const retained=await snap();assert.equal(retained.receipts.length,2);
  assert.ok(retained.attempt.state==='ready'&&retained.attempt.telegram_id===senderD,'OLD_READY_IDENTITY_PRECONDITION');
  const sameSnapshot=(actual,expected,label)=>assert.ok(JSON.stringify(actual)===JSON.stringify(expected),label);
@@ -337,29 +349,95 @@ try{
  assert.equal((await status(oldBearer,oldAttempt)).status,503);
  const closingAccount=await admin.connect();try{
   await closingAccount.query('BEGIN');
-  await closingAccount.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false,allowed_until=clock_timestamp()-interval '1 minute' WHERE subject_id=$1",[c.id]);
+  await closingAccount.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false,allowed_until=$2 WHERE subject_id=$1",[c.id,oldPlan.active_until]);
   await closingAccount.query("UPDATE ravdic_desktop_grant_private.control SET mode='disabled',authority_key=NULL WHERE singleton");
   await closingAccount.query('COMMIT');
  }catch(e){await closingAccount.query('ROLLBACK');throw e;}finally{closingAccount.release();}
  assert.equal((await status(oldBearer,oldAttempt)).status,429);
  assert.deepEqual(await context(evoSock,senderD),empty);
+
+ // Simulated previous grant expiry and explicit fresh local fixture grant. The
+ // production grant is always granted by the real owner RPC, never this test helper.
+ await admin.query("UPDATE public.ravdic_user_products SET expires_at=clock_timestamp()-interval '1 minute' WHERE user_id=$1 AND product_key='evoai'",[c.id]);
+ assert.equal((await admin.query("SELECT public.ravdic_user_has_product_access($1,'evoai') AS ok",[c.id])).rows[0].ok,false);
+ const caps=(await admin.query("SELECT clock_timestamp()+interval '44 minutes' AS account,clock_timestamp()+interval '54 minutes' AS product")).rows[0];
+ const freshGrant=(await admin.query("UPDATE public.ravdic_user_products SET expires_at=$2,updated_at=clock_timestamp() WHERE user_id=$1 AND product_key='evoai' AND access_status='early_access' AND allowed RETURNING updated_at",[c.id,caps.product])).rows[0].updated_at;
+ const accountRows=async()=>({
+  control:(await admin.query('SELECT to_jsonb(x) AS v FROM ravdic_desktop_grant_private.control x')).rows[0].v,
+  subject:(await admin.query('SELECT to_jsonb(x) AS v FROM ravdic_desktop_grant_private.pilot_subjects x WHERE subject_id=$1',[c.id])).rows[0].v,
+  plan:(await admin.query('SELECT to_jsonb(x) AS v FROM ravdic_desktop_grant_private.profile_plan_assignments x WHERE subject_id=$1',[c.id])).rows[0].v
+ });
+ const preAccount=await accountRows();
+ const reopenAccount=async fault=>{
  const reopen=await admin.connect();try{
   await reopen.query('BEGIN');
   await reopen.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'");
-  await reopen.query("LOCK TABLE ravdic_desktop_grant_private.control,ravdic_desktop_grant_private.pilot_subjects IN SHARE ROW EXCLUSIVE MODE");
-  await reopen.query("LOCK TABLE "+['control','pilot_subjects','attempts','links','bot_receipts','begin_requests'].map(t=>ns+'.'+t).join(',')+" IN ACCESS EXCLUSIVE MODE");
+  await reopen.query("LOCK TABLE ravdic_desktop_grant_private.control,ravdic_desktop_grant_private.pilot_subjects,ravdic_desktop_grant_private.profile_plan_assignments IN SHARE ROW EXCLUSIVE MODE");
+  await reopen.query("LOCK TABLE "+['control','pilot_subjects','attempts','links','bot_receipts','begin_requests'].map(t=>ns+'.'+t).join(',')+" IN SHARE MODE");
+  await reopen.query("SELECT 1 FROM public.ravdic_user_products WHERE user_id=$1 AND product_key='evoai' FOR UPDATE",[c.id]);
+  assert.ok((await reopen.query("SELECT count(*)=1 AS ok FROM public.ravdic_user_products WHERE user_id=$1 AND product_key='evoai' AND access_status='early_access' AND expires_at=$2 AND updated_at=$3 AND public.ravdic_user_has_product_access($1,'evoai') AND $4::timestamptz>clock_timestamp()+interval '20 minutes' AND $4::timestamptz<=clock_timestamp()+interval '45 minutes' AND $4::timestamptz<=expires_at",[c.id,caps.product,fault==='grant'?new Date(0):freshGrant,caps.account])).rows[0].ok,'PRODUCT_GRANT_DRIFT');
   const baseline=(await reopen.query("SELECT (SELECT mode='disabled' AND authority_key IS NULL FROM ravdic_desktop_grant_private.control WHERE singleton) AS account_closed,(SELECT mode='disabled' FROM "+ns+".control WHERE singleton) AS telegram_closed,(SELECT count(*)::int FROM ravdic_desktop_grant_private.pilot_subjects WHERE enabled) AS account_enabled,(SELECT count(*)::int FROM "+ns+".pilot_subjects WHERE enabled) AS telegram_enabled,(SELECT count(*)::int FROM "+ns+".attempts WHERE subject_id=$1 AND attempt=$2 AND state='ready' AND expires_at<=clock_timestamp() AND app_session_id=$3) AS old_attempt,(SELECT count(*)::int FROM "+ns+".attempts WHERE subject_id=$1) AS attempts,(SELECT count(*)::int FROM "+ns+".begin_requests WHERE subject_id=$1) AS begins,(SELECT count(*)::int FROM "+ns+".links WHERE subject_id=$1) AS links,(SELECT count(*)::int FROM ravdic_desktop_grant_private.pilot_subjects WHERE subject_id=$1 AND NOT enabled AND allowed_until<=clock_timestamp()) AS old_account_subject,(SELECT count(*)::int FROM "+ns+".pilot_subjects WHERE subject_id=$1 AND NOT enabled AND allowed_until<=clock_timestamp()) AS old_tg_subject",( [c.id,oldAttempt.attempt,oldSession.sessionId] ))).rows[0];
-  assert.deepEqual(baseline,{account_closed:true,telegram_closed:true,account_enabled:0,telegram_enabled:0,old_attempt:1,attempts:1,begins:1,links:0,old_account_subject:1,old_tg_subject:1});
-  assert.equal((await reopen.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=true,allowed_until=clock_timestamp()+interval '45 minutes' WHERE subject_id=$1 AND NOT enabled AND allowed_until<=clock_timestamp()",[c.id])).rowCount,1);
+  assert.deepEqual(baseline,{account_closed:true,telegram_closed:true,account_enabled:0,telegram_enabled:0,old_attempt:fault==='history'?0:1,attempts:1,begins:1,links:0,old_account_subject:1,old_tg_subject:1});
+
+  assert.ok((await reopen.query("SELECT count(*)=1 AS ok FROM "+ns+".begin_requests b JOIN "+ns+".attempts a ON b.attempt=a.attempt AND b.app_session_id=a.app_session_id AND b.subject_id=a.subject_id AND b.expires_at=a.expires_at JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=a.app_session_id WHERE a.subject_id=$1 AND a.state='ready' AND a.bot_key='evo' AND a.failures=0 AND a.telegram_id IS NOT NULL AND a.expires_at<=clock_timestamp() AND b.state='committed' AND NOT ravdic_desktop_grant_private.app_session_live(z)",[c.id])).rows[0].ok,'RETAINED_LINEAGE_DRIFT');
+  assert.equal((await reopen.query("SELECT count(*)::int AS n FROM "+ns+".bot_receipts WHERE bot_key='evo' AND (update_id=$1 AND kind='start' OR update_id=$2 AND kind='code')",[oldStart,oldCode])).rows[0].n,2);
+  assert.ok((await reopen.query("SELECT count(*)=1 AS ok FROM ravdic_desktop_grant_private.profile_plan_assignments WHERE subject_id=$1 AND plan_key='early_access' AND enabled AND active_from=$2 AND active_until=$3",[c.id,oldPlan.active_from,fault==='plan'?new Date(0):oldPlan.active_until])).rows[0].ok,'PLAN_BASELINE_DRIFT');
+  assert.equal((await reopen.query("UPDATE ravdic_desktop_grant_private.profile_plan_assignments SET active_until=$2 WHERE subject_id=$1 AND plan_key='early_access' AND enabled AND active_from=$3 AND active_until=$4",[c.id,caps.account,oldPlan.active_from,oldPlan.active_until])).rowCount,1);
+  assert.equal((await reopen.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=true,allowed_until=$2 WHERE subject_id=$1 AND NOT enabled AND allowed_until=$3",[c.id,caps.account,oldPlan.active_until])).rowCount,1);
   assert.equal((await reopen.query("UPDATE ravdic_desktop_grant_private.control SET mode='pilot',authority_key=$1 WHERE singleton AND mode='disabled' AND authority_key IS NULL",[authorityKey])).rowCount,1);
-  assert.equal((await reopen.query("UPDATE "+ns+".pilot_subjects SET enabled=true,allowed_until=clock_timestamp()+interval '15 minutes' WHERE subject_id=$1 AND NOT enabled AND allowed_until<=clock_timestamp()",[c.id])).rowCount,1);
-  assert.equal((await reopen.query("UPDATE "+ns+".control SET mode='pilot' WHERE singleton AND mode='disabled'")).rowCount,1);
+  assert.ok((await reopen.query("SELECT ravdic_desktop_grant_private.profile_projection($1) IS NOT NULL AS ok",[c.id])).rows[0].ok&&fault!=='postcheck','FRESH_ACCOUNT_POSTCHECK');
   assert.equal((await reopen.query("SELECT count(*)::int AS n FROM ravdic_desktop_grant_private.app_sessions z WHERE z.subject_id=$1 AND ravdic_desktop_grant_private.app_session_live(z)",[c.id])).rows[0].n,0);
   await reopen.query('COMMIT');
  }catch(e){await reopen.query('ROLLBACK');throw e;}finally{reopen.release();}
- assert.equal((await status(oldBearer,oldAttempt)).status,401);
+ };
+ for(const fault of ['plan','grant','history','postcheck']){
+  await assert.rejects(reopenAccount(fault));
+  sameSnapshot(await accountRows(),preAccount,'FAILED_GUARD_ACCOUNT_ROWS_CHANGED');
+  sameSnapshot(await snap(),retained,'FAILED_GUARD_RETAINED_ROWS_CHANGED');
+ }
+ await reopenAccount(null);
+ const postAccount=await accountRows();
+ assert.ok(preAccount.control.generation!==postAccount.control.generation&&preAccount.subject.revision!==postAccount.subject.revision,'FRESH_GENERATIONS_REQUIRED');
+ assert.equal((await status(oldBearer,oldAttempt)).status,503);
+ console.log('ACTUAL_LOCAL_ACCOUNT_PLAN_ATOMIC_REACTIVATION=PASS;EXPIRED_PLAN_503;PLAN_GRANT_HISTORY_REJECTED;POSTWRITE_ROLLBACK_ALL_THREE;FRESH_GENERATION');
+
  const newSession=await device(c,'tg-retained-new'),newBearer=newSession.access;
  assert.notEqual(newSession.sessionId,oldSession.sessionId);
+ assert.equal((await http(newBearer,randomUUID(),{},'/v1/profile',server,'GET')).status,200);
+ const tgcap=(await admin.query("SELECT clock_timestamp()+interval '14 minutes' AS cap")).rows[0].cap;
+ const openTg=async()=>{
+  const tx=await admin.connect();try{
+   await tx.query('BEGIN');
+   await tx.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'");
+   await tx.query("LOCK TABLE ravdic_desktop_grant_private.control,ravdic_desktop_grant_private.pilot_subjects,ravdic_desktop_grant_private.profile_plan_assignments IN SHARE MODE");
+   await tx.query("LOCK TABLE "+['control','pilot_subjects','attempts','links','bot_receipts','begin_requests'].map(t=>ns+'.'+t).join(',')+" IN ACCESS EXCLUSIVE MODE");
+   await tx.query("SELECT 1 FROM public.ravdic_user_products WHERE user_id=$1 AND product_key='evoai' FOR UPDATE",[c.id]);
+   const a=(await tx.query("SELECT (SELECT count(*)::int FROM ravdic_desktop_grant_private.app_sessions z WHERE z.subject_id=$1 AND ravdic_desktop_grant_private.app_session_live(z)) AS total_live,(SELECT count(*)::int FROM ravdic_desktop_grant_private.app_sessions z WHERE z.subject_id=$1 AND z.device_id IS NOT NULL AND ravdic_desktop_grant_private.app_session_live(z)) AS registered_live,(SELECT count(*)::int FROM ravdic_desktop_grant_private.control WHERE singleton AND mode='pilot' AND authority_key=$2) AS authority,(SELECT count(*)::int FROM ravdic_desktop_grant_private.pilot_subjects WHERE subject_id=$1 AND enabled AND allowed_until=$3) AS subject,(SELECT count(*)::int FROM ravdic_desktop_grant_private.profile_plan_assignments WHERE subject_id=$1 AND enabled AND plan_key='early_access' AND active_until=$3) AS plan,(SELECT count(*)::int FROM public.ravdic_user_products WHERE user_id=$1 AND product_key='evoai' AND expires_at=$4 AND updated_at=$5 AND access_status='early_access' AND public.ravdic_user_has_product_access($1,'evoai')) AS grant, ravdic_desktop_grant_private.profile_projection($1) IS NOT NULL AS profile,($6::timestamptz<= $3::timestamptz AND $6::timestamptz>clock_timestamp()+interval '5 minutes' AND $6::timestamptz<=clock_timestamp()+interval '15 minutes') AS bounded",[c.id,authorityKey,caps.account,caps.product,freshGrant,tgcap])).rows[0];
+   assert.deepEqual(a,{total_live:1,registered_live:1,authority:1,subject:1,plan:1,grant:1,profile:true,bounded:true});
+   const old=(await tx.query("SELECT (SELECT mode='disabled' FROM "+ns+".control WHERE singleton) AS closed,(SELECT count(*)::int FROM "+ns+".pilot_subjects WHERE enabled) AS enabled,(SELECT count(*)::int FROM "+ns+".attempts WHERE subject_id=$1 AND state='ready' AND expires_at<=clock_timestamp()) AS expired,(SELECT count(*)::int FROM "+ns+".begin_requests WHERE subject_id=$1 AND state='committed') AS begins,(SELECT count(*)::int FROM "+ns+".links WHERE subject_id=$1) AS links",[c.id])).rows[0];
+   assert.deepEqual(old,{closed:true,enabled:0,expired:1,begins:1,links:0});
+   assert.equal((await tx.query("UPDATE "+ns+".pilot_subjects SET enabled=true,allowed_until=$2 WHERE subject_id=$1 AND NOT enabled AND allowed_until<=clock_timestamp()",[c.id,tgcap])).rowCount,1);
+   assert.equal((await tx.query("UPDATE "+ns+".control SET mode='pilot' WHERE singleton AND mode='disabled'")).rowCount,1);
+   assert.equal((await tx.query("SELECT "+ns+".subject_enabled($1) AS ok",[c.id])).rows[0].ok,true);
+   await tx.query('COMMIT');
+  }catch(e){await tx.query('ROLLBACK');throw e;}finally{tx.release();}
+ };
+ // Exchange a valid second app session without registration. Registered count alone
+ // remains one; total-live guard must refuse, then explicit logout returns sole session.
+ const loginExtra=await post('/token?grant_type=password',{email:c.email,password:c.password});
+ const proofExtra=await verify(loginExtra.access_token),ve=gen(),ue='http://127.0.0.1:49157/callback';
+ const fe=await runtime.beginBrowser({redirectUri:ue,state:gen(),challenge:createHash('sha256').update(ve).digest('base64url'),method:'site'});
+ const ce=await runtime.finishBrowser({...fe,proof:proofExtra,approve:true});
+ const xe=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:ce.code,verifier:ve,redirectUri:ue},idempotencyKey:randomUUID()});
+ assert.equal(xe.status,200);
+ await assert.rejects(openTg());
+ assert.equal((await admin.query("SELECT mode FROM "+ns+".control")).rows[0].mode,'disabled');
+ const logoutExtra=await http(xe.data.access,randomUUID(),{},'/v1/auth/logout');
+ assert.equal(logoutExtra.status,200);
+ await openTg();
+ assert.equal((await status(oldBearer,oldAttempt)).status,401);
+ console.log('ACTUAL_LOCAL_TELEGRAM_GUARDED_REACTIVATION=PASS;TOTAL_AND_REGISTERED_LIVE_ONE;EXTRA_UNREGISTERED_REJECTED;FRESH_PROFILE;SAME_AUTHORITY;FINITE_CAP');
+
  assert.equal((await status(newBearer,oldAttempt)).status,403);
  assert.equal((await http(newBearer,oldAttempt.key)).status,409);
  assert.deepEqual(await context(evoSock,senderD),empty);
