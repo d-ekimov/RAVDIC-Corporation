@@ -457,6 +457,47 @@ try{
  assert.deepEqual(await correct(evoSock,senderD,id(),newAttempt),ok);
  assert.equal((await status(newBearer,newAttempt)).body.data.state,'ready');
  assert.equal((await confirm(newBearer,newAttempt,senderD)).status,200);
+ // Owner-only database projection review: no bot/poller route, grants or consent writer.
+ // Roll back the entire private candidate and synthetic consent lifecycle.
+ const menu=await admin.connect(),mn='ravdic_evoai_menu_projection_review';
+ try{
+  const ddl=await readFile(new URL('../../../docs/evoai-cloud/telegram-menu-projection-owner-only-review.sql',import.meta.url),'utf8');
+  assert.match(ddl,/ROLLBACK;\s*$/);
+  await menu.query(ddl.replace(/ROLLBACK;\s*$/,''));
+  const roles=['anon','authenticated','service_role','ravdic_evoai_gateway','ravdic_evoai_telegram_evo','ravdic_evoai_telegram_vexa'];
+  for(const role of roles){
+   const {rows:[r]}=await menu.query("SELECT has_schema_privilege($1,$2,'USAGE') AS schema,has_table_privilege($1,$3,'SELECT') AS read,has_table_privilege($1,$3,'INSERT') AS write,has_function_privilege($1,$4,'EXECUTE') AS call",[role,mn,mn+'.consents',mn+'.project(text,text,text,boolean,boolean)']);
+   assert.deepEqual(r,{schema:false,read:false,write:false,call:false});
+  }
+  const u={status:'unavailable'},v={link:'linked',profile:'verified'};
+  const read=async(bot='evo',sender=senderD,chat=senderD,dm=true,local=true)=>(await menu.query('SELECT '+mn+'.project($1,$2,$3,$4,$5) AS v',[bot,sender,chat,dm,local])).rows[0].v;
+  assert.deepEqual(await read(),u);
+  assert.equal((await menu.query('SELECT count(*)::int AS n FROM '+mn+'.consents')).rows[0].n,0);
+  await menu.query('UPDATE '+mn+'.control SET enabled=true WHERE singleton');
+  assert.deepEqual(await read(),u);
+  // Synthetic owner-only fixture consent for exact confirmed attempt, no public writer.
+  assert.equal((await menu.query('INSERT INTO '+mn+'.consents(attempt,subject_id,app_session_id,bot_key,purpose,generation,telegram_cap,allowed_until) SELECT a.attempt,a.subject_id,a.app_session_id,a.bot_key,\'private_link_profile_status\',g.generation,t.allowed_until,least(t.allowed_until,d.allowed_until,z.authority_until,z.refresh_until) FROM '+ns+'.attempts a JOIN '+ns+'.pilot_subjects t ON t.subject_id=a.subject_id JOIN ravdic_desktop_grant_private.pilot_subjects d ON d.subject_id=a.subject_id JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=a.app_session_id CROSS JOIN '+mn+'.control g WHERE a.attempt=$1 AND a.subject_id=$2 AND a.state=\'linked\'',[newAttempt.attempt,c.id])).rowCount,1);
+  assert.deepEqual(await read(),v);
+  for(const input of [['vexa'],['evo','1','1'],['evo',senderD,'1'],['evo',senderD,senderD,false],['evo',senderD,senderD,true,false],['evo','9007199254740992','9007199254740992'],['evo','not-id','not-id']])assert.deepEqual(await read(...input),u);
+  const deny=async(q,args=[])=>{await menu.query('SAVEPOINT menu_negative');try{await menu.query(q,args);assert.deepEqual(await read(),u);}finally{await menu.query('ROLLBACK TO SAVEPOINT menu_negative');await menu.query('RELEASE SAVEPOINT menu_negative');}assert.deepEqual(await read(),v);};
+  await deny('UPDATE '+mn+'.consents SET revoked_at=clock_timestamp()');
+  await deny('UPDATE '+mn+'.consents SET allowed_until=clock_timestamp()-interval \'1 second\'');
+  await deny('UPDATE '+mn+'.control SET enabled=false');
+  await deny('UPDATE '+ns+'.control SET mode=\'disabled\'');
+  await deny('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
+  await deny('UPDATE '+ns+'.pilot_subjects SET allowed_until=clock_timestamp()-interval \'1 second\' WHERE subject_id=$1',[c.id]);
+  await deny('UPDATE '+ns+'.links SET revoked_at=clock_timestamp() WHERE subject_id=$1',[c.id]);
+  await deny('UPDATE '+ns+'.attempts SET state=\'cancelled\',telegram_id=NULL WHERE attempt=$1',[newAttempt.attempt]);
+  await deny('UPDATE ravdic_desktop_grant_private.control SET mode=\'disabled\',authority_key=NULL');
+  await deny('UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
+  await deny('UPDATE ravdic_desktop_grant_private.profile_plan_assignments SET enabled=false WHERE subject_id=$1',[c.id]);
+  await deny('UPDATE public.ravdic_user_products SET allowed=false WHERE user_id=$1 AND product_key=\'evoai\'',[c.id]);
+  await menu.query('UPDATE '+mn+'.control SET enabled=false');
+  await menu.query('UPDATE '+mn+'.control SET enabled=true');
+  assert.deepEqual(await read(),u);
+ }finally{await menu.query('ROLLBACK');menu.release();}
+ assert.equal((await admin.query("SELECT to_regnamespace('ravdic_evoai_menu_projection_review') IS NULL AS gone")).rows[0].gone,true);
+ console.log('ACTUAL_LOCAL_TELEGRAM_MENU_OWNER_ONLY_PROJECTION=PASS;DEFAULT_OFF;EMPTY_CONSENT;EXACT_BOT_LINK_SESSION;NO_RAW_DTO;WITHDRAWAL;EXPIRY;PRODUCT_PROFILE_GATES;MENU_GENERATION;NO_ROLE_GRANTS;ROLLBACK');
  await unlink(newBearer);
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[c.id]),0);
  assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.attempts WHERE subject_id=$1',[c.id]),2);
