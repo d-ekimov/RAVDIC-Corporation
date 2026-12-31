@@ -306,7 +306,7 @@ try{
  await admin.query("CREATE OR REPLACE FUNCTION public.ravdic_user_has_product_access(p_user_id uuid,p_product_key text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$ SELECT EXISTS(SELECT 1 FROM public.ravdic_user_products WHERE user_id=p_user_id AND product_key=p_product_key AND allowed AND access_status='early_access' AND (expires_at IS NULL OR expires_at>statement_timestamp())) $f$");
  await admin.query("UPDATE public.ravdic_user_products SET expires_at=clock_timestamp()+interval '60 minutes' WHERE user_id=$1 AND product_key='evoai'",[c.id]);
  await admin.query("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES($1,'Synthetic profile')",[c.id]);
- await admin.query("INSERT INTO ravdic_desktop_grant_private.profile_plan_assignments(subject_id,plan_key,enabled,active_from,active_until) VALUES($1,'early_access',true,clock_timestamp()-interval '1 day',clock_timestamp()+interval '45 minutes')",[c.id]);
+ await admin.query("INSERT INTO ravdic_desktop_grant_private.profile_plan_assignments(subject_id,plan_key,enabled,active_from,active_until) VALUES($1,'early_access',true,date_trunc('milliseconds',clock_timestamp())-interval '1 day',date_trunc('milliseconds',clock_timestamp())+interval '45 minutes')",[c.id]);
  await admin.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id<>$1 AND enabled",[c.id]);
  await admin.query("UPDATE ravdic_desktop_grant_private.pilot_subjects SET allowed_until=clock_timestamp()+interval '45 minutes' WHERE subject_id=$1",[c.id]);
  await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE enabled');
@@ -338,7 +338,7 @@ try{
   receipts:(await admin.query('SELECT to_jsonb(x) AS value FROM '+ns+'.bot_receipts x WHERE bot_key=$1 AND update_id IN($2,$3) ORDER BY update_id',['evo',oldStart,oldCode])).rows.map(x=>x.value)
  });
  // Keep Account open briefly, expire informational plan only; actual profile should be 503.
- await admin.query("UPDATE ravdic_desktop_grant_private.profile_plan_assignments SET active_until=clock_timestamp()-interval '1 minute' WHERE subject_id=$1",[c.id]);
+ await admin.query("UPDATE ravdic_desktop_grant_private.profile_plan_assignments SET active_until=date_trunc('milliseconds',clock_timestamp())-interval '1 minute' WHERE subject_id=$1",[c.id]);
  assert.equal((await http(oldBearer,randomUUID(),{},'/v1/profile',server,'GET')).status,503);
  const oldPlan=(await admin.query("SELECT active_from,active_until FROM ravdic_desktop_grant_private.profile_plan_assignments WHERE subject_id=$1",[c.id])).rows[0];
  const retained=await snap();assert.equal(retained.receipts.length,2);
@@ -361,7 +361,7 @@ try{
  await admin.query("UPDATE public.ravdic_user_products SET expires_at=clock_timestamp()-interval '1 minute' WHERE user_id=$1 AND product_key='evoai'",[c.id]);
  assert.equal((await admin.query("SELECT public.ravdic_user_has_product_access($1,'evoai') AS ok",[c.id])).rows[0].ok,false);
  const caps=(await admin.query("SELECT clock_timestamp()+interval '44 minutes' AS account,clock_timestamp()+interval '54 minutes' AS product")).rows[0];
- const freshGrant=(await admin.query("UPDATE public.ravdic_user_products SET expires_at=$2,updated_at=clock_timestamp() WHERE user_id=$1 AND product_key='evoai' AND access_status='early_access' AND allowed RETURNING updated_at",[c.id,caps.product])).rows[0].updated_at;
+ const freshGrant=(await admin.query("UPDATE public.ravdic_user_products SET expires_at=$2,updated_at=date_trunc('milliseconds',clock_timestamp()) WHERE user_id=$1 AND product_key='evoai' AND access_status='early_access' AND allowed RETURNING updated_at",[c.id,caps.product])).rows[0].updated_at;
  const accountRows=async()=>({
   control:(await admin.query('SELECT to_jsonb(x) AS v FROM ravdic_desktop_grant_private.control x')).rows[0].v,
   subject:(await admin.query('SELECT to_jsonb(x) AS v FROM ravdic_desktop_grant_private.pilot_subjects x WHERE subject_id=$1',[c.id])).rows[0].v,
