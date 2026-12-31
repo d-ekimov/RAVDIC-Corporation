@@ -34,3 +34,19 @@ test('lost committed send, retry in same mounted view keeps request and one mess
  assert.ok(reopened.querySelectorAll('p').some(e=>e.textContent===body));assert.equal(calls.filter(x=>x[0]==='ravdic_dialogue_send').length,2);assert.equal(find(reopened,'textarea').value,'');
  console.log('DIALOGUE_MOUNTED_LOST_RECEIPT_RETRY_SAME_UUID_NO_AUTOSEND_REOPEN_HISTORY_PASS');
 });
+
+test('closing an unconfirmed view does not persist the draft or resend on reopening',async()=>{
+ let sends=0;let committed=false;const log=[];
+ async function call(name,p){log.push([name,{...p}]);if(name==='ravdic_dialogue_list')return committed?[row]:[];if(name==='ravdic_dialogue_history'){assert.equal(p.p_thread,threadId);return committed?[message]:[];}
+ assert.equal(name,'ravdic_dialogue_send');sends++;committed=true;throw Error('synthetic receipt lost after commit');}
+ const first=mount(call,{user_id:recipient,display_name:'Fixture',email:'fixture@example.invalid'});await tick();
+ const input=find(first,'textarea');input.value=body;input.oninput();await find(first,'form').onsubmit(ev);
+ assert.equal(sends,1);assert.equal(find(first,'button',e=>e.type==='submit').textContent,'Retry sending');assert.equal(input.disabled,true);
+ first.isConnected=false;
+ const reopened=mount(call);await tick();
+ assert.equal(sends,1);assert.equal(find(reopened,'textarea').value,'');assert.equal(find(reopened,'button',e=>e.type==='submit').textContent,'Send');assert.equal(find(reopened,'button',e=>e.type==='submit').disabled,true);
+ find(reopened,'button',e=>e.className==='dialogue-thread').onclick();await tick();
+ assert.equal(sends,1);assert.ok(reopened.querySelectorAll('p').some(e=>e.textContent===body));assert.equal(find(reopened,'textarea').value,'');assert.equal(find(reopened,'button',e=>e.type==='submit').disabled,true);
+ assert.equal(log.at(-1)[0],'ravdic_dialogue_history');assert.equal(log.at(-1)[1].p_thread,threadId);
+ console.log('DIALOGUE_REOPEN_AFTER_UNCONFIRMED_COMMIT_HISTORY_NO_DRAFT_OR_RESEND_PASS');
+});
