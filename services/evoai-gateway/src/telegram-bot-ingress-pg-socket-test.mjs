@@ -505,27 +505,23 @@ try{
   await deny('UPDATE ravdic_desktop_grant_private.app_sessions SET revoked_at=clock_timestamp() WHERE id=$1',[newSession.sessionId]);
   await deny('UPDATE ravdic_desktop_grant_private.app_sessions SET device_id=NULL WHERE id=$1',[newSession.sessionId]);
   await deny('UPDATE ravdic_desktop_grant_private.app_sessions SET access_until=least(access_until,clock_timestamp()+interval \'1 second\'),refresh_until=clock_timestamp()+interval \'1 second\' WHERE id=$1',[newSession.sessionId]);
-  // Use actual existing SQL transitions with the real restricted application roles in the
-  // same disposable rollback transaction; the menu DDL holds locks so a second
-  // connection cannot execute these transitions. No external Telegram request.
+  // Owner-invoker rollback fixture: exact existing SQL transitions in the same
+  // disposable transaction. The menu DDL holds locks and the owner is not a
+  // member of the restricted roles. Do not grant membership. Earlier separated
+  // role/bridge tests remain the role-isolation proof; this proves lineage only.
   await menu.query('SAVEPOINT menu_relink');
   try{
-   const callRole=async(role,fn,args,casts)=>{
-    await menu.query('SET LOCAL ROLE '+role);
-    try{return (await menu.query('SELECT '+ns+'.'+fn+'('+casts.map((x,i)=>'$'+(i+1)+'::'+x).join(',')+') AS v',args)).rows[0].v;}
-    finally{await menu.query('RESET ROLE');}
-   };
-   const gatewayRole='ravdic_evoai_gateway',botRole='ravdic_evoai_telegram_evo';
+   const callOwner=async(fn,args,casts)=>(await menu.query('SELECT '+ns+'.'+fn+'('+casts.map((x,i)=>'$'+(i+1)+'::'+x).join(',')+') AS v',args)).rows[0].v;
    const oldConsent=(await menu.query('SELECT to_jsonb(c) AS v FROM '+mn+'.consents c WHERE attempt=$1',[newAttempt.attempt])).rows[0].v;
-   assert.equal(await callRole(gatewayRole,'unlink',[newBearer],['text']),true);
+   assert.equal(await callOwner('unlink',[newBearer],['text']),true);
    assert.deepEqual(await read(),u);
    assert.deepEqual((await menu.query('SELECT state,telegram_id FROM '+ns+'.attempts WHERE attempt=$1',[newAttempt.attempt])).rows[0],{state:'cancelled',telegram_id:null});
    const relinkAttempt=randomUUID(),digest=randomBytes(32),linkHash=randomBytes(32),codeMac=randomBytes(32),version='fixture-menu-relink';
-   const reserved=await callRole(gatewayRole,'reserve_begin',[newBearer,digest,relinkAttempt,version,new Date(Date.now()+120000)],['text','bytea','uuid','text','timestamptz']);assert.equal(reserved.status,200);
-   assert.equal((await callRole(gatewayRole,'commit_begin',[newBearer,digest,relinkAttempt,version,linkHash,codeMac],['text','bytea','uuid','text','bytea','bytea'])).status,200);
-   assert.equal(await callRole(botRole,'evo_start',[senderD,id(),linkHash],['text','bigint','bytea']),true);
-   assert.equal(await callRole(botRole,'evo_code',[senderD,id(),relinkAttempt,codeMac],['text','bigint','uuid','bytea']),true);
-   assert.equal((await callRole(gatewayRole,'confirm_link',[newBearer,relinkAttempt,'Telegram ID '+senderD],['text','uuid','text'])).status,200);
+   const reserved=await callOwner('reserve_begin',[newBearer,digest,relinkAttempt,version,new Date(Date.now()+120000)],['text','bytea','uuid','text','timestamptz']);assert.equal(reserved.status,200);
+   assert.equal((await callOwner('commit_begin',[newBearer,digest,relinkAttempt,version,linkHash,codeMac],['text','bytea','uuid','text','bytea','bytea'])).status,200);
+   assert.equal(await callOwner('evo_start',[senderD,id(),linkHash],['text','bigint','bytea']),true);
+   assert.equal(await callOwner('evo_code',[senderD,id(),relinkAttempt,codeMac],['text','bigint','uuid','bytea']),true);
+   assert.equal((await callOwner('confirm_link',[newBearer,relinkAttempt,'Telegram ID '+senderD],['text','uuid','text'])).status,200);
    assert.deepEqual(await read(),u,'old menu consent survived unlink and new confirmed link');
    assert.deepEqual((await menu.query('SELECT to_jsonb(c) AS v FROM '+mn+'.consents c WHERE attempt=$1',[newAttempt.attempt])).rows[0].v,oldConsent,'stale consent was overwritten');
    await grantFixture(relinkAttempt);
@@ -569,7 +565,7 @@ try{
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND attname='menu_epoch' AND NOT attisdropped")).rows[0].n,0);
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_trigger WHERE tgrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND tgname IN('review_menu_control_epoch','review_menu_subject_epoch')")).rows[0].n,0);
  assert.deepEqual(await aclSnapshot(admin),beforeMenuAcl,'preexisting owner/ACL/RLS/function drift after rollback');
- console.log('ACTUAL_LOCAL_TELEGRAM_MENU_RELINK_ACL=PASS;ACTUAL_RESTRICTED_ROLE_UNLINK_RELINK;OLD_CONSENT_DENIED;NEW_EXPLICIT_FIXTURE_CONSENT;SESSION_REVOKE_DEVICE_CAP;PREEXISTING_ACL_OWNER_RLS_FUNCTION_UNCHANGED;ROLLBACK');
+ console.log('ACTUAL_LOCAL_TELEGRAM_MENU_RELINK_ACL=PASS;OWNER_FIXTURE_EXACT_UNLINK_RELINK_SQL;OLD_CONSENT_DENIED;NEW_EXPLICIT_FIXTURE_CONSENT;SESSION_REVOKE_DEVICE_CAP;PREEXISTING_ACL_OWNER_RLS_FUNCTION_UNCHANGED;ROLLBACK');
  console.log('ACTUAL_LOCAL_TELEGRAM_MENU_LIFECYCLE_EPOCHS=PASS;TG_CONTROL_SAME_CAP_REOPEN_DENIED;TG_SUBJECT_SAME_CAP_REOPEN_DENIED;UNCHANGED_MENU_GENERATION_AND_LIVE_LINK;FRESH_EXPLICIT_FIXTURE_CONSENT;EPOCH_DDL_ROLLED_BACK');
  console.log('ACTUAL_LOCAL_TELEGRAM_MENU_OWNER_ONLY_PROJECTION=PASS;DEFAULT_OFF;EMPTY_CONSENT;EXACT_BOT_LINK_SESSION;NO_RAW_DTO;WITHDRAWAL;EXPIRY;PRODUCT_PROFILE_GATES;MENU_GENERATION;NO_ROLE_GRANTS;ROLLBACK');
  await unlink(newBearer);
