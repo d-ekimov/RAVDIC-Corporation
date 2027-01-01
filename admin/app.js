@@ -275,7 +275,7 @@ let roles=roleInitial();
 const roleRoute=id=>id==='roles'||id==='products';
 function roleCanUse(){const id=route();return !suspended&&access.state==='authorized'&&roleRoute(id)&&access.keys.has('users.read')&&access.keys.has(id==='roles'?'roles.manage':'products.access_manage')&&(id!=='products'||access.keys.has('roles.manage'))}
 function roleGate(){return route()==='roles'?ROLE_BACKEND_VERIFIED:PRODUCT_MANAGEMENT_VERIFIED}
-function roleLive(){return roleCanUse()&&roleGate()&&Boolean(authController)&&(route()!=='products'||(!catalog.busy&&!catalog.handle))}
+function roleLive(){return roleCanUse()&&roleGate()&&Boolean(authController)&&(route()!=='products'||(!catalog.busy&&!catalog.handle&&!overview.busy))}
 function roleMsg(code){
  const labels={off:['Сервер управления ролями и продуктами ещё не проверен; изменения отключены.','Role/product backend not verified; changes disabled.'],denied:['Недостаточно разрешений для списка пользователей и изменений.','Insufficient permissions to list users and make changes.'],ok:['Список обновлён.','List refreshed.'],saved:['Сервер подтвердил изменение.','Server confirmed the change.'],noop:['Изменений нет.','No changes.'],invalid:['Выберите допустимое действие и пользователя.','Choose an allowed action and target.'],conflict:['Пользователь или его роли изменились. Обновите список.','User or roles changed. Reload the list.'],uncertain:['Результат не подтверждён. Не повторяйте: обновите список.','Result not confirmed. Do not retry; reload the list.'],unavailable:['Данные недоступны.','Data unavailable.'],busy:['Запрос выполняется…','Request in progress…']};
  return t(...(labels[code]||labels.unavailable));
@@ -313,13 +313,14 @@ function bindRoles(){
 async function loadRoleTargets(keep=''){
  if(!roleLive()||roles.busy||roles.productLoading||!roleRoute(route()))return;
  const mark=++generation,who=access.user.id,id=route(),selected=roles.target?.user_id;
- forgetRoleConfirmation();roles.busy=true;roles.message='';render();
+ const repaint=()=>id==='products'?updateProductEditor():render();
+ forgetRoleConfirmation();roles.busy=true;roles.message='';repaint();
  const r=await authController.roleRead(roles.page,id,who);
  if(suspended||mark!==generation||route()!==id||access.user?.id!==who)return;
  roles.busy=false;
  if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
- if(r.state!=='ok'){roles.message=r.state;roles.rows=[];roles.target=null;render();return}
- roles.rows=r.rows;roles.next=r.hasNext;roles.target=r.rows.find(row=>row.user_id===selected)||null;roles.productSelection++;roles.uncertain=false;roles.message=keep||'ok';roles.key='';roles.productRows=[];roles.productAction='';roles.productStatus='';roles.productDate='';render();if(id==='products'&&roles.target)await loadProductDetails(keep)
+ if(r.state!=='ok'){roles.message=r.state;roles.rows=[];roles.target=null;repaint();return}
+ roles.rows=r.rows;roles.next=r.hasNext;roles.target=r.rows.find(row=>row.user_id===selected)||null;roles.productSelection++;roles.uncertain=false;roles.message=keep||'ok';roles.key='';roles.productRows=[];roles.productAction='';roles.productStatus='';roles.productDate='';repaint();if(id==='products'&&roles.target)await loadProductDetails(keep)
 }
 async function confirmRole(){
  if(!roleLive()||roles.busy||roles.uncertain||!roles.confirmed)return;
@@ -333,44 +334,57 @@ async function confirmRole(){
 }
 
 const productAccessLabel=k=>({active:t('Активный','Active'),early_access:t('Ранний доступ','Early access'),suspended:t('Приостановлен','Suspended'),revoked:t('Отозван','Revoked'),released:t('Выпущен','Released'),development:t('В разработке','Development'),planned:t('Запланирован','Planned'),archived:t('Архив','Archived')})[k]||k;
+// Refresh only existing product panels. Never recreate the selected user's live form on an async receipt.
+function updateProductEditor(){
+ if(suspended||access.state!=='authorized'||route()!=='products'||!$('product-access-status'))return;
+ bindProductEditor();if(CATALOG_BACKEND_VERIFIED)catalogBind();bindOverview();
+}
+function syncProductOptions(parent,choices,value){
+ const remaining=new Map(Array.from(parent.children).map(o=>[o.value,o]));
+ for(let i=0;i<choices.length;i++){
+  const [key,label]=choices[i];let option=remaining.get(key);
+  if(!option){option=document.createElement('option');option.value=key}
+  if(option.textContent!==label)option.textContent=label;
+  const before=parent.children[i]||null;if(before!==option)parent.insertBefore(option,before);
+  remaining.delete(key);
+ }
+ for(const option of remaining.values())parent.removeChild(option);
+ if(parent.value!==value)parent.value=value;
+}
 function bindProductEditor(){
  const status=$('product-access-status');if(!status)return;
- status.textContent=!roleCanUse()?roleMsg('denied'):roles.productLoading?t('Проверяем актуальный доступ пользователя… Продукт можно выбрать заранее.','Checking current user access… You can choose a product now.'):roleMsg(roles.busy?'busy':roles.message||(!roleGate()?'off':'ok'));
+ status.textContent=!roleCanUse()?roleMsg('denied'):roles.productLoading?t('Проверяем актуальный доступ пользователя… Продукт можно выбрать заранее.','Checking current user access… You can choose a product now.'):roleMsg(roles.busy||catalog.busy||overview.busy?'busy':roles.message||(!roleGate()?'off':'ok'));
  const view=roles,live=roleLive()&&!roles.busy,blocked=roles.uncertain||Boolean(roles.confirmed),select=$('product-target');
- function option(parent,value,label){const option=document.createElement('option');option.value=value;option.textContent=label;parent.append(option)}
- select.replaceChildren();option(select,'',t('Выберите пользователя','Select user'));for(const r of roles.rows)option(select,r.user_id,r.display_name||r.user_id);
- select.value=roles.target?.user_id||'';select.disabled=!live||blocked;select.onchange=()=>{if(view!==roles||!roleLive()||roles.busy||roles.uncertain||roles.confirmed)return;roles.target=roles.rows.find(r=>r.user_id===select.value)||null;roles.productSelection++;roles.key='';roles.productRows=[];roles.productAction='';roles.productDate='';roles.productStatus='';forgetRoleConfirmation();if(roles.target)void loadProductDetails();else render()};
+ syncProductOptions(select,[['',t('Выберите пользователя','Select user')],...roles.rows.map(r=>[r.user_id,r.display_name||r.user_id])],roles.target?.user_id||'');select.disabled=!live||blocked;select.onchange=()=>{if(view!==roles||!roleLive()||roles.busy||roles.uncertain||roles.confirmed)return;roles.target=roles.rows.find(r=>r.user_id===select.value)||null;roles.productSelection++;roles.key='';roles.productRows=[];roles.productAction='';roles.productDate='';roles.productStatus='';forgetRoleConfirmation();if(roles.target)void loadProductDetails();else updateProductEditor()};
  $('product-reload').disabled=!live||roles.productLoading||Boolean(roles.confirmed);$('product-reload').onclick=()=>loadRoleTargets();
  $('product-prev').disabled=!live||roles.productLoading||blocked||roles.page===0;$('product-prev').onclick=()=>{roles.page--;return loadRoleTargets()};
  $('product-next').disabled=!live||roles.productLoading||blocked||!roles.next;$('product-next').onclick=()=>{roles.page++;return loadRoleTargets()};
- const key=$('product-key');key.replaceChildren();option(key,'',t('Выберите продукт','Select product'));
- if(roles.productLoading&&roles.target&&live&&!blocked){for(const k of verifiedProductKeys)option(key,k,productChoiceLabels[k]+' · '+t('проверяем','checking'))}
- else for(const r of roles.productRows)option(key,r.product_key,r.product_name+' · '+productAccessLabel(r.product_status));
- key.value=roles.key;key.disabled=!live||blocked||!roles.target||(!roles.productLoading&&!roles.productRows.length);key.onchange=()=>{if(view!==roles||!roleLive()||roles.busy||roles.uncertain||roles.confirmed)return;roles.key=key.value;roles.productAction='';roles.productDate='';roles.productStatus='';forgetRoleConfirmation();render()};
+ const key=$('product-key'),choices=roles.productLoading&&roles.target&&live&&!blocked?verifiedProductKeys.map(k=>[k,productChoiceLabels[k]+' · '+t('проверяем','checking')]):roles.productRows.map(r=>[r.product_key,r.product_name+' · '+productAccessLabel(r.product_status)]);
+ syncProductOptions(key,[['',t('Выберите продукт','Select product')],...choices],roles.key);key.disabled=!live||blocked||!roles.target||(!roles.productLoading&&!roles.productRows.length);key.onchange=()=>{if(view!==roles||!roleLive()||roles.busy||roles.uncertain||roles.confirmed)return;roles.key=key.value;roles.productAction='';roles.productDate='';roles.productStatus='';forgetRoleConfirmation();updateProductEditor()};
  const row=!roles.productLoading?roles.productRows.find(r=>r.product_key===roles.key):null;
  $('product-current').textContent=roles.productLoading&&roles.target?t('Статус доступа пока не подтверждён сервером.','Access status not yet verified by the server.'):row?row.access_status?t('Текущий доступ: ','Current access: ') +productAccessLabel(row.access_status)+' · '+(row.expires_at?t('До: ','Until: ')+new Date(row.expires_at).toLocaleString():t('Бессрочно','Permanent')):t('Доступ не назначен.','No access assigned.'):'';
- const act=$('product-action');act.value=roles.productAction;act.disabled=!live||blocked||!row;act.onchange=()=>{roles.productAction=act.value;roles.productStatus='';roles.productDate='';forgetRoleConfirmation();render()};
- const state=$('product-state');state.replaceChildren();option(state,'',t('Выберите статус','Select status'));for(const [v,label] of (roles.productAction==='restrict'?[['suspended',t('Приостановлен','Suspended')],['revoked',t('Отозван','Revoked')]]:[['active',t('Активный','Active')],['early_access',t('Ранний доступ','Early access')]]))option(state,v,label);
- state.value=roles.productStatus;state.disabled=!live||blocked||!roles.productAction;state.onchange=()=>{roles.productStatus=state.value;forgetRoleConfirmation();render()};
+ const act=$('product-action');act.value=roles.productAction;act.disabled=!live||blocked||!row;act.onchange=()=>{roles.productAction=act.value;roles.productStatus='';roles.productDate='';forgetRoleConfirmation();updateProductEditor()};
+ const state=$('product-state'),statusOptions=roles.productAction==='restrict'?[['suspended',t('Приостановлен','Suspended')],['revoked',t('Отозван','Revoked')]]:[['active',t('Активный','Active')],['early_access',t('Ранний доступ','Early access')]];
+ syncProductOptions(state,[['',t('Выберите статус','Select status')],...statusOptions],roles.productStatus);state.disabled=!live||blocked||!roles.productAction;state.onchange=()=>{roles.productStatus=state.value;forgetRoleConfirmation();updateProductEditor()};
  const date=$('product-date');$('product-date-field').hidden=roles.productAction!=='grant_until';date.value=roles.productDate;date.disabled=!live||blocked||roles.productAction!=='grant_until';date.oninput=()=>{roles.productDate=date.value;forgetRoleConfirmation()};
  const review=$('product-review');review.disabled=!live||blocked||!row||!roles.productAction||!roles.productStatus;review.onclick=()=>{
   if(view!==roles||!roleLive()||roles.busy||roles.productLoading||roles.uncertain||!row||roles.confirmed||!roles.productRows.includes(row))return;
-  let expiry=null;if(roles.productAction==='grant_until'){const d=new Date(roles.productDate);if(!roles.productDate||!Number.isFinite(d.getTime())||d.getTime()<=Date.now()){roles.message='invalid';render();return;}expiry=d.toISOString()}
+  let expiry=null;if(roles.productAction==='grant_until'){const d=new Date(roles.productDate);if(!roles.productDate||!Number.isFinite(d.getTime())||d.getTime()<=Date.now()){roles.message='invalid';updateProductEditor();return;}expiry=d.toISOString()}
   const handle=authController.prepareProductAction({user_id:roles.target.user_id,product_key:row.product_key,action:roles.productAction,access_status:roles.productStatus,expires_at:expiry},access.user.id);
-  if(!handle){roles.message='invalid';render();return}
-  roles.confirmed=handle;roles.confirmText=[roles.target.display_name||roles.target.user_id,'('+roles.target.user_id+')',row.product_name,productAccessLabel(roles.productStatus),roles.productAction==='grant_permanent'?t('БЕССРОЧНО','PERMANENT'):roles.productAction==='grant_until'?t('До ','Until ')+new Date(expiry).toLocaleString()+' ('+expiry+')':t('Срок сохраняется','Term preserved')].join(' · ');render();
+  if(!handle){roles.message='invalid';updateProductEditor();return}
+  roles.confirmed=handle;roles.confirmText=[roles.target.display_name||roles.target.user_id,'('+roles.target.user_id+')',row.product_name,productAccessLabel(roles.productStatus),roles.productAction==='grant_permanent'?t('БЕССРОЧНО','PERMANENT'):roles.productAction==='grant_until'?t('До ','Until ')+new Date(expiry).toLocaleString()+' ('+expiry+')':t('Срок сохраняется','Term preserved')].join(' · ');updateProductEditor();
  };
  $('product-confirm-panel').hidden=!roles.confirmed;$('product-confirm-text').textContent=roles.confirmText;
  const confirm=$('product-confirm');confirm.textContent=roles.productAction==='grant_permanent'?t('Подтвердить бессрочный доступ','Confirm permanent access'):t('Подтвердить изменение','Confirm change');confirm.disabled=!live||roles.productLoading||!roles.confirmed;confirm.onclick=()=>confirmProduct();
- $('product-cancel').disabled=!roles.confirmed||roles.busy;$('product-cancel').onclick=()=>{forgetRoleConfirmation();render()};
+ $('product-cancel').disabled=!roles.confirmed||roles.busy;$('product-cancel').onclick=()=>{forgetRoleConfirmation();updateProductEditor()};
 }
 async function loadProductDetails(keep=''){
  if(!roleLive()||roles.busy||route()!=='products'||!roles.target)return;
  const view=roles;
- if(view.productLoading){render();return;} // Latest chosen target is read after the one in progress, never concurrently.
+ if(view.productLoading){updateProductEditor();return;} // Latest chosen target is read after the one in progress, never concurrently.
  const mark=++generation,who=access.user.id,ctl=authController;
  const still=()=>!suspended&&view===roles&&mark===generation&&route()==='products'&&access.user?.id===who&&ctl===authController;
- view.productLoading=true;view.productRows=[];forgetRoleConfirmation();render();
+ view.productLoading=true;view.productRows=[];forgetRoleConfirmation();updateProductEditor();
  try{
   while(still()&&view.target){
    const target=view.target.user_id,selection=view.productSelection;
@@ -382,15 +396,15 @@ async function loadProductDetails(keep=''){
    if(!view.productRows.some(x=>x.product_key===view.key))view.key='';
    view.message=r.state==='ok'?(keep||'ok'):r.state;return;
   }
- }finally{if(still()){view.productLoading=false;render();}}
+ }finally{if(still()){view.productLoading=false;updateProductEditor();}}
 }
 async function confirmProduct(){
  if(!roleLive()||route()!=='products'||roles.busy||roles.productLoading||roles.uncertain||!roles.confirmed)return;
- const handle=roles.confirmed,mark=++generation,who=access.user.id;forgetRoleConfirmation();roles.busy=true;render();
+ const handle=roles.confirmed,mark=++generation,who=access.user.id;forgetRoleConfirmation();roles.busy=true;updateProductEditor();
  const r=await authController.confirmProductAction(handle,who);
  if(suspended||mark!==generation||route()!=='products'||access.user?.id!==who)return;
  roles.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
- if(r.state!=='ok'){roles.uncertain=['conflict','uncertain'].includes(r.state);roles.message=r.state;render();return;}
+ if(r.state!=='ok'){roles.uncertain=['conflict','uncertain'].includes(r.state);roles.message=r.state;updateProductEditor();return;}
  await loadRoleTargets(r.changed?'saved':'noop');
 }
 
@@ -400,9 +414,11 @@ const overviewRoute=id=>['home','analytics','products'].includes(id);
 function overviewPermissions(){return access.state==='authorized'&&(['users.read','products.access_manage'].some(k=>access.keys.has(k)))}
 function bindOverview(){
  const status=$('overview-status');if(!status)return;
- const enabled=OVERVIEW_BACKEND_VERIFIED&&overviewPermissions()&&!suspended;
- const labels={off:['Серверные показатели ещё не проверены.','Overview backend not verified.'],denied:['Недостаточно разрешений.','Insufficient permissions.'],loading:['Проверяем показатели…','Loading overview…'],ready:['Показаны только разрешённые подтверждённые агрегаты.','Only permitted, verified aggregates displayed.'],partial:['Некоторые показатели недоступны. Обновите данные.','Some metrics are unavailable. Reload the data.']};
- status.textContent=t(...labels[!overviewPermissions()?'denied':!enabled?'off':overview.busy?'loading':[overview.users,overview.products].some(x=>x&&x.state!=='ok')?'partial':'ready']);
+ const allowed=OVERVIEW_BACKEND_VERIFIED&&overviewPermissions()&&!suspended;
+ const exclusive=route()==='products'&&(roles.busy||roles.productLoading||roles.confirmed||catalog.busy||catalog.handle);
+ const enabled=allowed&&!exclusive;
+ const labels={off:['Серверные показатели ещё не проверены.','Overview backend not verified.'],denied:['Недостаточно разрешений.','Insufficient permissions.'],loading:['Проверяем показатели…','Loading overview…'],ready:['Показаны только разрешённые подтверждённые агрегаты.','Only permitted, verified aggregates displayed.'],partial:['Некоторые показатели недоступны. Обновите данные.','Some metrics are unavailable. Reload the data.'],idle:['Для просмотра показателей нажмите «Обновить».','To view metrics, select Reload.'],waiting:['Сначала завершите действие в другой панели.','Finish the action in the other panel first.']};
+ status.textContent=t(...labels[!overviewPermissions()?'denied':!allowed?'off':exclusive?'waiting':overview.busy?'loading':!overview.users&&!overview.products?'idle':[overview.users,overview.products].some(x=>x&&x.state!=='ok')?'partial':'ready']);
  const row=overview.users?.state==='ok'?overview.users.rows[0]:null;
  $('overview-total').textContent=row?.total_accounts??'—';$('overview-new').textContent=row?.new_registrations??'—';$('overview-window').textContent=row?`${row.window_start||'—'} – ${row.window_end||'—'}`:'';
  for(const [id,value] of [['metric-total',row?.total_accounts],['metric-registrations',row?.new_registrations]]){const el=$(id);if(el)el.textContent=value??'—';const note=$(id+'-note');if(note)note.textContent=value!=null?t('Подтверждённые данные','Verified data'):overview.busy?t('Загрузка…','Loading…'):t('Недоступно','Unavailable')}
@@ -412,8 +428,8 @@ function bindOverview(){
  $('overview-next').disabled=!enabled||overview.busy||!overview.next;$('overview-next').onclick=()=>{overview.page++;return loadOverview()};
 }
 async function loadOverview(){
- if(!OVERVIEW_BACKEND_VERIFIED||!overviewPermissions()||overview.busy||suspended||!overviewRoute(route())||!authController)return;
- const id=route(),who=access.user.id,view=overview;overview.busy=true;overview.users=null;overview.products=null;render();
+ if(!OVERVIEW_BACKEND_VERIFIED||!overviewPermissions()||overview.busy||suspended||!overviewRoute(route())||!authController||route()==='products'&&(roles.busy||roles.productLoading||roles.confirmed||catalog.busy||catalog.handle))return;
+ const id=route(),who=access.user.id,view=overview,repaint=()=>id==='products'?updateProductEditor():render();overview.busy=true;overview.users=null;overview.products=null;repaint();
  const still=()=>!suspended&&view===overview&&route()===id&&access.user?.id===who;
  for(const [kind,key] of [['users','users.read'],['products','products.access_manage']]){
   if(!access.keys.has(key))continue;
@@ -422,7 +438,7 @@ async function loadOverview(){
   if(r.state==='stale'||r.state==='forbidden'){await refresh(false);return}
   overview[kind]=r;if(kind==='products')overview.next=Boolean(r.hasNext);
  }
- overview.busy=false;render();
+ overview.busy=false;repaint();
 }
 
 
@@ -555,7 +571,7 @@ const catalogStatus=k=>({planned:t('Запланирован','Planned'),develop
 function catalogSelect(row){catalog.target=row||null;catalog.name=row?.name||'';catalog.ru=row?.description_ru||'';catalog.en=row?.description_en||'';catalog.status=row?.status||'development';catalog.public=row?.is_public??false;catalog.handle=null;catalog.text='';catalog.warning=''}
 function catalogBind(){
  const status=$('catalog-status');if(!status)return;
- const allowed=catalogCanUse(),live=allowed&&!catalog.busy&&!roles.busy&&!roles.productLoading&&!roles.confirmed,editable=live&&!catalog.uncertain&&!catalog.handle&&catalog.target?.editable;
+ const allowed=catalogCanUse(),live=allowed&&!catalog.busy&&!roles.busy&&!roles.productLoading&&!roles.confirmed&&!overview.busy,editable=live&&!catalog.uncertain&&!catalog.handle&&catalog.target?.editable;
  status.textContent=!allowed?t('Доступно только владельцу с 2FA.','Owner with 2FA only.'):catalog.busy?t('Загрузка…','Loading…'):catalog.message||(catalog.rows.length?t('Выберите продукт.','Choose a product.'):t('Для редактирования каталога нажмите «Обновить».','To edit the catalog, select Reload.'));
  const target=$('catalog-target');target.replaceChildren();let opt=document.createElement('option');opt.value='';opt.textContent=t('Выберите продукт','Choose a product');target.append(opt);
  for(const row of catalog.rows){opt=document.createElement('option');opt.value=row.product_key;opt.textContent=row.name+' · '+catalogStatus(row.status)+(row.editable?'':t(' · защищён',' · protected'));target.append(opt)}
@@ -571,14 +587,14 @@ function catalogBind(){
  $('catalog-confirm').disabled=!live||!catalog.handle;$('catalog-confirm').onclick=()=>catalogSubmit();$('catalog-cancel').disabled=!live;$('catalog-cancel').onclick=()=>{catalog.handle=null;catalog.text='';catalog.warning='';render()};
 }
 async function catalogLoad(preserve=''){
- if(!catalogCanUse()||catalog.busy||roles.busy||roles.productLoading||roles.confirmed||route()!=='products')return;
+ if(!catalogCanUse()||catalog.busy||roles.busy||roles.productLoading||roles.confirmed||overview.busy||route()!=='products')return;
  const mark=++catalogGeneration,actor=access.user.id,target=catalog.target?.product_key;catalog.busy=true;catalog.handle=null;catalog.text='';catalog.warning='';render();
  const r=await authController.catalogRead(actor);if(suspended||mark!==catalogGeneration||route()!=='products'||access.user?.id!==actor)return;
  catalog.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
  catalog.rows=r.state==='ok'?r.rows:[];catalog.uncertain=false;catalogSelect(catalog.rows.find(r=>r.product_key===target));catalog.message=r.state==='ok'?preserve:t('Данные недоступны.','Data unavailable.');render();
 }
 async function catalogSubmit(){
- if(!catalogCanUse()||catalog.busy||roles.busy||roles.productLoading||roles.confirmed||catalog.uncertain||!catalog.handle)return;
+ if(!catalogCanUse()||catalog.busy||roles.busy||roles.productLoading||roles.confirmed||overview.busy||catalog.uncertain||!catalog.handle)return;
  const mark=++catalogGeneration,actor=access.user.id,h=catalog.handle;catalog.busy=true;catalog.handle=null;render();
  const r=await authController.confirmCatalog(h,actor);if(suspended||mark!==catalogGeneration||route()!=='products'||access.user?.id!==actor)return;
  catalog.busy=false;if(r.state==='forbidden'||r.state==='stale'){await refresh(false);return}
@@ -699,7 +715,7 @@ async function loadRows(){
  if(kind==='users'&&USER_SEARCH_BACKEND_VERIFIED){await userSearchLoad();return;}
  if(kind==='dialogues'&&DIALOGUES_BACKEND_VERIFIED)return;
  if(kind==='infrastructure'&&DIAGNOSTICS_BACKEND_VERIFIED){await diagLoad();return;}
- if(roleRoute(kind)){await loadRoleTargets();return;} // Products has no overview panel. Its separate catalog editor is explicitly loaded on demand, avoiding competing protected reads.
+ if(roleRoute(kind)){await loadRoleTargets();return;} // Products prioritizes the grant form; its separate visible overview/catalog panels load on demand.
  if(overviewRoute(kind)){await loadOverview();return;}
  const run=++generation;
  const permission=kind==='users'?'users.read':kind==='audit'?'audit.read':null;
