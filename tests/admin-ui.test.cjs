@@ -311,3 +311,107 @@ test('user search binds selected row to the owner capability and current session
 test('CMS media is gated, validates magic bytes and binds a single immutable upload',async()=>{const {cmsImage,cmsParams,mediaKey}=require('../admin/access.js'),actor='11111111-1111-4111-8111-111111111111',key=actor+'/22222222-2222-4222-8222-222222222222.png';const image=new Blob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0])],{type:'image/png'}),bad=new Blob(['<svg>malicious</svg>'],{type:'image/png'});assert.equal(await cmsImage(image),'png');assert.equal(await cmsImage(bad),null);assert.equal(mediaKey(key),true);assert.equal(mediaKey('https://other.invalid/image.png'),false);const base={action:'save_draft',article_id:null,revision:0,title_ru:'RU',title_en:'EN',body_ru:'Body',body_en:'Body',sites:['web']};assert.equal(cmsParams({...base,media_key:key}),null);assert.equal(cmsParams({...base,media_key:key},true).p_media_key,key);assert.equal(cmsParams({...base,remove_media:true},true).p_media_key,'remove');const m=cmsFixture();m.setUser(actor);let sent=[];m.getClient=async()=>({storage:{from(bucket){assert.equal(bucket,'ravdic-cms-media');return{upload:async(path,file,opts)=>{sent.push({path,opts});return{data:{path}}},download:async()=>({data:image})}}}});const c=controller(m,{verifiedCmsBackend:true,verifiedCmsMediaBackend:true});assert.equal((await c.cmsMediaUpload(bad,actor)).state,'invalid');const r=await c.cmsMediaUpload(image,actor);assert.equal(r.state,'ok');assert.equal(mediaKey(r.key),true);assert.ok(r.key.startsWith(actor+'/'));assert.deepEqual(sent[0].opts,{contentType:'image/png',cacheControl:'0',upsert:false});assert.equal((await c.cmsMediaDownload(r.key,actor)).state,'ok');assert.equal(sent.length,1);const closed=controller(m,{verifiedCmsBackend:true});assert.notEqual((await closed.cmsMediaUpload(image,actor)).state,'ok')});
 
 test('diagnostics only accepts verified scoped metrics and rejects malformed or contradictory data',async()=>{const row={checked_at:'2026-12-27T04:50:00Z',db_started_at:'2026-12-26T04:50:00Z',db_bytes:'1048576',client_connections:'5',active_connections:'2',public_tables:'10',rls_tables:'10',storage_buckets:'3',storage_objects:'11',secret:'must not expose'};const m=cmsFixture({keys:['diagnostics.read']});let response=row;m.getClient=async()=>({rpc:async(name,params)=>{m.calls.push([name,params]);return {data:response}}});const c=controller(m,{verifiedDiagnosticsBackend:true});let x=await c.diagnosticsRead('A');assert.equal(x.state,'ok');assert.equal(x.data.secret,undefined);assert.deepEqual(m.calls[0],['ravdic_admin_diagnostics',{}]);response={...row,active_connections:'6'};assert.equal((await c.diagnosticsRead('A')).state,'unavailable');response={...row,db_started_at:'2099-01-01T00:00:00Z'};assert.equal((await c.diagnosticsRead('A')).state,'unavailable');const off=controller(m);assert.equal((await off.diagnosticsRead('A')).state,'unavailable');const other=controller(cmsFixture({keys:['users.read']}),{verifiedDiagnosticsBackend:true});assert.equal((await other.diagnosticsRead('A')).state,'forbidden')});
+
+
+test('product target read removes one redundant authorization round but checks all permissions at every checkpoint',async()=>{
+ const options={...roleOptions,verifiedProductAccessBackend:true},keys=['users.read','roles.manage','products.access_manage'];
+ const m=roleFixture();let rounds=0,levels=0,identities=0;
+ m.getPermissions=async()=>{rounds++;return keys.map(permission_key=>({permission_key}))};
+ m.getAssuranceLevel=async()=>{levels++;return {currentLevel:'aal2'}};
+ m.getVerifiedUser=async()=>{identities++;return {id:'A'}};
+ const c=controller(m,options);assert.equal((await c.roleRead(0,'products','A')).state,'ok');
+ assert.deepEqual([rounds,levels,identities,m.calls.length],[3,3,6,1]);
+ assert.deepEqual(m.calls[0],['ravdic_get_users',{p_limit:50,p_offset:0}]);
+ for(const missing of keys){
+  const n=roleFixture({keys:keys.filter(k=>k!==missing)}),d=controller(n,options);
+  assert.equal((await d.roleRead(0,'products','A')).state,'forbidden');assert.equal(n.calls.length,0);
+ }
+ for(const revokeAt of [2,3]){
+  const n=roleFixture();let assertions=0;n.getPermissions=async()=> (++assertions>=revokeAt?keys.filter(x=>x!=='roles.manage'):keys).map(permission_key=>({permission_key}));
+  const d=controller(n,options),r=await d.roleRead(0,'products','A');
+  assert.equal(r.state,revokeAt===2?'forbidden':'stale');assert.equal(n.calls.length,revokeAt===2?0:1);
+  assert.equal(d.prepareProductAction({user_id:roleTarget,product_key:'evoai',action:'grant_permanent',access_status:'active'},'A'),null);
+ }
+ const n=roleFixture({aal:'aal1'}),d=controller(n,options);assert.equal((await d.roleRead(0,'products','A')).state,'forbidden');assert.equal(n.calls.length,0);
+});
+
+function productLatencyFixture(){
+ const m=roleFixture();const other='66666666-6666-4666-8666-666666666666';m.rows.push({user_id:other,display_name:'Fixture B',assigned_roles:['user']});
+ const actual=['users.read','roles.manage','products.access_manage','products.manage'];let actor='A',epoch=0,aal='aal2',keys=actual.slice(),active=false;
+ m.setUser=id=>{actor=id;epoch++};m.rotate=()=>{epoch++};m.setKeys=v=>{keys=v.slice()};m.setAal=v=>{aal=v};
+ m.getVerifiedUser=async()=>actor?{id:actor}:null;m.getPermissions=async()=>keys.map(permission_key=>({permission_key}));m.getAssuranceLevel=async()=>({currentLevel:aal});
+ m.captureSessionBinding=async()=>({actor,epoch});m.assertSessionBinding=async b=>{if(b.epoch!==epoch||b.actor!==actor)throw Error('session');return{id:actor}};
+ m.withVerifiedSession=async(b,run)=>{await m.assertSessionBinding(b);if(active)throw Error('session mutation collision');active=true;try{return await run()}finally{active=false}};
+ const pending=[],makeRow=(id)=>({product_key:'evoai',product_name:id===roleTarget?'Fixture A verified':'Fixture B verified',product_status:'development',access_status:null,expires_at:null,updated_at:null});
+ m.getClient=async()=>({rpc:async(name,params)=>{
+  m.calls.push([name,params]);
+  if(name==='ravdic_get_users')return{data:m.rows};
+  if(name==='ravdic_admin_product_access_details')return await new Promise(resolve=>pending.push({target:params.p_user_id,finish:(ok=true)=>resolve(ok?{data:[makeRow(params.p_user_id)]}:{error:{code:'TEST_FAILURE'}})}));
+  if(name==='ravdic_admin_catalog_read')return{data:[]};
+  if(name==='ravdic_admin_product_access_change')return{data:true};
+  throw Error('unexpected RPC '+name);
+ }});
+ return{m,other,pending,actual,makeRow};
+}
+const adminTick=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('selected product read rejects invalidation, same-subject session replacement and revoked owner capability',async()=>{
+ for(const mode of ['invalidated','replaced','revoked','role-reloaded']){
+  const {m,pending,actual}=productLatencyFixture(),c=controller(m,{...roleOptions,verifiedProductAccessBackend:true});await c.roleRead(0,'products','A');
+  const p=c.productDetails(roleTarget,'A');await adminTick();assert.equal(pending.length,1);
+  if(mode==='invalidated')c.invalidate();
+  if(mode==='replaced'){m.rotate();c.invalidate()} // Real SDK auth callback immediately invalidates the controller.
+  if(mode==='revoked')m.setKeys(actual.filter(x=>x!=='roles.manage'));
+  if(mode==='role-reloaded'){const reload=c.roleRead(0,'products','A');await adminTick();pending[0].finish();await reload;}
+  else pending[0].finish();
+  assert.notEqual((await p).state,'ok');
+  assert.equal(c.prepareProductAction({user_id:roleTarget,product_key:'evoai',action:'grant_permanent',access_status:'active'},'A'),null);
+  assert.equal(m.calls.filter(a=>a[0]==='ravdic_admin_product_access_change').length,0);
+ }
+});
+
+test('actual Products editor keeps choices responsive, serializes latest target, fails closed, and avoids hidden reads',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin'),api=require('../admin/access.js');
+ const {m,other,pending}=productLatencyFixture(),dom=new Map(),event={};let storage=[];
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',value:'',checked:false,disabled:false,children:[],setAttribute(){},querySelector(){return null},replaceChildren(){this.children=[]},append(x){this.children.push(x)}});return dom.get(id)};
+ const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#products'),localStorage:{getItem(){return 'en'},setItem(k,v){storage.push([k,v])}},sessionStorage:{setItem(k,v){storage.push([k,v])}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){},createElement(){return {textContent:'',append(){}}}},setTimeout,Date,window:{RAVDICCloud:{...m,config:{productAccessEnabled:true,overviewEnabled:true,catalogEnabled:true},init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:api,addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
+ vm.createContext(ctx);for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
+ await adminTick();
+ assert.deepEqual(m.calls.map(a=>a[0]),['ravdic_get_users']);assert.equal(elem('product-target').disabled,false);
+ assert.match(elem('catalog-status').textContent,/select Reload/);
+ const choose=id=>{elem('product-target').value=id;elem('product-target').onchange()};
+ choose(roleTarget);await adminTick();assert.equal(pending.length,1);assert.equal(elem('product-key').disabled,false);
+ assert.ok(elem('product-key').children.some(x=>x.value==='evoai'&&/checking/.test(x.textContent)));
+ assert.equal(elem('product-review').disabled,true);assert.equal(elem('product-confirm').disabled,true);assert.match(elem('product-current').textContent,/not yet verified/);
+ elem('product-key').value='evoai';elem('product-key').onchange();assert.equal(elem('product-action').disabled,true);elem('product-review').onclick();
+ choose(other);await adminTick();assert.equal(pending.length,1);assert.equal(elem('product-target').value,other);
+ pending[0].finish();await adminTick();assert.equal(pending.length,2);assert.equal(pending[1].target,other);assert.match(elem('product-current').textContent,/not yet verified/);
+ elem('product-key').value='evoai';elem('product-key').onchange();pending[1].finish();await adminTick();
+ assert.equal(elem('product-key').value,'evoai');assert.equal(elem('product-action').disabled,false);
+ assert.ok(elem('product-key').children.some(x=>/Fixture B verified/.test(x.textContent)));assert.ok(!elem('product-key').children.some(x=>/Fixture A verified/.test(x.textContent)));
+ choose(roleTarget);await adminTick();assert.equal(pending.length,3);elem('product-key').value='evoai';elem('product-key').onchange();pending[2].finish(false);await adminTick();
+ assert.equal(elem('product-review').disabled,true);assert.equal(elem('product-key').disabled,true);assert.equal(elem('product-key').value,'');assert.match(elem('product-access-status').textContent,/Data unavailable/);
+ choose(other);await adminTick();assert.equal(pending.length,4);m.setUser(null);event.auth('SIGNED_OUT');pending[3].finish();await new Promise(r=>setTimeout(r,10));
+ assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);
+ assert.equal(vm.runInContext('roles.rows.length',ctx),0);assert.equal(vm.runInContext('roles.productRows.length',ctx),0);
+ assert.equal(m.calls.filter(a=>a[0]==='ravdic_admin_product_access_change').length,0);
+ assert.equal(m.calls.filter(a=>/overview|catalog/.test(a[0])).length,0);
+ assert.deepEqual(storage,[]);
+});
+
+
+test('product confirmation never survives refreshed details or a revoked owner capability',async()=>{
+ const options={...roleOptions,verifiedProductAccessBackend:true};
+ const input={user_id:roleTarget,product_key:'evoai',action:'grant_permanent',access_status:'active',expires_at:null};
+ const {m,pending,actual}=productLatencyFixture(),ctl=controller(m,options);
+ assert.equal((await ctl.roleRead(0,'products','A')).state,'ok');
+ let p=ctl.productDetails(roleTarget,'A');await adminTick();pending[0].finish();assert.equal((await p).state,'ok');
+ const old=ctl.prepareProductAction(input,'A');assert.ok(old);
+ p=ctl.productDetails(roleTarget,'A');await adminTick();pending[1].finish();assert.equal((await p).state,'ok');
+ assert.equal((await ctl.confirmProductAction(old,'A')).state,'stale');
+ const current=ctl.prepareProductAction(input,'A');assert.ok(current);
+ m.setKeys(actual.filter(x=>x!=='roles.manage'));
+ assert.equal((await ctl.confirmProductAction(current,'A')).state,'forbidden');
+ assert.equal(m.calls.filter(a=>a[0]==='ravdic_admin_product_access_change').length,0);
+ ctl.invalidate();assert.equal(ctl.prepareProductAction(input,'A'),null);
+});
