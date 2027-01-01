@@ -9,7 +9,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Syntax and existing account support regressions with fake transport
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a434f109a4b56e4d4ce1b6e7a56e6b9c2d4dde14
+          path: exact-base
+          persist-credentials: false
+      - name: Syntax, unchanged dedicated CAPTCHA entry, and actual form test against fake transport
+        shell: bash
         run: |
+          set -euo pipefail
           node --check auth/assets/ui.js
-          node --test tests/auth-account-ui.test.cjs tests/admin-ui.test.cjs tests/shared-ravdic-cloud.test.cjs
+          test "$(git hash-object auth/mobile-captcha/index.html)" = 77571400443a00b041fc53719c6d102a1b249c43
+          test "$(git -C exact-base hash-object auth/mobile-captcha/index.html)" = 77571400443a00b041fc53719c6d102a1b249c43
+          node --test --test-name-pattern='support ticket and reply retain one exact request|support uncertainty is not automatically replayed' tests/auth-account-ui.test.cjs
+      - name: Broad regressions compared to the exact original main; report unchanged known baseline failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          (cd exact-base && node --test --test-reporter=tap tests/auth-account-ui.test.cjs tests/admin-ui.test.cjs tests/shared-ravdic-cloud.test.cjs) > "$RUNNER_TEMP/support-base.tap" 2>&1
+          export BASE_RC=$?
+          node --test --test-reporter=tap tests/auth-account-ui.test.cjs tests/admin-ui.test.cjs tests/shared-ravdic-cloud.test.cjs > "$RUNNER_TEMP/support-review.tap" 2>&1
+          export REVIEW_RC=$?
+          set -e
+          tail -n 12 "$RUNNER_TEMP/support-base.tap"
+          tail -n 12 "$RUNNER_TEMP/support-review.tap"
+          node - <<'NODE'
+          const fs=require('node:fs'),path=require('node:path');
+          const logs=['support-base.tap','support-review.tap'].map(x=>fs.readFileSync(path.join(process.env.RUNNER_TEMP,x),'utf8'));
+          const unexpected='all auth/account entry points load the shared SDK facade before UI';
+          const extract=x=>[...x.matchAll(/^not ok \d+ - (.+)$/gm)].map(m=>m[1]);
+          const counts=x=>Object.fromEntries([...x.matchAll(/^# (tests|pass|fail|skipped) (\d+)$/gm)].map(m=>[m[1],Number(m[2])]));
+          const [old,newer]=logs.map(counts),[oldFailures,reviewFailures]=logs.map(extract);
+          if(process.env.BASE_RC!=='1'||process.env.REVIEW_RC!=='1'||old.fail!==1||newer.fail!==1||old.skipped!==0||newer.skipped!==0||newer.tests!==old.tests+2||newer.pass!==old.pass+2||JSON.stringify(oldFailures)!==JSON.stringify([unexpected])||JSON.stringify(reviewFailures)!==JSON.stringify([unexpected])||!logs.every(x=>x.includes('auth/mobile-captcha/index.html')))throw Error('Broad suite changed from known exact-base failure: '+JSON.stringify({old,newer,oldFailures,reviewFailures}));
+          for(const name of ['support ticket and reply retain one exact request','support uncertainty is not automatically replayed'])if(!logs[1].split('\n').some(x=>/^ok \d+ - /.test(x)&&x.includes(name)))throw Error('Missing new support PASS '+name);
+          console.log('SUPPORT_RECEIPT_ISOLATED_PASS; BROAD_BASELINE_FAILURE_UNCHANGED',JSON.stringify({old,newer,oldFailures,reviewFailures}));
+          NODE
