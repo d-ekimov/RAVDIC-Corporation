@@ -311,7 +311,7 @@
       const info=productConfirmations.get(handle);if(!info)return {state:'invalid'};productConfirmations.delete(handle);
       if(info.actor!==actor||info.marker!==version||info.sequence!==productReadSequence||Date.now()>=info.expires||productTarget!==info.args.p_user_id)return {state:'stale'};
       productBusy=true;try{
-        const r=await scopedCall(true,'products.access_manage','ravdic_admin_product_access_change',info.args,actor,true);
+        const r=await scopedCall(true,['users.read','roles.manage','products.access_manage'],'ravdic_admin_product_access_change',info.args,actor,true);
         productTarget=null;productRows.clear();productGeneration=-1;
         if(r.state!=='ok')return r;if(typeof r.data!=='boolean')return {state:'uncertain'};
         return {state:'ok',changed:r.data};
