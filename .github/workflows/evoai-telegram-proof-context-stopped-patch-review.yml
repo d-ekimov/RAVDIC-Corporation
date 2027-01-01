@@ -1,7 +1,7 @@
 name: EvoAI stopped-only proof context patch review
 on:
   push:
-    branches: ['work/evoai-cloud-082-profile-linked-identity-review-20270101']
+    branches: ['work/evoai-cloud-083-browser-auth-diagnostic-review-20270101']
 permissions:
   contents: read
 jobs:
@@ -246,6 +246,8 @@ jobs:
           bash -n services/evoai-gateway/deploy/bootstrap-telegram-bridge-credentials-review.sh
           python3 -m py_compile services/evoai-gateway/deploy/install-telegram-bridge-disabled-review.py
           python3 services/evoai-gateway/deploy/test-telegram-bridge-release-review.py
+          node --check services/evoai-gateway/web/bff-app.mjs
+          node services/evoai-gateway/src/bff-app-diagnostic-test.mjs
   lifecycle:
     runs-on: ubuntu-latest
     timeout-minutes: 10
