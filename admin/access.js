@@ -64,7 +64,12 @@
   function controller(cloud, options={}) {
     const allowAdminReads = options.verifiedBackend === true;
     let version = 0;
-    function invalidate() { version++; }
+    function invalidate() {
+      version++;
+      // Drop product-access editor's private read results, not just its capabilities.
+      targets.clear();targetOwner=null;targetGeneration=-1;targetSection=null;targetReadSequence++;
+      productTarget=null;productRows.clear();productGeneration=-1;productReadSequence++;
+    }
     async function read(kind, page=0, expectedUser) {
       const marker = version, spec = Object.hasOwn(readers,kind) ? readers[kind] : null;
       if (!spec || !allowAdminReads) return {state:'unavailable'};
@@ -84,10 +89,11 @@
     }
     const allowCms = options.verifiedCmsBackend===true;
     async function scopedCall(allowed, permission, name, params, expectedUser, mutation){
+      const permitted=access=>(Array.isArray(permission)?permission:[permission]).every(key=>access.keys.has(key));
       if(!allowed)return {state:'unavailable'};
       const marker=version;
       const access=await check(cloud);
-      if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!access.keys.has(permission))return {state:'forbidden'};
+      if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!permitted(access))return {state:'forbidden'};
       let started=false;
       try{
         const client=await cloud.getClient(), binding=await cloud.captureSessionBinding();
@@ -95,14 +101,14 @@
         if(marker!==version||bound?.id!==expectedUser)return {state:'stale'};
         // Verify current permission and AAL2 AGAIN; the binding then checks the identical session before RPC.
         const current=await check(cloud);
-        if(marker!==version||current.state!=='authorized'||current.user.id!==expectedUser||!current.keys.has(permission))return {state:'forbidden'};
+        if(marker!==version||current.state!=='authorized'||current.user.id!==expectedUser||!permitted(current))return {state:'forbidden'};
         const result=await cloud.withVerifiedSession(binding,()=>{
           if(marker!==version)throw new Error('stale operation');
           started=true;
           return client.rpc(name,params);
         });
         const later=await check(cloud);
-        if(marker!==version||later.state!=='authorized'||later.user.id!==expectedUser||!later.keys.has(permission))return {state:'stale'};
+        if(marker!==version||later.state!=='authorized'||later.user.id!==expectedUser||!permitted(later))return {state:'stale'};
         if(result?.error)return {state:['40001','22023'].includes(result.error.code)?'conflict':mutation?'uncertain':'unavailable'};
         return {state:'ok',data:result?.data};
       }catch{return {state:mutation&&started?'uncertain':'unavailable'};}
@@ -211,21 +217,21 @@
     const roleKeys=new Set(Array.isArray(options.roleKeys)?options.roleKeys.filter(k=>typeof k==='string'&&k!=='owner'&&/^[a-z0-9_]{1,60}$/.test(k)):[]);
     const productKeys=new Set(Array.isArray(options.productKeys)?options.productKeys.filter(k=>typeof k==='string'&&/^[a-z0-9_-]{1,80}$/.test(k)):[]);
     const roleActions={assign:['roles.manage','ravdic_assign_role'],revoke:['roles.manage','ravdic_revoke_role'],grant:['products.access_manage','ravdic_grant_product_access'],restrict:['products.access_manage','ravdic_restrict_product_access']};
-    let targets=new Map(),targetOwner=null,targetPage=0,targetGeneration=-1,targetSection=null,roleBusy=false;
+    let targets=new Map(),targetOwner=null,targetPage=0,targetGeneration=-1,targetSection=null,roleBusy=false,targetReadSequence=0;
     const confirmations=new WeakMap();
     function safeRoleRow(row,expectedUser){
       return row&&uuid(row.user_id)&&row.user_id!==expectedUser&&Array.isArray(row.assigned_roles)&&row.assigned_roles.every(k=>typeof k==='string')&&!row.assigned_roles.includes('owner');
     }
     async function roleRead(page,section,expectedUser){
-      targets.clear();targetOwner=null;targetGeneration=-1;
+      const sequence=++targetReadSequence;targets.clear();targetOwner=null;targetGeneration=-1;productTarget=null;productRows.clear();productGeneration=-1;productReadSequence++;
       if(!(section==='roles'?allowRoles:allowProducts))return {state:'unavailable'};
       if(!Number.isInteger(page)||page<0||page>199||!['roles','products'].includes(section))return {state:'invalid'};
-      const permission=section==='roles'?'roles.manage':'products.access_manage', marker=version;
-      const access=await check(cloud);
-      if(marker!==version||access.state!=='authorized'||access.user.id!==expectedUser||!access.keys.has(permission)||!access.keys.has('users.read'))return {state:'forbidden'};
-      const r=await scopedCall(section==='roles'?allowRoles:allowProducts,'users.read','ravdic_get_users',{p_limit:50,p_offset:page*50},expectedUser,false);
+      // The scoped read checks every required permission before binding, immediately before RPC, and after receipt.
+      // Product access editor additionally requires roles.manage (the existing UI owner capability).
+      const permissions=section==='roles'?['users.read','roles.manage']:allowProductAccess?['users.read','roles.manage','products.access_manage']:['users.read','products.access_manage'], marker=version;
+      const r=await scopedCall(section==='roles'?allowRoles:allowProducts,permissions,'ravdic_get_users',{p_limit:50,p_offset:page*50},expectedUser,false);
       if(r.state!=='ok')return r;
-      if(marker!==version||!Array.isArray(r.data)||r.data.length>50)return {state:'stale'};
+      if(marker!==version||sequence!==targetReadSequence||!Array.isArray(r.data)||r.data.length>50)return {state:'stale'};
       const rows=r.data.filter(row=>safeRoleRow(row,expectedUser)).map(row=>({user_id:row.user_id,display_name:typeof row.display_name==='string'?row.display_name:'',assigned_roles:row.assigned_roles.slice()}));
       targets=new Map(rows.map(row=>[row.user_id,row]));targetOwner=expectedUser;targetPage=page;targetGeneration=marker;targetSection=section;
       return {state:'ok',rows,hasNext:r.data.length===50};
@@ -274,15 +280,16 @@
       }finally{roleBusy=false;}
     }
 
-    let productTarget=null,productRows=new Map(),productGeneration=-1,productBusy=false;
+    let productTarget=null,productRows=new Map(),productGeneration=-1,productBusy=false,productReadSequence=0;
     const productConfirmations=new WeakMap();
     async function productDetails(userId,actor){
-      productTarget=null;productRows.clear();productGeneration=-1;
+      const sequence=++productReadSequence;productTarget=null;productRows.clear();productGeneration=-1;
       if(!allowProductAccess||targetSection!=='products'||targetOwner!==actor||targetGeneration!==version||!targets.has(userId))return {state:'unavailable'};
       const marker=version;
-      const r=await scopedCall(true,'products.access_manage','ravdic_admin_product_access_details',{p_user_id:userId},actor,false);
+      const r=await scopedCall(true,['users.read','roles.manage','products.access_manage'],'ravdic_admin_product_access_details',{p_user_id:userId},actor,false);
       if(r.state!=='ok')return r;
-      if(marker!==version||targetOwner!==actor||!Array.isArray(r.data)||r.data.length>productKeys.size||r.data.some(x=>!x||!productKeys.has(x.product_key)||typeof x.product_name!=='string'||typeof x.product_status!=='string'||x.access_status!==null&&!['active','early_access','suspended','revoked'].includes(x.access_status)||x.updated_at!==null&&!supportTimestamp(x.updated_at)||(x.access_status===null)!==(x.updated_at===null)||x.expires_at!==null&&!supportTimestamp(x.expires_at)||x.access_status===null&&x.expires_at!==null))return {state:'unavailable'};
+      if(marker!==version||sequence!==productReadSequence||targetOwner!==actor||targetSection!=='products'||targetGeneration!==marker||!targets.has(userId))return {state:'stale'};
+      if(!Array.isArray(r.data)||r.data.length>productKeys.size||r.data.some(x=>!x||!productKeys.has(x.product_key)||typeof x.product_name!=='string'||typeof x.product_status!=='string'||x.access_status!==null&&!['active','early_access','suspended','revoked'].includes(x.access_status)||x.updated_at!==null&&!supportTimestamp(x.updated_at)||(x.access_status===null)!==(x.updated_at===null)||x.expires_at!==null&&!supportTimestamp(x.expires_at)||x.access_status===null&&x.expires_at!==null))return {state:'unavailable'};
       const fields=['product_key','product_name','product_status','access_status','expires_at','updated_at'];
       const rows=r.data.map(x=>Object.fromEntries(fields.map(k=>[k,x[k]])));
       if(new Set(rows.map(x=>x.product_key)).size!==rows.length)return {state:'unavailable'};
@@ -302,14 +309,14 @@
         else if(input.expires_at!=null)return null;
       }
       const handle=Object.freeze(Object.create(null)),args={p_user_id:input.user_id,p_product_key:input.product_key,p_action:action,p_expected_updated_at:row.updated_at,p_access_status:input.access_status,p_expires_at:expiry};
-      productConfirmations.set(handle,{actor,marker:version,expires:Date.now()+60000,args});return handle;
+      productConfirmations.set(handle,{actor,marker:version,sequence:productReadSequence,expires:Date.now()+60000,args});return handle;
     }
     async function confirmProductAction(handle,actor){
       if(!allowProductAccess||productBusy)return {state:'unavailable'};
       const info=productConfirmations.get(handle);if(!info)return {state:'invalid'};productConfirmations.delete(handle);
-      if(info.actor!==actor||info.marker!==version||Date.now()>=info.expires||productTarget!==info.args.p_user_id)return {state:'stale'};
+      if(info.actor!==actor||info.marker!==version||info.sequence!==productReadSequence||Date.now()>=info.expires||productTarget!==info.args.p_user_id)return {state:'stale'};
       productBusy=true;try{
-        const r=await scopedCall(true,'products.access_manage','ravdic_admin_product_access_change',info.args,actor,true);
+        const r=await scopedCall(true,['users.read','roles.manage','products.access_manage'],'ravdic_admin_product_access_change',info.args,actor,true);
         productTarget=null;productRows.clear();productGeneration=-1;
         if(r.state!=='ok')return r;if(typeof r.data!=='boolean')return {state:'uncertain'};
         return {state:'ok',changed:r.data};
