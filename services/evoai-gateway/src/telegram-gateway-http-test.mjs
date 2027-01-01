@@ -23,7 +23,12 @@ try{
  const gateway=await role('gateway_link_login','ravdic_evoai_gateway'),evo=await role('tg_fixture_evo_login','ravdic_evoai_telegram_evo'),vexa=await role('tg_fixture_vexa_login','ravdic_evoai_telegram_vexa');
  const runtime=createPgGatewayRuntime({pool:gateway,authorityKey,activeKeyVersion:'local',keyring:new Map([['local',randomBytes(32)]]),accessTtlMs:600000,refreshTtlMs:86400000});
  async function device(a,id){const login=await post('/token?grant_type=password',{email:a.email,password:a.password}),proof=await verify(login.access_token),v=gen(),uri='http://127.0.0.1:49157/callback',flow=await runtime.beginBrowser({redirectUri:uri,state:gen(),challenge:createHash('sha256').update(v).digest('base64url'),method:'site'});const consent=await runtime.finishBrowser({...flow,proof,approve:true});assert.ok(consent?.code);const ex=await runtime.backend.exchange({body:{clientId:'evoai-desktop',code:consent.code,verifier:v,redirectUri:uri},idempotencyKey:randomUUID()});assert.equal(ex.status,200);const bearer=ex.data.access;const reg=await runtime.backend.registerDevice({bearer,body:{deviceId:id,name:'Fixture',platform:'windows',version:'1'},idempotencyKey:randomUUID()});assert.equal(reg.status,200);return ex.data;}
- const a=await account(),b=await account(),sessionA=await device(a,'tg-a1'),sessionA2=await device(a,'tg-a2'),sessionB=await device(b,'tg-b1');let ab=sessionA.access;const ab2=sessionA2.access,bb=sessionB.access;
+ const a=await account(),b=await account();
+ for(const user of [a,b]){
+  await admin.query("INSERT INTO public.ravdic_profiles(user_id,display_name) VALUES($1,'Synthetic profile')",[user.id]);
+  await admin.query("INSERT INTO ravdic_desktop_grant_private.profile_plan_assignments(subject_id,plan_key,enabled,active_from) VALUES($1,'free',true,statement_timestamp()-interval '1 second')",[user.id]);
+ }
+ const sessionA=await device(a,'tg-a1'),sessionA2=await device(a,'tg-a2'),sessionB=await device(b,'tg-b1');let ab=sessionA.access;const ab2=sessionA2.access,bb=sessionB.access;
  
 
  // Actual deterministic codec, fictional independent keys only, no external provider calls.
@@ -48,7 +53,21 @@ try{
  assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/proof',server)).status,404);
  assert.equal((await http(ab,randomUUID(),{},'/v1/telegram/link',server,'POST',{'x-ravdic-proxy-token':'invalid'})).status,403);
  assert.equal((await http(ab,randomUUID(),{},'/v1/health',server,'GET')).status,200);
- assert.equal((await http(ab,randomUUID(),{},'/v1/devices',server,'GET')).status,200);
+ assert.equal((await http(ab,randomUUID(),{},'/v1/devices',server,'GET')).status,200); 
+ // Proposed profile identity format is the exact confirmed LinkState.identity.
+ // This fixture does not establish a final cross-device or profile edit contract.
+ let profileIp=10;
+ const readProfile=async(bearer)=>(await http(bearer,randomUUID(),{},'/v1/profile',server,'GET',{'x-ravdic-client-ip':'192.0.2.'+(profileIp++)}));
+ const profile=async(bearer,subject,identity=null)=>{
+  const r=await readProfile(bearer);assert.equal(r.status,200);assert.equal(r.body.version,1);assert.equal(r.body.data.userId,subject);
+  if(identity===null)assert.equal(Object.hasOwn(r.body.data,'telegram'),false);
+  else assert.equal(r.body.data.telegram,identity);
+  for(const key of ['code','link','attempt','telegram_id','link_hash','code_mac','sessionId'])assert.equal(Object.hasOwn(r.body.data,key),false);
+  return r.body.data;
+ };
+ const beforeProfile=await profile(ab,a.id);await profile(ab2,a.id);await profile(bb,b.id);
+ assert.equal((await readProfile(null)).status,401);
+
  const newAttempt=()=>({id:randomUUID(),digest:randomBytes(32),link:randomBytes(32),mac:randomBytes(32),expires:new Date(Date.now()+240000)});
  const direct=(fn,args,casts)=>call(gateway,'ravdic_evoai_gateway',fn,args,casts);
  const reserve=(bearer,o,keyVersion=activeVersion)=>direct('reserve_begin',[bearer,o.digest,o.id,keyVersion,o.expires],['text','bytea','uuid','text','timestamptz']);
@@ -158,12 +177,23 @@ try{
  assert.equal(await code(evo,'evo','111',31,o1),true);
  assert.equal(await code(evo,'evo','111',31,o1),false);
  assert.equal(await pending(evo,'evo','111').then(x=>x.state),'ready');
+ await profile(ab,a.id);await profile(bb,b.id); // ready identity is not in profile
+
  assert.equal((await confirm(bb,o1,'111')).status,403);
  assert.equal((await confirm(ab2,o1,'111')).status,403);
  assert.equal((await confirm(ab,o1,'456')).status,409);
  assert.equal((await confirm(ab,o1,'111')).status,200);
+ const linkedProfile=await profile(ab,a.id,'Telegram ID 111');const {telegram:projected,...base}=linkedProfile;assert.equal(projected,'Telegram ID 111');assert.deepEqual(base,beforeProfile,'unrelated profile fields changed');
+ await profile(ab2,a.id);await profile(bb,b.id);assert.equal((await readProfile(sessionA.access)).status,401,'rotated old bearer accepted');
+ // Restricted bot roles cannot read the account profile with a supplied bearer.
+ for(const [pool,roleName] of [[evo,'ravdic_evoai_telegram_evo'],[vexa,'ravdic_evoai_telegram_vexa']]){
+  const cl=await pool.connect();try{await cl.query('BEGIN');await cl.query('SET LOCAL ROLE '+roleName);await assert.rejects(cl.query('SELECT ravdic_desktop_grant_private.read_profile($1)',[ab]),e=>e.code==='42501');}finally{await cl.query('ROLLBACK');cl.release();}
+ }
+
  const o2=newAttempt();assert.equal((await offer(bb,o2)).status,200);assert.equal(await start(vexa,'vexa','111',32,o2),false);
  const unlinked=await http(ab,randomUUID(),{},'/v1/telegram/link',server,'DELETE');assert.equal(unlinked.status,200);assert.deepEqual(unlinked.body.data,{accepted:true});
+ await profile(ab,a.id); // immediate omission after actual unlink
+
  // Old bot update IDs remain claimed even when a new attempt is issued.
  const replay=newAttempt();assert.equal((await offer(ab,replay)).status,200);
  assert.equal(await start(evo,'evo','111',30,replay),false);assert.equal(await start(evo,'evo','111',35,replay),true);
@@ -183,9 +213,23 @@ try{
  assert.equal((await direct('link_status',[ab,o3.id],['text','uuid'])).status,403);assert.equal(await pending(evo,'evo','777'),null);
  await allow(a.id);
  const readyHttp=await http(ab,randomUUID(),{attempt:o3.id},'/v1/telegram/status');assert.equal(readyHttp.status,200);assert.equal(readyHttp.body.data.identity,'Telegram ID 777');
+ await profile(ab,a.id);
+
  assert.equal((await http(ab2,randomUUID(),{attempt:o3.id},'/v1/telegram/status')).status,403);
  const confirmedHttp=await http(ab,randomUUID(),{attempt:o3.id,identity:'Telegram ID 777'},'/v1/telegram/confirm');assert.equal(confirmedHttp.status,200);assert.equal(confirmedHttp.body.data.state,'linked');
+ await profile(ab,a.id,confirmedHttp.body.data.identity);await profile(ab2,a.id);
+ await allow(a.id,false);await profile(ab,a.id);
+ await allow(a.id,true,-1);await profile(ab,a.id);
+ await allow(a.id);await profile(ab,a.id,confirmedHttp.body.data.identity);
+
  await admin.query("UPDATE "+ns+".control SET mode='disabled'");assert.equal((await offer(ab,newAttempt())).status,503);assert.equal(await pending(evo,'evo','777'),null);
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM "+ns+".links")).rows[0].n,1);
+ await profile(ab,a.id); // actual verified link remains stored behind closed Telegram gate
+ await admin.query("UPDATE ravdic_desktop_grant_private.app_sessions SET revoked_at=clock_timestamp() WHERE id=$1",[sessionA.sessionId]);
+ assert.equal((await readProfile(ab)).status,401);
+ await profile(ab2,a.id);
+ assert.equal((await readProfile(bb)).status,401);
+ console.log('PROPOSED_LOCAL_PROFILE_TELEGRAM_IDENTITY=PASS;ACTUAL_REGISTERED_BEARER_PROFILE_HTTP;NO_LINK_READY_OMIT;CONFIRM_EXACT_IDENTITY;OTHER_OWNER_OTHER_SESSION_OMIT;OLD_BEARER_DENIED;UNLINK_OMIT;GATE_EXPIRY_REVOKE;NO_PROOF_SECRETS;BOT_READ_DENIED');
+
  console.log('ACTUAL_LOCAL_TELEGRAM_GATEWAY_HTTP=PASS;ACTUAL_LOOPBACK;PROXY_TOKEN;DEFAULT_404;NO_PROOF_ROUTE;ACCOUNT_ROUTES;EMPTY_BODY_HTTP;STATUS_CONFIRM_UNLINK_HTTP;SAME_SESSION_REFRESH;CROSS_SESSION_CONFLICT;KEY_VERSION_REPLAY;CONCURRENT_REPLAY;NO_RAW;RESERVATION_SUPERSEDE;COLLISION_ROLLBACK;POST_LOCK_COMMIT;DEFAULT_OFF;SUBJECT_EXPIRY;POST_LOCK_DESKTOP;POST_LOCK_START;POST_LOCK_CODE;POST_LOCK_CONFIRM;CROSS_BOT_DENIED;DURABLE_REPLAY;SAME_SESSION;UNIQUE_ID;REVOKED_DENIED');
 }finally{for(const s of [server,disabledServer])if(s?.listening)await new Promise(ok=>s.close(ok));for(const p of pools)await p.end();await admin.end();}
