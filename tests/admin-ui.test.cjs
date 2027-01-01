@@ -373,7 +373,7 @@ test('selected product read rejects invalidation, same-subject session replaceme
 test('actual Products editor keeps choices responsive, serializes latest target, fails closed, and avoids hidden reads',async()=>{
  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),base=path.join(__dirname,'..','admin'),api=require('../admin/access.js');
  const {m,other,pending}=productLatencyFixture(),dom=new Map(),event={};let storage=[];
- const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',value:'',checked:false,disabled:false,children:[],setAttribute(){},querySelector(){return null},replaceChildren(){this.children=[]},append(x){this.children.push(x)}});return dom.get(id)};
+ const elem=id=>{if(!dom.has(id))dom.set(id,{innerHTML:'',textContent:'',value:'',checked:false,disabled:false,children:[],setAttribute(){},querySelector(){return null},replaceChildren(){this.children=[]},append(x){this.children.push(x)},insertBefore(x,before){const prior=this.children.indexOf(x);if(prior>=0)this.children.splice(prior,1);const index=before?this.children.indexOf(before):this.children.length;this.children.splice(index<0?this.children.length:index,0,x)},removeChild(x){const i=this.children.indexOf(x);if(i>=0)this.children.splice(i,1)}});return dom.get(id)};
  const ctx={URL,Set,Object,Array,Promise,Error,location:new URL('https://stage.test/RAVDIC-Corporation/admin/#products'),localStorage:{getItem(){return 'en'},setItem(k,v){storage.push([k,v])}},sessionStorage:{setItem(k,v){storage.push([k,v])}},document:{documentElement:{},currentScript:{src:'https://stage.test/RAVDIC-Corporation/admin/app.js'},body:{classList:{remove(){},toggle(){return false}}},getElementById:elem,querySelectorAll(){return[]},addEventListener(){},createElement(){return {textContent:'',append(){}}}},setTimeout,Date,window:{RAVDICCloud:{...m,config:{productAccessEnabled:true,overviewEnabled:true,catalogEnabled:true},init:async()=>{},onAuthStateChange:async cb=>{event.auth=cb}},RAVDICAdmin:api,addEventListener(name,cb){event[name]=cb},scrollTo(){}}};
  vm.createContext(ctx);for(const file of ['translations.js','pages.js','charts.js','app.js'])vm.runInContext(fs.readFileSync(path.join(base,file),'utf8'),ctx,{filename:file});
  await adminTick();
@@ -391,7 +391,10 @@ test('actual Products editor keeps choices responsive, serializes latest target,
  assert.ok(elem('product-key').children.some(x=>/Fixture B verified/.test(x.textContent)));assert.ok(!elem('product-key').children.some(x=>/Fixture A verified/.test(x.textContent)));
  choose(roleTarget);await adminTick();assert.equal(pending.length,3);elem('product-key').value='evoai';elem('product-key').onchange();pending[2].finish(false);await adminTick();
  assert.equal(elem('product-review').disabled,true);assert.equal(elem('product-key').disabled,true);assert.equal(elem('product-key').value,'');assert.match(elem('product-access-status').textContent,/Data unavailable/);
- choose(other);await adminTick();assert.equal(pending.length,4);m.setUser(null);event.auth('SIGNED_OUT');pending[3].finish();await new Promise(r=>setTimeout(r,10));
+ choose(other);await adminTick();assert.equal(pending.length,4);elem('product-key').value='ai_studio';elem('product-key').onchange();pending[3].finish();await adminTick();
+ assert.equal(elem('product-key').value,'');assert.equal(elem('product-action').disabled,true);assert.equal(elem('product-review').disabled,true);assert.equal(elem('product-confirm').disabled,true);
+ assert.ok(!elem('product-key').children.some(x=>x.value==='ai_studio'));
+ choose(roleTarget);await adminTick();assert.equal(pending.length,5);m.setUser(null);event.auth('SIGNED_OUT');pending[4].finish();await new Promise(r=>setTimeout(r,10));
  assert.match(elem('view').innerHTML,/Sign in to your RAVDIC account/);
  assert.equal(vm.runInContext('roles.rows.length',ctx),0);assert.equal(vm.runInContext('roles.productRows.length',ctx),0);
  assert.equal(m.calls.filter(a=>a[0]==='ravdic_admin_product_access_change').length,0);
