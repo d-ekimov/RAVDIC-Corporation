@@ -2,12 +2,12 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http=require('node:http'),assert=require('node:assert/strict');
 const {spawn}=require('node:child_process');
 const root=path.resolve(process.argv[2]||'.'),expect=process.argv[3]||'fixed';
-const target='22222222-2222-4222-8222-222222222222',keys=['ai_studio','evo_robotics','evoai','ravdic_games','ravdic_labs'];
+const target='22222222-2222-4222-8222-222222222222',other='33333333-3333-4333-8333-333333333333',keys=['ai_studio','evo_robotics','evoai','ravdic_games','ravdic_labs'];
 // All requests are fabricated locally. No credentials; no provider or production network.
 const sdk=`(()=>{
- const actor='11111111-1111-4111-8111-111111111111',target=${JSON.stringify(target)},keys=${JSON.stringify(keys)};
+ const actor='11111111-1111-4111-8111-111111111111',target=${JSON.stringify(target)},other=${JSON.stringify(other)},keys=${JSON.stringify(keys)};
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));const calls=[];let active=false;
- window.fixtureCalls=calls;window.fixtureTimings={};
+ window.fixtureCalls=calls;window.fixtureTargets=[];window.fixtureTimings={};
  window.RAVDICCloud={
   config:{productAccessEnabled:true,catalogEnabled:true,overviewEnabled:true},
   init:async()=>{},onAuthStateChange:async()=>{},
@@ -18,8 +18,8 @@ const sdk=`(()=>{
   withVerifiedSession:async(_,operation)=>{if(active)throw Error('fixture concurrent binding');active=true;try{return await operation()}finally{active=false}},
   getClient:async()=>({rpc:async(name,params)=>{
    calls.push(name);
-   if(name==='ravdic_get_users'){await sleep(170);return{data:[{user_id:target,display_name:'Fixture user',assigned_roles:['user']}]}};
-   if(name==='ravdic_admin_product_access_details'){if(params.p_user_id!==target)throw Error('wrong target');await sleep(950);return{data:keys.map(k=>({product_key:k,product_name:'Verified '+k,product_status:'development',access_status:null,expires_at:null,updated_at:null}))}};
+   if(name==='ravdic_get_users'){await sleep(170);return{data:[{user_id:target,display_name:'Fixture user A',assigned_roles:['user']},{user_id:other,display_name:'Fixture user B',assigned_roles:['user']}]}};
+   if(name==='ravdic_admin_product_access_details'){const id=params.p_user_id;if(id!==target&&id!==other)throw Error('wrong target');window.fixtureTargets.push(id);await sleep(950);return{data:(id===target?keys:['evoai','ravdic_games']).map(k=>({product_key:k,product_name:(id===target?'Verified A ':'Verified B ')+k,product_status:'development',access_status:null,expires_at:null,updated_at:null}))}};
    throw Error('unexpected fixture RPC '+name);
   }})
  };
@@ -61,6 +61,7 @@ async function run(){
   await wait(`document.getElementById('product-target')?.value===${JSON.stringify(target)}`);
   const choiceReady=await wait("(()=>{const e=document.getElementById('product-key');return e&&!e.disabled&&e.options.length>1&&performance.now()})()");
   assert.equal(await evaluate("document.getElementById('product-review').disabled&&document.getElementById('product-confirm').disabled&&document.getElementById('product-action').disabled"),true,'no mutation while pending');
+  if(expect==='fixed')assert.equal(await evaluate("document.getElementById('overview-reload').disabled&&document.getElementById('catalog-reload').disabled"),true,'no concurrent overview/catalog requests while grant pending');
   await evaluate("document.getElementById('product-key').focus()");await key('ArrowDown','ArrowDown',40);
   await wait("document.getElementById('product-key')?.value==='ai_studio'");
   // Baseline also rerenders on the keyboard change; capture current DOM and refocus
@@ -88,6 +89,26 @@ async function run(){
  }else{
   for(const phase of [cold,warm]){assert.equal(phase.sameNode,true);assert.equal(phase.focus,true);assert.equal(phase.connected,true);assert.equal(phase.sameOption,true)}
   console.log('ADMIN_CHROME_FOCUS_AND_KEYBOARD_PRESERVED_PASS');
+  // Select A then B while A's request is in flight. B's real response omits the tentative choice.
+  await evaluate("document.getElementById('product-target').focus()");await key('Home','Home',36);await wait("document.getElementById('product-target')?.value===''");
+  await evaluate("document.getElementById('product-target').focus()");await key('ArrowDown','ArrowDown',40);
+  await wait(`window.fixtureTargets?.length===3&&document.getElementById('product-target')?.value===${JSON.stringify(target)}`);
+  await evaluate("document.getElementById('product-target').focus()");await key('ArrowDown','ArrowDown',40);
+  await wait(`document.getElementById('product-target')?.value===${JSON.stringify(other)}`);
+  assert.equal(await evaluate('window.fixtureTargets.length'),3,'B waits for A, never opens a second binding');
+  await evaluate("document.getElementById('product-key').focus()");await key('ArrowDown','ArrowDown',40);await wait("document.getElementById('product-key')?.value==='ai_studio'");
+  await evaluate("window.raceProbe=document.getElementById('product-key');window.raceProbe.focus()");
+  await wait("window.fixtureTargets.length===4");
+  assert.equal(await evaluate("document.getElementById('product-action').disabled&&document.getElementById('product-review').disabled&&document.getElementById('product-confirm').disabled"),true,'stale A never unlocks B');
+  assert.equal(await evaluate("[...document.getElementById('product-key').options].some(o=>o.textContent.includes('Verified A'))"),false);
+  await wait("(()=>{const e=document.getElementById('product-key');return [...e.options].some(o=>o.textContent.includes('Verified B'))})()");
+  const race=await evaluate(`({sameNode:document.getElementById('product-key')===window.raceProbe,focus:document.activeElement===window.raceProbe,value:document.getElementById('product-key').value,keys:[...document.getElementById('product-key').options].map(o=>o.value),blocked:document.getElementById('product-review').disabled&&document.getElementById('product-confirm').disabled&&document.getElementById('product-action').disabled,targets:window.fixtureTargets.slice()})`);
+  assert.equal(race.sameNode,true);assert.equal(race.focus,true);assert.equal(race.value,'');assert.deepEqual(race.keys,['','evoai','ravdic_games']);assert.equal(race.blocked,true);
+  assert.deepEqual(race.targets,[target,target,target,other]);
+  await key('ArrowDown','ArrowDown',40);await wait("document.getElementById('product-key')?.value==='evoai'&&!document.getElementById('product-action').disabled");
+  assert.equal(await evaluate("document.getElementById('product-review').disabled&&document.getElementById('product-confirm').disabled"),true);
+  assert.deepEqual(await evaluate('window.fixtureCalls'),['ravdic_get_users','ravdic_admin_product_access_details','ravdic_get_users','ravdic_admin_product_access_details','ravdic_admin_product_access_details','ravdic_admin_product_access_details']);
+  console.log('ADMIN_CHROME_LATEST_TARGET_AND_PREVIEW_MISMATCH_PASS',JSON.stringify(race));
  }
  }catch(e){if(!ws)console.error('Chrome startup diagnostics',chromeErrors);throw e;}finally{ws?.close();chrome.kill();server.close();await delay(200);try{fs.rmSync(temp,{recursive:true,force:true})}catch{}}
 }
