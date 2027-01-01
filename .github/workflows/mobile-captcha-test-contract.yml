@@ -1,0 +1,21 @@
+name: Dedicated mobile CAPTCHA test contract
+on:
+  push:
+    branches: ['work/234-mobile-captcha-test-contract-20270101']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm reviewed CAPTCHA page is unchanged and run all auth/account tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object auth/mobile-captcha/index.html)" = 77571400443a00b041fc53719c6d102a1b249c43
+          node --test --test-reporter=tap tests/auth-account-ui.test.cjs tests/admin-ui.test.cjs tests/shared-ravdic-cloud.test.cjs
+      - name: Full repository JavaScript test suite
+        run: node --test --test-reporter=tap tests/*.test.cjs
