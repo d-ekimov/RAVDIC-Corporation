@@ -86,3 +86,81 @@ test('staff account link is fail-closed while role check pending and after accou
  const pending=x.eval('refreshStaffAccountLink(epoch)');await tick();assert.equal(x.eval('stubNav.children.length'),0);
  b.swap('replacement','other');finish({data:true});await pending;assert.equal(x.eval('stubNav.children.length'),0);
 });
+
+
+/* Support receipt review: actual support form handlers, fake transport whose first
+   response is lost after a synthetic commit. No live network, database or credentials. */
+const fixtureUUID=i=>'12345678-1234-4234-8234-'+String(i).padStart(12,'0');
+function supportReceiptFixture(){
+ const tickets=new Map(),messages=new Map(),requests=[],b=guardBridge();b.swap('session-A',AUSER);
+ b.config={environment:'production-planned',releaseMode:'core-readonly',liveEnabled:true,supportEnabled:true,supportMessagesEnabled:true};
+ b.getPermissions=async()=>[{permission_key:'support.create'}];
+ let loseTicket=true,loseMessage=true;
+ b.init=async()=>({auth:{},rpc:async(name,args)=>{
+  requests.push({name,args:{...args}});
+  if(name==='ravdic_create_support_ticket'){
+   if(!tickets.has(args.p_request_id))tickets.set(args.p_request_id,{ticket_id:fixtureUUID(800),subject:args.p_subject,body:args.p_body,status:'open',staff_reply:null,created_at:'2026-01-01T00:00:00Z',updated_at:'2026-01-01T00:00:00Z'});
+   if(loseTicket){loseTicket=false;return{error:Error('fixture receipt lost after ticket committed')};}
+   return{data:tickets.get(args.p_request_id).ticket_id};
+  }
+  if(name==='ravdic_get_my_support_tickets')return{data:[...tickets.values()]};
+  if(name==='ravdic_append_my_support_message'){
+   const key=args.p_ticket_id+'|'+args.p_request_id;
+   if(!messages.has(key))messages.set(key,{message_id:fixtureUUID(900),sender:'user',body:args.p_body,sent_at:'2026-01-01T00:01:00Z',actor_id:null,actor_name:null});
+   if(loseMessage){loseMessage=false;return{error:Error('fixture receipt lost after message committed')};}
+   return{data:messages.get(key).message_id};
+  }
+  if(name==='ravdic_get_my_support_messages')return{data:[...messages.values()]};
+  throw Error('unexpected fixture route '+name);
+ }});
+ return{b,tickets,messages,requests};
+}
+async function supportFormFixture(b,lang='ru'){
+ const x=boot({bridge:b});await tick();x.eval('accountSubject="'+AUSER+'";lang="'+lang+'";window.counter=0;window.crypto={randomUUID:()=> "12345678-1234-4234-8234-"+String(++window.counter).padStart(12,"0")}');
+ x.eval(`window.supportReviewStorage=[];
+ localStorage.setItem=(...v)=>window.supportReviewStorage.push(v);sessionStorage.setItem=(...v)=>window.supportReviewStorage.push(v);
+ document.createElement=tag=>({tagName:tag,children:[],textContent:'',className:'',value:'',readOnly:false,disabled:false,
+ classList:{add(){}},style:{},setAttribute(){},querySelector(){return null;},append(...nodes){this.children.push(...nodes);},prepend(...nodes){this.children.unshift(...nodes);},replaceChildren(...nodes){this.children=nodes;}});
+ window.supportReviewTile=document.createElement('section');app.querySelector=k=>k==='.workspace .tile'?window.supportReviewTile:null;`);
+ const u={id:AUSER},tag=x.eval('epoch');await x.eval('supportPanel')(u,tag);
+ return{x,tile:x.eval('window.supportReviewTile'),u,tag};
+}
+function supportFindAll(node,predicate){return [node,...(node.children||[]).flatMap(n=>supportFindAll(n,()=>true))].filter(predicate)}
+function supportNode(node,predicate){const hit=supportFindAll(node,predicate)[0];assert.ok(hit,'fixture node not found');return hit}
+const supportTexts=node=>supportFindAll(node,n=>typeof n.textContent==='string').map(n=>n.textContent).join('\n');
+const supportSubmit=form=>form.onsubmit({preventDefault(){}});
+test('support ticket and reply retain one exact request on dropped receipt; pending editors locked and changed text rejected',async()=>{
+ const f=supportReceiptFixture(),{x,tile}=await supportFormFixture(f.b);
+ const create=supportNode(tile,n=>n.tagName==='form'&&n.className==='support-form'),subject=supportNode(create,n=>n.tagName==='input'),body=supportNode(create,n=>n.tagName==='textarea'),send=supportNode(create,n=>n.type==='submit');
+ assert.match(supportTexts(tile),/не гарантирует отсутствие дубликата/);
+ subject.value='  Синтетическая тема  ';body.value='Синтетическое обращение';await supportSubmit(create);
+ assert.equal(f.tickets.size,1);assert.equal(subject.value,'Синтетическая тема');assert.equal(subject.readOnly,true);assert.equal(body.readOnly,true);assert.equal(send.textContent,'Повторить отправку');assert.match(supportTexts(create),/закрыли или обновили/);
+ subject.value='Другая тема';await supportSubmit(create);
+ assert.equal(subject.value,'Синтетическая тема');assert.equal(f.requests.filter(r=>r.name==='ravdic_create_support_ticket').length,1);
+ await supportSubmit(create);
+ const sends=f.requests.filter(r=>r.name==='ravdic_create_support_ticket');assert.equal(sends.length,2);assert.deepEqual(sends[0].args,sends[1].args);assert.equal(f.tickets.size,1);assert.equal(subject.readOnly,false);assert.equal(body.value,'');assert.equal(send.textContent,'Создать обращение');
+ const reply=supportNode(tile,n=>n.tagName==='form'&&n!==create),msg=supportNode(reply,n=>n.tagName==='textarea'),replySend=supportNode(reply,n=>n.type==='submit');
+ msg.value='Синтетическое дополнительное сообщение';await supportSubmit(reply);
+ assert.equal(f.messages.size,1);assert.equal(msg.readOnly,true);assert.equal(replySend.textContent,'Повторить отправку');assert.match(supportTexts(reply),/проверьте точную переписку/);
+ msg.value='Другой текст';await supportSubmit(reply);
+ assert.equal(msg.value,'Синтетическое дополнительное сообщение');assert.equal(f.requests.filter(r=>r.name==='ravdic_append_my_support_message').length,1);
+ await supportSubmit(reply);
+ const replies=f.requests.filter(r=>r.name==='ravdic_append_my_support_message');assert.equal(replies.length,2);assert.deepEqual(replies[0].args,replies[1].args);assert.equal(f.messages.size,1);assert.equal(msg.value,'');assert.equal(msg.readOnly,false);assert.equal(replySend.textContent,'Отправить новое сообщение');
+ assert.equal(x.eval('window.supportReviewStorage.length'),0);
+ assert.equal([...f.tickets.values()][0].body,'Синтетическое обращение');assert.equal([...f.messages.values()][0].body,'Синтетическое дополнительное сообщение');
+});
+test('support uncertainty is not automatically replayed after reopen or session replacement',async()=>{
+ const f=supportReceiptFixture(),{x,tile}=await supportFormFixture(f.b);
+ const create=supportNode(tile,n=>n.tagName==='form'&&n.className==='support-form'),subject=supportNode(create,n=>n.tagName==='input'),body=supportNode(create,n=>n.tagName==='textarea');
+ subject.value='Fixture ticket';body.value='Fixture private text';await supportSubmit(create);
+ assert.equal(f.tickets.size,1);assert.equal(f.requests.filter(r=>r.name==='ravdic_create_support_ticket').length,1);
+ f.b.swap('session-B',OTHER);await supportSubmit(create);assert.equal(f.requests.filter(r=>r.name==='ravdic_create_support_ticket').length,1);assert.equal(x.eval('window.supportReviewStorage.length'),0);
+ f.b.swap('session-C',AUSER);const reopened=await supportFormFixture(f.b,'en');
+ const fresh=supportNode(reopened.tile,n=>n.tagName==='form'&&n.className==='support-form');
+ assert.equal(supportNode(fresh,n=>n.tagName==='textarea').value,'');
+ assert.equal(supportNode(fresh,n=>n.tagName==='textarea').readOnly,false);
+ assert.match(supportTexts(reopened.tile),/first check the ticket list or the exact conversation/);
+ assert.match(supportTexts(reopened.tile),/does not guarantee that a duplicate will be avoided/);
+ assert.equal(f.requests.filter(r=>r.name==='ravdic_create_support_ticket').length,1);
+ assert.equal(reopened.x.eval('window.supportReviewStorage.length'),0);
+});
