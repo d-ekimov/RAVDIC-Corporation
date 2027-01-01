@@ -41,10 +41,9 @@ async function run(){
  assert.equal(typeof WebSocket,'function','Node runtime requires built-in WebSocket');
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const port=server.address().port,temp=fs.mkdtempSync(path.join(os.tmpdir(),'ravdic-admin-review-'));
- const chrome=spawn(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--disable-default-apps','--no-default-browser-check','--remote-debugging-port=0','--user-data-dir='+temp,'about:blank'],{stdio:'ignore'});
+ const dp=9222;let chromeErrors='';const chrome=spawn(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--disable-default-apps','--no-default-browser-check','--remote-debugging-port='+dp,'--remote-debugging-address=127.0.0.1','--disable-dev-shm-usage','--user-data-dir='+temp,'about:blank'],{stdio:['ignore','ignore','pipe']});chrome.stderr.on('data',d=>{chromeErrors=(chromeErrors+String(d)).slice(-3000)});chrome.on('error',e=>{chromeErrors+=String(e)});
  let ws;try{
- const dp=await until(()=>{try{return Number(fs.readFileSync(path.join(temp,'DevToolsActivePort'),'utf8').split('\n')[0])}catch{return 0}});
- const pages=await (await fetch('http://127.0.0.1:'+dp+'/json/list')).json(),page=pages.find(p=>p.type==='page');
+ const page=await until(async()=>{try{const pages=await (await fetch('http://127.0.0.1:'+dp+'/json/list')).json();return pages.find(p=>p.type==='page')}catch{return null}},30000);
  ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
  let seq=0;const waiting=new Map();ws.addEventListener('message',e=>{const x=JSON.parse(String(e.data)),p=waiting.get(x.id);if(p){waiting.delete(x.id);x.error?p.reject(Error(JSON.stringify(x.error))):p.resolve(x.result)}});
  const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;waiting.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))});
@@ -58,9 +57,8 @@ async function run(){
  async function cycle(name,userStart){
   const userEnd=await wait(usersReady);
   // Real keyboard selection, not assigning a value in JavaScript.
-  await evaluate("document.getElementById('product-target').focus()");await key('ArrowDown','ArrowDown',40);
+  await evaluate("document.getElementById('product-target').focus()");const chosenAt=await evaluate('performance.now()');await key('ArrowDown','ArrowDown',40);
   await wait(`document.getElementById('product-target')?.value===${JSON.stringify(target)}`);
-  const chosenAt=await evaluate('performance.now()');
   const choiceReady=await wait("(()=>{const e=document.getElementById('product-key');return e&&!e.disabled&&e.options.length>1&&performance.now()})()");
   assert.equal(await evaluate("document.getElementById('product-review').disabled&&document.getElementById('product-confirm').disabled&&document.getElementById('product-action').disabled"),true,'no mutation while pending');
   await evaluate("document.getElementById('product-key').focus()");await key('ArrowDown','ArrowDown',40);
@@ -91,6 +89,6 @@ async function run(){
   for(const phase of [cold,warm]){assert.equal(phase.sameNode,true);assert.equal(phase.focus,true);assert.equal(phase.connected,true);assert.equal(phase.sameOption,true)}
   console.log('ADMIN_CHROME_FOCUS_AND_KEYBOARD_PRESERVED_PASS');
  }
- }finally{ws?.close();chrome.kill();server.close();await delay(200);try{fs.rmSync(temp,{recursive:true,force:true})}catch{}}
+ }catch(e){if(!ws)console.error('Chrome startup diagnostics',chromeErrors);throw e;}finally{ws?.close();chrome.kill();server.close();await delay(200);try{fs.rmSync(temp,{recursive:true,force:true})}catch{}}
 }
 run().catch(err=>{server.close();console.error(err);process.exitCode=1});
