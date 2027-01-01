@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 20
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: a434f109a4b56e4d4ce1b6e7a56e6b9c2d4dde14
@@ -48,7 +48,7 @@ jobs:
           test "$(git hash-object admin/app.js)" = 6361ecda00948053160fa2ea6bdc5b7c726775ed
           test "$(git hash-object tests/admin-ui.test.cjs)" = 0244f0f45e6076fd0af1bbd096839d2d390062f4
           test "$(git hash-object auth/mobile-captcha/index.html)" = 77571400443a00b041fc53719c6d102a1b249c43
-          printf '%s\n' .github/workflows/admin-speed-standalone-review.yml admin/access.js admin/app.js tests/admin-ui.test.cjs > "$RUNNER_TEMP/expected-paths"
+          printf '%s\n' .github/workflows/admin-speed-standalone-review.yml admin/access.js admin/app.js tests/admin-speed-browser-review.cjs tests/admin-ui.test.cjs > "$RUNNER_TEMP/expected-paths"
           git diff --name-only a434f109a4b56e4d4ce1b6e7a56e6b9c2d4dde14 HEAD | sort > "$RUNNER_TEMP/actual-paths"
           diff -u "$RUNNER_TEMP/expected-paths" "$RUNNER_TEMP/actual-paths"
       - name: All admin tests and four new speed and security checks
@@ -81,3 +81,5 @@ jobs:
           if(process.env.BASE_RC!=='1'||process.env.REVIEW_RC!=='1'||old.fail!==1||newer.fail!==1||old.skipped!==0||newer.skipped!==0||old.cancelled!==0||newer.cancelled!==0||old.todo!==0||newer.todo!==0||newer.tests!==old.tests+4||newer.pass!==old.pass+4||JSON.stringify(oldFailures)!==JSON.stringify([unexpected])||JSON.stringify(reviewFailures)!==JSON.stringify([unexpected])||!logs.every(x=>x.includes('auth/mobile-captcha/index.html')))throw Error('Unexpected regression or changed baseline: '+JSON.stringify({old,newer,oldFailures,reviewFailures}));
           console.log('ADMIN_SPEED_STANDALONE_PASS; BROAD_BASELINE_FAILURE_UNCHANGED',JSON.stringify({old,newer,oldFailures,reviewFailures}));
           NODE
+      - name: Reproduce focus loss in delayed real Chrome fixture before patch
+        run: node tests/admin-speed-browser-review.cjs . baseline-loss
