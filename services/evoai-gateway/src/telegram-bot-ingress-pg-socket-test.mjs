@@ -512,67 +512,7 @@ try{
   try{
    const callRole=async(role,fn,args,casts)=>{
     await menu.query('SET LOCAL ROLE '+role);
-    try{return (await menu.query('SELECT '+ns+'.'+fn+'('+casts.map((x,i)=>'
-  const lifecycle=async()=> (await menu.query("SELECT tc.menu_epoch AS control_epoch,t.menu_epoch AS subject_epoch,t.allowed_until AS cap,g.generation AS menu_generation,c.telegram_control_epoch AS agreed_control,c.telegram_subject_epoch AS agreed_subject,c.telegram_cap AS agreed_cap,ravdic_desktop_grant_private.app_session_live(z) AS live, a.state='linked' AND l.revoked_at IS NULL AS linked FROM "+ns+".control tc CROSS JOIN "+mn+".control g JOIN "+mn+".consents c ON c.generation=g.generation JOIN "+ns+".pilot_subjects t ON t.subject_id=c.subject_id JOIN "+ns+".attempts a ON a.attempt=c.attempt JOIN "+ns+".links l ON l.subject_id=a.subject_id AND l.telegram_id=a.telegram_id JOIN ravdic_desktop_grant_private.app_sessions z ON z.id=c.app_session_id WHERE tc.singleton AND g.singleton AND c.attempt=$1",[newAttempt.attempt])).rows[0];
-  const beforeControl=await lifecycle();
-  assert.ok(beforeControl.live&&beforeControl.linked&&beforeControl.control_epoch===beforeControl.agreed_control&&beforeControl.subject_epoch===beforeControl.agreed_subject);
-  await menu.query("UPDATE "+ns+".control SET mode='disabled' WHERE singleton");
-  assert.deepEqual(await read(),u);
-  await menu.query("UPDATE "+ns+".control SET mode='pilot' WHERE singleton");
-  assert.deepEqual(await read(),u);
-  const controlReopened=await lifecycle();
-  assert.ok(controlReopened.live&&controlReopened.linked&&controlReopened.cap.getTime()===beforeControl.cap.getTime()
-   &&controlReopened.menu_generation===beforeControl.menu_generation&&controlReopened.control_epoch!==beforeControl.control_epoch
-   &&controlReopened.agreed_control===beforeControl.agreed_control&&controlReopened.subject_epoch===beforeControl.subject_epoch,'TG_CONTROL_REOPEN_REVIVED_CONSENT');
-  // Explicit fresh synthetic consent only, in fixture (not a writer).
-  assert.equal((await menu.query('DELETE FROM '+mn+'.consents WHERE attempt=$1',[newAttempt.attempt])).rowCount,1);
-  await grantFixture();
-  assert.deepEqual(await read(),v);
-  const beforeSubject=await lifecycle();
-  await menu.query("UPDATE "+ns+".pilot_subjects SET enabled=false WHERE subject_id=$1",[c.id]);
-  assert.deepEqual(await read(),u);
-  await menu.query("UPDATE "+ns+".pilot_subjects SET enabled=true WHERE subject_id=$1",[c.id]);
-  assert.deepEqual(await read(),u);
-  const subjectReopened=await lifecycle();
-  assert.ok(subjectReopened.live&&subjectReopened.linked&&subjectReopened.cap.getTime()===beforeSubject.cap.getTime()
-   &&subjectReopened.menu_generation===beforeSubject.menu_generation&&subjectReopened.control_epoch===beforeSubject.control_epoch
-   &&subjectReopened.subject_epoch!==beforeSubject.subject_epoch&&subjectReopened.agreed_subject===beforeSubject.agreed_subject,'TG_SUBJECT_REOPEN_REVIVED_CONSENT');
-  assert.equal((await menu.query('DELETE FROM '+mn+'.consents WHERE attempt=$1',[newAttempt.attempt])).rowCount,1);
-  await grantFixture();
-  assert.deepEqual(await read(),v);
-  await menu.query('UPDATE '+mn+'.control SET enabled=false');
-  await menu.query('UPDATE '+mn+'.control SET enabled=true');
-  assert.deepEqual(await read(),u);
- }finally{await menu.query('ROLLBACK');menu.release();}
- assert.equal((await admin.query("SELECT to_regnamespace('ravdic_evoai_menu_projection_review') IS NULL AS gone")).rows[0].gone,true);
- assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND attname='menu_epoch' AND NOT attisdropped")).rows[0].n,0);
- assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_trigger WHERE tgrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND tgname IN('review_menu_control_epoch','review_menu_subject_epoch')")).rows[0].n,0);
- assert.deepEqual(await aclSnapshot(admin),beforeMenuAcl,'preexisting owner/ACL/RLS/function drift after rollback');
- console.log('ACTUAL_LOCAL_TELEGRAM_MENU_RELINK_ACL=PASS;ACTUAL_RESTRICTED_ROLE_UNLINK_RELINK;OLD_CONSENT_DENIED;NEW_EXPLICIT_FIXTURE_CONSENT;SESSION_REVOKE_DEVICE_CAP;PREEXISTING_ACL_OWNER_RLS_FUNCTION_UNCHANGED;ROLLBACK');
- console.log('ACTUAL_LOCAL_TELEGRAM_MENU_LIFECYCLE_EPOCHS=PASS;TG_CONTROL_SAME_CAP_REOPEN_DENIED;TG_SUBJECT_SAME_CAP_REOPEN_DENIED;UNCHANGED_MENU_GENERATION_AND_LIVE_LINK;FRESH_EXPLICIT_FIXTURE_CONSENT;EPOCH_DDL_ROLLED_BACK');
- console.log('ACTUAL_LOCAL_TELEGRAM_MENU_OWNER_ONLY_PROJECTION=PASS;DEFAULT_OFF;EMPTY_CONSENT;EXACT_BOT_LINK_SESSION;NO_RAW_DTO;WITHDRAWAL;EXPIRY;PRODUCT_PROFILE_GATES;MENU_GENERATION;NO_ROLE_GRANTS;ROLLBACK');
- await unlink(newBearer);
- assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.links WHERE subject_id=$1',[c.id]),0);
- assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.attempts WHERE subject_id=$1',[c.id]),2);
- assert.equal(await cnt('SELECT count(*) AS n FROM '+ns+'.begin_requests WHERE subject_id=$1',[c.id]),2);
- sameSnapshot(await snap(),minimized,'OLD_ROWS_CHANGED_AFTER_CONFIRM_UNLINK');
- await admin.query("UPDATE "+ns+".control SET mode='disabled'");
- await admin.query('UPDATE '+ns+'.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
- assert.equal((await status(newBearer,newAttempt)).status,503);
- await admin.query("UPDATE ravdic_desktop_grant_private.control SET mode='disabled',authority_key=NULL");
- await admin.query('UPDATE ravdic_desktop_grant_private.pilot_subjects SET enabled=false WHERE subject_id=$1',[c.id]);
- assert.equal((await status(newBearer,newAttempt)).status,429);
- console.log('ACTUAL_LOCAL_TELEGRAM_RETAINED_PILOT_REOPEN=PASS;READY_EXPIRED;OLD_SESSION_DENIED;OLD_BEGIN_AND_PROOF_REPLAY_DENIED;NEW_CONFIRM_UNLINK;OLD_ROWS_PRESERVED_EXCEPT_CANCELLED_IDENTITY_CLEAR;CLOSED');
- console.log('ACTUAL_LOCAL_TELEGRAM_PROOF_CONTEXT=PASS;LEGACY_PENDING_UNCHANGED;PENDING_AND_READY;READY_REPEAT_TERMINAL_REJECT;CONFIRMED_CANCELLED_EXPIRED_DISABLED_FALSE;CROSS_BOT_FOREIGN_FALSE;NO_EXTRA_RECEIPT');
- console.log('BOT_PROTECTED_SERVICE_CONFIG_REAL_LAUNCH=PASS;CLI_DEFAULT_OFF;APPROVAL;ROLE_BINDING;EXTRA_MEMBERSHIP_REJECTED;PER_QUERY_SCOPE_RECHECK;PROTECTED_CREDENTIALS;NO_ISSUE_KEYS;FIXED_UNIX_PERMISSION;NO_TCP_LISTEN;TWO_PROCESSES');
- console.log('ACTUAL_LOCAL_TELEGRAM_BOT_PG_UNIX_BRIDGE=PASS;GATEWAY_ISSUED_V2_MAC;PER_BOT_LOGIN;CLOSED_GATES;WRONG_ROLE_ROLLBACK;FOREIGN_SENDER;CROSS_BOT;DURABLE_CROSS_ATTEMPT_REPLAY;FIVE_FAILURES;SUBJECT_EXPIRY;SAME_SESSION_CONFIRM;UNIQUE_ID;NO_RAW;NO_IDLE_TX');
-}finally{
- for(const child of children){if(child.exitCode===null){child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,7000))]);if(child.exitCode===null)child.kill('SIGKILL');}}
- for(const s of sockets)if(s.listening)await new Promise(ok=>s.close(ok));
- for(const s of [server,disabledServer])if(s?.listening)await new Promise(ok=>s.close(ok));
- if(dir)await rm(dir,{recursive:true,force:true});for(const p of pools)await p.end();await admin.end();
-}
-+(i+1)+'::'+x).join(',')+') AS v',args)).rows[0].v;}
+    try{return (await menu.query('SELECT '+ns+'.'+fn+'('+casts.map((x,i)=>'$'+(i+1)+'::'+x).join(',')+') AS v',args)).rows[0].v;}
     finally{await menu.query('RESET ROLE');}
    };
    const gatewayRole='ravdic_evoai_gateway',botRole='ravdic_evoai_telegram_evo';
@@ -628,6 +568,8 @@ try{
  assert.equal((await admin.query("SELECT to_regnamespace('ravdic_evoai_menu_projection_review') IS NULL AS gone")).rows[0].gone,true);
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND attname='menu_epoch' AND NOT attisdropped")).rows[0].n,0);
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_trigger WHERE tgrelid IN(to_regclass('ravdic_evoai_telegram_private.control'),to_regclass('ravdic_evoai_telegram_private.pilot_subjects')) AND tgname IN('review_menu_control_epoch','review_menu_subject_epoch')")).rows[0].n,0);
+ assert.deepEqual(await aclSnapshot(admin),beforeMenuAcl,'preexisting owner/ACL/RLS/function drift after rollback');
+ console.log('ACTUAL_LOCAL_TELEGRAM_MENU_RELINK_ACL=PASS;ACTUAL_RESTRICTED_ROLE_UNLINK_RELINK;OLD_CONSENT_DENIED;NEW_EXPLICIT_FIXTURE_CONSENT;SESSION_REVOKE_DEVICE_CAP;PREEXISTING_ACL_OWNER_RLS_FUNCTION_UNCHANGED;ROLLBACK');
  console.log('ACTUAL_LOCAL_TELEGRAM_MENU_LIFECYCLE_EPOCHS=PASS;TG_CONTROL_SAME_CAP_REOPEN_DENIED;TG_SUBJECT_SAME_CAP_REOPEN_DENIED;UNCHANGED_MENU_GENERATION_AND_LIVE_LINK;FRESH_EXPLICIT_FIXTURE_CONSENT;EPOCH_DDL_ROLLED_BACK');
  console.log('ACTUAL_LOCAL_TELEGRAM_MENU_OWNER_ONLY_PROJECTION=PASS;DEFAULT_OFF;EMPTY_CONSENT;EXACT_BOT_LINK_SESSION;NO_RAW_DTO;WITHDRAWAL;EXPIRY;PRODUCT_PROFILE_GATES;MENU_GENERATION;NO_ROLE_GRANTS;ROLLBACK');
  await unlink(newBearer);
