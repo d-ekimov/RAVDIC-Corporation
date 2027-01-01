@@ -398,3 +398,20 @@ test('actual Products editor keeps choices responsive, serializes latest target,
  assert.equal(m.calls.filter(a=>/overview|catalog/.test(a[0])).length,0);
  assert.deepEqual(storage,[]);
 });
+
+
+test('product confirmation never survives refreshed details or a revoked owner capability',async()=>{
+ const options={...roleOptions,verifiedProductAccessBackend:true};
+ const input={user_id:roleTarget,product_key:'evoai',action:'grant_permanent',access_status:'active',expires_at:null};
+ const {m,pending,actual}=productLatencyFixture(),ctl=controller(m,options);
+ assert.equal((await ctl.roleRead(0,'products','A')).state,'ok');
+ let p=ctl.productDetails(roleTarget,'A');await adminTick();pending[0].finish();assert.equal((await p).state,'ok');
+ const old=ctl.prepareProductAction(input,'A');assert.ok(old);
+ p=ctl.productDetails(roleTarget,'A');await adminTick();pending[1].finish();assert.equal((await p).state,'ok');
+ assert.equal((await ctl.confirmProductAction(old,'A')).state,'stale');
+ const current=ctl.prepareProductAction(input,'A');assert.ok(current);
+ m.setKeys(actual.filter(x=>x!=='roles.manage'));
+ assert.equal((await ctl.confirmProductAction(current,'A')).state,'forbidden');
+ assert.equal(m.calls.filter(a=>a[0]==='ravdic_admin_product_access_change').length,0);
+ ctl.invalidate();assert.equal(ctl.prepareProductAction(input,'A'),null);
+});
