@@ -64,7 +64,12 @@
   function controller(cloud, options={}) {
     const allowAdminReads = options.verifiedBackend === true;
     let version = 0;
-    function invalidate() { version++; }
+    function invalidate() {
+      version++;
+      // Drop product-access editor's private read results, not just its capabilities.
+      targets.clear();targetOwner=null;targetGeneration=-1;targetSection=null;targetReadSequence++;
+      productTarget=null;productRows.clear();productGeneration=-1;productReadSequence++;
+    }
     async function read(kind, page=0, expectedUser) {
       const marker = version, spec = Object.hasOwn(readers,kind) ? readers[kind] : null;
       if (!spec || !allowAdminReads) return {state:'unavailable'};
