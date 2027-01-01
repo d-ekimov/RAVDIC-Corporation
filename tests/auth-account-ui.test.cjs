@@ -16,7 +16,32 @@ test('login stays disabled without verified captcha setup',async()=>{const x=boo
 test('account is not rendered before verified identity',async()=>{let resolve;const proposed=new Promise(r=>resolve=r);const x=boot({group:'account',page:'wallet',bridge:{init:async()=>({auth:{}}),onAuthStateChange(){},getVerifiedUser:()=>proposed}});await tick();assert.equal(x.node.innerHTML,'');resolve(null);await tick();assert.match(x.dest(),/auth\/login/);});
 test('PKCE callback consumes code and scrubs URL before verified redirect',async()=>{let invoked=[];const x=boot({page:'authorize',query:'?code=fixture-code',bridge:{init:async()=>({auth:{exchangeCodeForSession:async v=>{invoked.push(v);return {data:{session:{}}};}}}),onAuthStateChange(){},getVerifiedUser:async()=>({id:'fake',email_confirmed_at:'confirmed'}),getAssuranceLevel:async()=>({currentLevel:'aal1',nextLevel:'aal1'}),safeReturnUrl:()=>'/account/'}});await tick();assert.deepEqual(invoked,['fixture-code']);assert.equal(x.clean(),'/auth/authorize/');assert.equal(x.dest(),'/account/');});
 test('direct reset page is blocked when no recovery proof',async()=>{const x=boot({page:'reset',bridge:{init:async()=>({auth:{}}),onAuthStateChange(){}}});await tick();assert.equal(x.btn.disabled,true);});
-test('all auth/account entry points load the shared SDK facade before UI',()=>{for(const root of ['auth','account'])for(const f of fs.readdirSync(root,{recursive:true}).filter(x=>x.endsWith('index.html'))){const html=fs.readFileSync(root+'/'+f,'utf8');const a=html.indexOf('shared/ravdic-cloud.js'),b=html.indexOf('auth/assets/ui.js');assert.ok(a>=0&&a<b,root+'/'+f);}});
+const isolatedMobileCaptcha='auth/mobile-captcha/index.html';
+test('all account UI auth/account entry points load the shared SDK facade before UI',()=>{
+  let checked=0;
+  for(const root of ['auth','account'])for(const f of fs.readdirSync(root,{recursive:true}).filter(x=>x.endsWith('index.html'))){
+    const entry=root+'/'+String(f).replaceAll('\\','/');
+    if(entry===isolatedMobileCaptcha)continue;
+    const html=fs.readFileSync(entry,'utf8');
+    const a=html.indexOf('shared/ravdic-cloud.js'),b=html.indexOf('auth/assets/ui.js');
+    assert.ok(a>=0&&a<b,entry);checked++;
+  }
+  assert.ok(checked>0,'normal account UI entry points must be covered');
+});
+test('isolated mobile CAPTCHA entry loads only challenge and official Turnstile scripts, never account credentials',()=>{
+  const html=fs.readFileSync(isolatedMobileCaptcha,'utf8');
+  const scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  assert.equal(scripts.length,2,'exact dedicated challenge scripts, no inline SDK/account bootstrap');
+  assert.deepEqual(scripts.map(m=>m[1].match(/\bsrc\s*=\s*["']([^"']+)["']/i)?.[1]),[
+    'challenge.js','https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+  ]);
+  assert.ok(scripts.every(m=>/\bdefer\b/i.test(m[1])&&!m[2].trim()),'deferred external scripts only');
+  assert.doesNotMatch(html,/shared\/ravdic-cloud\.js|auth\/assets\/ui\.js|supabase(?:\.js|[-.]js|\/)/i);
+  assert.doesNotMatch(html,/<(?:form|input|textarea|select)\b|\bcontenteditable\s*=/i,'no credential-entry controls');
+  assert.match(html,/form-action 'none'/);
+  assert.match(html,/script-src 'self' https:\/\/challenges\.cloudflare\.com;/);
+  assert.match(html,/<div\s+id="challenge"\s*>/);
+});
 
 test('profile validation matches catalog and excludes privilege fields',async()=>{const x=boot();await tick();const f=x.eval('profilePayload');const input={display_name:' Name ',username:'abc_9',bio:'',language:'ru',timezone:'UTC',user_id:'foreign',role:'owner',avatar_url:'https://invalid'};const got=f(input);assert.equal(got.display_name,'Name');assert.deepEqual(Object.keys(got),['display_name','username','bio','language','timezone']);assert.throws(()=>f({...input,username:'ABC'}));assert.throws(()=>f({...input,bio:'a'.repeat(501)}));assert.equal(f({...input,username:''}).username,null);});
 test('owned SQL always scopes by verified subject; detects stale session',async()=>{let id='me',filters=[],payload;const q={select(){return this},eq(k,v){filters.push([k,v]);return this},order(){return this},limit:async()=>({data:[{user_id:'me',balance_minor:4}]}),update(v){payload=v;return this},maybeSingle:async()=>({data:{user_id:'me',updated_at:'new'}})};const b=guardBridge();b.init=async()=>({auth:{},from:()=>q});b.getVerifiedUser=async()=>({id});const x=boot({bridge:b});await tick();x.eval('accountSubject="me"');const tag=x.eval('epoch');const u={id:'me'};const read=x.eval('ownedData'),save=x.eval('saveProfile');await read(u,tag,'ravdic_wallets','user_id,balance_minor');assert.deepEqual(filters,[['user_id','me']]);filters=[];await save(u,tag,{display_name:'Name',username:'abc',bio:'',language:'ru',timezone:'UTC'},'old');assert.deepEqual(filters,[['user_id','me'],['updated_at','old']]);assert.equal(payload.user_id,undefined);id='other';await assert.rejects(read(u,tag,'ravdic_wallets','user_id,balance_minor'));assert.equal(filters.length,2);});
