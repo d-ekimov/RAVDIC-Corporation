@@ -1,7 +1,7 @@
 name: EvoAI stopped-only proof context patch review
 on:
   push:
-    branches: ['work/evoai-cloud-080-menu-telegram-lifecycle-epoch-review-20261231']
+    branches: ['work/evoai-cloud-081-menu-relink-acl-review-20270101']
 permissions:
   contents: read
 jobs:
