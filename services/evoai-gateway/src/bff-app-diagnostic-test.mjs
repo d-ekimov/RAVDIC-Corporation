@@ -18,8 +18,9 @@ function fixture(entries){
  }
  const elements=Object.fromEntries(ids.map(id=>[id,new Element(id)])),calls=[],navigations=[],scripts=[],q=entries.slice();let captcha=null;
  const document={getElementById:id=>{assert.ok(elements[id],id);return elements[id];},querySelectorAll:()=>['password-submit','start','challenge','approve','retry','deny'].map(id=>elements[id]),createElement:tag=>new Element(tag),head:{append:x=>scripts.push(x)}};
- const fetch=async(path,options)=>{calls.push({path,method:options.method??'GET'});assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');const step=q.shift();assert.ok(step,'Unexpected fetch');assert.equal(path,step[0]);const data=step[1];if(data.fault){const e=new Error(sentinel);e.name=data.fault;throw e;}return{status:data.status,ok:data.status>=200&&data.status<300,json:async()=>{if(data.broken)throw Error(sentinel);return {version:1,data:data.data};}};};
- const sandbox=vm.createContext({document,window:{turnstile:{render(_el,options){captcha=options;return 0;}}},fetch,URL,AbortSignal,location:{assign:u=>navigations.push(u)}});
+ const simulatedSignal={timeout(ms){return {timeoutMs:ms,aborted:false};}};
+ const fetch=async(path,options)=>{assert.equal(options.signal.timeoutMs,path===paths.password?40000:12000,'exact timeout by route');calls.push({path,method:options.method??'GET',timeoutMs:options.signal.timeoutMs});assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');const step=q.shift();assert.ok(step,'Unexpected fetch');assert.equal(path,step[0]);const data=step[1];if(data.elapsedMs!==undefined){await new Promise(r=>setImmediate(r));if(data.elapsedMs>=options.signal.timeoutMs){options.signal.aborted=true;const e=new Error(sentinel);e.name='TimeoutError';throw e;}}if(data.fault){const e=new Error(sentinel);e.name=data.fault;throw e;}return{status:data.status,ok:data.status>=200&&data.status<300,json:async()=>{if(data.broken)throw Error(sentinel);return {version:1,data:data.data};}};};
+ const sandbox=vm.createContext({document,window:{turnstile:{render(_el,options){captcha=options;return 0;}}},fetch,URL,AbortSignal:simulatedSignal,location:{assign:u=>navigations.push(u)}});
  vm.runInContext(source,sandbox,{filename:'actual-bff-app.mjs'});
  const idle=async()=>{for(let i=0;i<100;i++){await new Promise(r=>setImmediate(r));if(!vm.runInContext('busy',sandbox))return;}throw Error('browser fixture did not settle');};
  const trigger=async(id,type='click')=>{elements[id].trigger(type);await idle();};
@@ -76,5 +77,24 @@ for(const [response,diagnostic] of [[http(403),'BFF-CONSENT-HTTP-403'],[fault('T
 {
  const f=fixture([[paths.context,context],[paths.status,ready],[paths.consent,ok({accepted:true})]]);await f.idle();await f.trigger('deny');assert.match(f.elements.status.textContent,/Вход отменён/);assert.equal(f.navigations.length,0);f.done();cases++;
 }
+// Virtual-clock fetch fixture exercises the actual entrypoint's exact timeout
+// argument, not an actual 40-second network. It simulates elapsed handler time
+// against the signal and preserves the existing no-retry/busy/token guards.
+for(const elapsedMs of [13000,39000,41000]){
+ const delayed={...ok({accepted:true}),elapsedMs},entries=[[paths.context,context],[paths.status,http(403)],[paths.config,config],[paths.password,delayed]];
+ if(elapsedMs<40000)entries.push([paths.status,ready]);
+ const f=fixture(entries);await f.idle();f.captcha().callback(sentinel);f.elements.password.value=sentinel;
+ f.elements['password-panel'].trigger('submit');
+ assert.match(f.elements.status.textContent,/до 40 секунд/);assert.equal(f.elements['password-submit'].disabled,true);
+ f.elements['password-panel'].trigger('submit'); // attempted double click before delayed response
+ await f.idle();assert.equal(f.calls.filter(x=>x.path===paths.password).length,1);assert.equal(f.calls.find(x=>x.path===paths.password).timeoutMs,40000);
+ if(elapsedMs<40000){assert.equal(f.elements.consent.hidden,false);assert.equal(f.calls.filter(x=>x.path===paths.status).length,2);}
+ else{f.checkError('BFF-PASSWORD-TIMEOUT');assert.equal(f.calls.filter(x=>x.path===paths.status).length,1);}
+ assert.equal(f.navigations.length,0);f.done();cases++;
+}
+{
+ const f=fixture([[paths.context,{...context,elapsedMs:13000}]]);await f.idle();f.checkError('BFF-CONTEXT-TIMEOUT');assert.equal(f.calls[0].timeoutMs,12000);f.done();cases++;
+}
+console.log('BFF_PASSWORD_WAIT_VIRTUAL=PASS;PASSWORD_40000;OTHER_12000;13S_39S_ACCEPTED;41S_TIMEOUT_ONCE;DOUBLE_SUBMIT_DENIED;NO_EXTRA_REQUESTS;VIRTUAL_CLOCK_ONLY');
 assert.ok(!/console\.|localStorage|sessionStorage|document\.cookie/.test(source));
 console.log('BFF_BROWSER_ENTRY_DIAGNOSTICS=PASS;CASES='+cases+';STATUS_STEP;HTTP_TIMEOUT_NETWORK_RESPONSE_REDIRECT;NO_RAW_ERROR_DATA;CAPTCHA_UNCHANGED;SUCCESS_CALLBACK;NO_EXTRA_REQUESTS');
