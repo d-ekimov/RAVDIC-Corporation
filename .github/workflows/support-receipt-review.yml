@@ -1,0 +1,15 @@
+name: Support lost receipt isolated review
+on:
+  push:
+    branches: ['work/233-support-receipt-loss-review-20270101']
+permissions:
+  contents: read
+jobs:
+  support:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Syntax and existing account support regressions with fake transport
+        run: |
+          node --check auth/assets/ui.js
+          node --test tests/auth-account-ui.test.cjs tests/admin-ui.test.cjs tests/shared-ravdic-cloud.test.cjs
