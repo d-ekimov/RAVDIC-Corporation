@@ -1,7 +1,7 @@
 name: EvoAI stopped-only proof context patch review
 on:
   push:
-    branches: ['work/evoai-cloud-083-browser-auth-diagnostic-review-20270101']
+    branches: ['work/evoai-cloud-084-password-browser-wait-review-20270101']
 permissions:
   contents: read
 jobs:
