@@ -182,6 +182,7 @@ try{
  assert.equal((await confirm(bb,o1,'111')).status,403);
  assert.equal((await confirm(ab2,o1,'111')).status,403);
  assert.equal((await confirm(ab,o1,'456')).status,409);
+ assert.equal((await confirm(ab,o1,'000111')).status,409,'leading-zero identity alias must not verify');
  assert.equal((await confirm(ab,o1,'111')).status,200);
  const linkedProfile=await profile(ab,a.id,'Telegram ID 111');const {telegram:projected,...base}=linkedProfile;assert.equal(projected,'Telegram ID 111');assert.deepEqual(base,beforeProfile,'unrelated profile fields changed');
  await profile(ab2,a.id);await profile(bb,b.id);assert.equal((await readProfile(sessionA.access)).status,401,'rotated old bearer accepted');
