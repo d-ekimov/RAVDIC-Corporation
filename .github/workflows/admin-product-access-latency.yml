@@ -1,0 +1,43 @@
+name: Admin product access latency review
+on:
+  push:
+    branches: ['work/235-admin-product-access-latency-20270101']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a434f109a4b56e4d4ce1b6e7a56e6b9c2d4dde14
+          path: exact-base
+          persist-credentials: false
+      - name: Compare exact-main and candidate authorization rounds against local fake transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check admin/access.js
+          node --check admin/app.js
+          node - <<'NODE'
+          const assert=require('node:assert/strict');
+          const old=require('./exact-base/admin/access.js'),candidate=require('./admin/access.js');
+          async function measure(api){
+            const calls={permissions:0,aal:0,identity:0,rpc:0},user='11111111-1111-4111-8111-111111111111',target='22222222-2222-4222-8222-222222222222';
+            const cloud={
+              getVerifiedUser:async()=>{calls.identity++;return{id:user}},
+              getAssuranceLevel:async()=>{calls.aal++;return{currentLevel:'aal2'}},
+              getPermissions:async()=>{calls.permissions++;return['users.read','roles.manage','products.access_manage'].map(permission_key=>({permission_key}))},
+              getClient:async()=>({rpc:async(name,params)=>{calls.rpc++;assert.equal(name,'ravdic_get_users');assert.deepEqual(params,{p_limit:50,p_offset:0});return{data:[{user_id:target,display_name:'Fixture',assigned_roles:['user']}]}}}),
+              captureSessionBinding:async()=>({}),assertSessionBinding:async()=>({id:user}),withVerifiedSession:async(_,operation)=>operation()
+            };
+            const c=api.controller(cloud,{verifiedProductBackend:true,verifiedProductAccessBackend:true});
+            const r=await c.roleRead(0,'products',user);assert.equal(r.state,'ok');assert.equal(r.rows[0].user_id,target);return calls;
+          }
+          (async()=>{const before=await measure(old),after=await measure(candidate);assert.deepEqual(before,{permissions:4,aal:4,identity:8,rpc:1});assert.deepEqual(after,{permissions:3,aal:3,identity:6,rpc:1});console.log('PRODUCT_TARGET_AUTH_ROUNDS_4_TO_3',JSON.stringify({before,after}));})().catch(err=>{console.error(err);process.exitCode=1});
+          NODE
+      - name: Full repository JavaScript regression suite
+        run: node --test --test-reporter=tap tests/*.test.cjs
