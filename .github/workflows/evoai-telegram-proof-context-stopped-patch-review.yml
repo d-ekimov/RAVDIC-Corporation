@@ -1,7 +1,7 @@
 name: EvoAI stopped-only proof context patch review
 on:
   push:
-    branches: ['work/evoai-cloud-081-menu-relink-acl-review-20270101']
+    branches: ['work/evoai-cloud-082-profile-linked-identity-review-20270101']
 permissions:
   contents: read
 jobs:
@@ -115,6 +115,18 @@ jobs:
           node --check services/evoai-gateway/src/telegram-link-issue-codec.mjs
           node --check services/evoai-gateway/src/telegram-credential-config.mjs
           node services/evoai-gateway/src/telegram-issue-codec-config-test.mjs
+          # Disposable CI only: first execute exact rollback review, then install
+          # byte-identical body for the actual restricted gateway/HTTP tests.
+          node -e 'const u=new URL(process.env.DB_URL);if(!["127.0.0.1","localhost"].includes(u.hostname)||u.port!=="54322")throw Error("LOCAL_FIXTURE_ONLY")'
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$dir/telegram-profile-identity-owner-review.sql"
+          node - <<'JS'
+          const fs=require('node:fs'),s=fs.readFileSync('docs/evoai-cloud/telegram-profile-identity-owner-review.sql','utf8');
+          if(s.match(/^ROLLBACK;/gm).length!==1||!s.endsWith('ROLLBACK;\n'))throw Error('fixture guard');
+          fs.writeFileSync('/tmp/profile-telegram-identity-local.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/profile-telegram-identity-local.sql
+          rm -f /tmp/profile-telegram-identity-local.sql
+          node services/evoai-gateway/src/profile-telegram-identity-http-test.mjs
           node services/evoai-gateway/src/telegram-gateway-http-test.mjs
           node services/evoai-gateway/src/test_telegram_bot_ingress_candidate.mjs
           node services/evoai-gateway/src/telegram-bot-ingress-pg-socket-test.mjs
